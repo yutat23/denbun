@@ -16,7 +16,9 @@ internal enum StartResult
 /// 送信を待つ操作の列。「待っている」と「始まった」の境目はこのロックだけで決まるため、
 /// キャンセルや期限切れで取り下げた操作は、決して送信されない。
 /// </summary>
-internal sealed class OperationQueue(int capacity)
+/// <param name="capacity">待てる操作の数。</param>
+/// <param name="onStopped">停止によって失敗した操作を記録する。</param>
+internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped = null)
 {
   private readonly object _gate = new();
   private readonly LinkedList<Operation> _operations = new();
@@ -139,7 +141,10 @@ internal sealed class OperationQueue(int capacity)
 
     foreach (var operation in remaining)
     {
-      operation.Fail(Stopped());
+      if (operation.Fail(Stopped()))
+      {
+        onStopped?.Invoke(operation);
+      }
     }
   }
 

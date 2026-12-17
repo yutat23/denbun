@@ -155,6 +155,13 @@ internal sealed class DelimitedFraming : Framing
       return false;
     }
 
+    public override string? GetIncompleteData()
+    {
+      _ = SkipRestOfLongerTerminator();
+      var length = Math.Min(_end - _start, 200);
+      return length == 0 ? null : framing._encoding.GetString(_buffer, _start, length);
+    }
+
     /// <summary>
     /// CR と CRLF のように重なる候補があると、CR を受けた時点ではどちらか決まらない。
     /// 次のバイトを待つと、CR だけを返す機器の応答が必ず期限切れになるため、

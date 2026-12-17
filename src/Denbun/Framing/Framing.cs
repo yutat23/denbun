@@ -56,6 +56,9 @@ internal abstract class FrameDecoder
 
   /// <exception cref="FramingException">電文の境界を決められない場合。</exception>
   public abstract bool TryRead(out Frame frame);
+
+  /// <summary>終端が届かずに残っているデータ。なければ null。接続が終わった後に、原因を調べるために使う。</summary>
+  public abstract string? GetIncompleteData();
 }
 
 /// <summary>受信データから電文の境界を決められない。接続を破棄する以外に回復できない。</summary>

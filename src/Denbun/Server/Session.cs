@@ -10,6 +10,7 @@ public sealed class Session
   private readonly Wire _wire;
   private readonly ServerOptions _options;
   private readonly ILogger _logger;
+  private readonly TraceSource _trace;
   private readonly SemaphoreSlim _sending = new(1, 1);
 
   // 処理を待つ電文。あふれそうな間は受信を止め、相手の送信を待たせる
@@ -17,13 +18,15 @@ public sealed class Session
   private readonly CancellationTokenSource _closing = new();
   private readonly LogLevel _messageLevel;
   private int _closed;
+  private string? _incompleteData;
 
-  internal Session(long id, Wire wire, ServerOptions options, ILogger logger)
+  internal Session(long id, Wire wire, ServerOptions options, ILogger logger, TraceSource trace)
   {
     Id = id;
     _wire = wire;
     _options = options;
     _logger = logger;
+    _trace = trace;
     _messageLevel = options.LogMessages ? LogLevel.Information : LogLevel.Debug;
   }
 
@@ -70,6 +73,11 @@ public sealed class Session
 
       // 書き込んだ後に記録すると、それを受けた相手の次の電文の方が先に記録されることがある
       Log("送信", text);
+      Trace(TraceKind.Sending, e =>
+      {
+        e.Messages = [text];
+        e.Data = data;
+      });
 
       // 途中でやめると相手側で電文が壊れるため、書き込みは中断しない
       var write = _wire.WriteAsync(data);
@@ -108,6 +116,8 @@ public sealed class Session
   /// <summary>切断するまで受信する。電文は届いた順に、前の処理が終わってから次を処理する。</summary>
   internal async Task RunAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
+    Trace(TraceKind.Connected);
+
     // 処理が長引いている間も相手の切断に気づけるよう、受信は処理と分ける
     var processing = ProcessAsync(handler);
     await ReceiveAsync().ConfigureAwait(false);
@@ -116,6 +126,17 @@ public sealed class Session
     await processing.CompletesWithinAsync(_options.DisconnectGracePeriod, _closing.Token).ConfigureAwait(false);
     Disconnect();
     await processing.ConfigureAwait(false);
+    Trace(TraceKind.Disconnected, e => e.IncompleteData = _incompleteData);
+  }
+
+  private void Trace(TraceKind kind, Action<TraceEventArgs>? configure = null)
+  {
+    if (_trace.IsEnabled)
+    {
+      var e = new TraceEventArgs(kind) { Session = this };
+      configure?.Invoke(e);
+      _trace.Publish(e);
+    }
   }
 
   private async Task ProcessAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
@@ -144,6 +165,7 @@ public sealed class Session
         while (decoder.TryRead(out var frame))
         {
           Log("受信", frame.ToString());
+          Trace(TraceKind.Received, e => e.Frame = frame);
           await AddAsync(frame).ConfigureAwait(false);
         }
       }
@@ -160,6 +182,14 @@ public sealed class Session
     }
     finally
     {
+      _incompleteData = decoder.GetIncompleteData();
+      if (_incompleteData is not null)
+      {
+        _logger.LogWarning(
+            "{Name}: セッション {Id} で、終端のない受信データが残っていました。終端の設定が相手と合っているか確認してください: {Data}",
+            _options.Name, Id, ControlText.Escape(_incompleteData));
+      }
+
       _received.Writer.TryComplete();
     }
   }

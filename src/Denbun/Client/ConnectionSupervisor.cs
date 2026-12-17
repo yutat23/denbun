@@ -26,7 +26,7 @@ internal sealed class ConnectionSupervisor
     _monitor = monitor;
     _onStateChanged = onStateChanged;
     _onNotification = onNotification;
-    Queue = new OperationQueue(options.MaxQueuedOperations);
+    Queue = new OperationQueue(options.MaxQueuedOperations, operation => _monitor.Failed(operation, OperationQueue.Stopped()));
     Stopping = _stopping.Token;
     if (previous.IsCompleted)
     {
@@ -40,6 +40,8 @@ internal sealed class ConnectionSupervisor
   public Task Running { get; }
 
   public OperationQueue Queue { get; }
+
+  public ClientMonitor Monitor => _monitor;
 
   public CancellationToken Stopping { get; }
 
@@ -95,7 +97,7 @@ internal sealed class ConnectionSupervisor
         _monitor.Connected(failures);
         var connectedAt = DateTime.UtcNow;
         var reason = await UseAsync(wire).ConfigureAwait(false);
-        _monitor.Disconnected(reason);
+        _monitor.Disconnected(reason.Reason, reason.IncompleteData);
 
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
         // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける
@@ -121,7 +123,7 @@ internal sealed class ConnectionSupervisor
     }
   }
 
-  private async Task<CloseReason> UseAsync(Wire wire)
+  private async Task<(CloseReason Reason, string? IncompleteData)> UseAsync(Wire wire)
   {
     var connection = new Connection(wire, _options, Queue, _monitor, _onNotification);
     ChangeState(ConnectionState.Connected);
@@ -135,7 +137,7 @@ internal sealed class ConnectionSupervisor
       ChangeState(ConnectionState.Connecting);
     }
 
-    return reason;
+    return (reason, connection.IncompleteData);
   }
 
   private async Task DelayAsync(int failures)

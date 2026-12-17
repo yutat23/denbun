@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Denbun;
 
 /// <summary>接続が終わった理由。</summary>
@@ -47,6 +49,9 @@ internal sealed class Connection
     _onNotification = onNotification;
     _decoder = options.Framing!.CreateDecoder();
   }
+
+  /// <summary>終端が届かずに残ったデータ。<see cref="RunAsync"/> が終わってから読む。</summary>
+  public string? IncompleteData => _decoder.GetIncompleteData();
 
   /// <summary>接続が終わると完了する。失敗にはならない。</summary>
   public Task Closed => _closed.Task;
@@ -99,7 +104,7 @@ internal sealed class Connection
   {
     var operation = exchange.Operation;
     var write = exchange.Write;
-    _monitor.Sending(operation.Messages);
+    _monitor.Sending(operation);
     exchange.Logged.TrySetResult(true);
 
     var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
@@ -134,11 +139,14 @@ internal sealed class Connection
     // 応答を受け取った直後に切れた場合は、応答を優先する
     if (written && (exchange.IsAnswered || !operation.ExpectsResponse))
     {
+      _monitor.Completed(operation, exchange.Elapsed);
       operation.Succeed(new Response(exchange.Frames));
     }
     else
     {
-      operation.Fail(reason!.ToException());
+      var exception = reason!.ToException();
+      _monitor.Failed(operation, exception, exchange.Elapsed);
+      operation.Fail(exception);
     }
   }
 
@@ -230,10 +238,14 @@ internal sealed class Connection
       {
         exchange!.Frames.Add(frame);
         exchange.IsAnswered = isLast;
+        if (isLast)
+        {
+          exchange.Stopwatch.Stop();
+        }
       }
     }
 
-    _monitor.Received(frame, isResponse);
+    _monitor.Received(frame, isResponse ? exchange!.Operation : null);
     if (!isResponse)
     {
       _onNotification(frame);
@@ -289,6 +301,11 @@ internal sealed class Connection
     public Operation Operation { get; } = operation;
 
     public Task Write { get; set; } = Task.CompletedTask;
+
+    /// <summary>送信を始めてから応答がそろうまでを測る。記録の処理にかかる時間は含めない。</summary>
+    public Stopwatch Stopwatch { get; } = Stopwatch.StartNew();
+
+    public TimeSpan Elapsed => Stopwatch.Elapsed;
 
     public List<Frame> Frames { get; } = [];
 

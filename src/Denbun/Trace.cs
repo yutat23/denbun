@@ -1,0 +1,112 @@
+using Microsoft.Extensions.Logging;
+
+namespace Denbun;
+
+/// <summary>通信で起きた出来事の種類。</summary>
+public enum TraceKind
+{
+  /// <summary>接続した。クライアントでは機器に、サーバーでは相手から。</summary>
+  Connected,
+
+  /// <summary>クライアントが接続に失敗した。成功するまで繰り返される。</summary>
+  ConnectFailed,
+
+  /// <summary>接続が終わった。理由は <see cref="TraceEventArgs.Error"/>。</summary>
+  Disconnected,
+
+  /// <summary>送信を始めた。</summary>
+  Sending,
+
+  /// <summary>電文を受信した。</summary>
+  Received,
+
+  /// <summary>クライアントの操作が成功した。</summary>
+  Completed,
+
+  /// <summary>クライアントの操作が失敗した。送信する前の失敗も含む。</summary>
+  Failed,
+}
+
+/// <summary>
+/// 通信で起きた出来事。監視画面や独自の記録に使う。
+/// 種類によって、意味のある項目だけに値が入る。
+/// </summary>
+public sealed class TraceEventArgs : EventArgs
+{
+  internal TraceEventArgs(TraceKind kind)
+  {
+    Kind = kind;
+  }
+
+  /// <summary>種類。</summary>
+  public TraceKind Kind { get; }
+
+  /// <summary>起きた時刻。</summary>
+  public DateTimeOffset Timestamp { get; } = DateTimeOffset.UtcNow;
+
+  /// <summary>
+  /// クライアントの操作の番号。同じ操作の送信、応答、結果は同じ番号になる。
+  /// 操作の応答ではない電文と、サーバーの出来事では null。
+  /// </summary>
+  public long? OperationId { get; internal set; }
+
+  /// <summary>定期照会による操作か。</summary>
+  public bool IsPoll { get; internal set; }
+
+  /// <summary>送信した、または送信しようとした電文の本文。</summary>
+  public IReadOnlyList<string> Messages { get; internal set; } = [];
+
+  /// <summary>送信したバイト列。終端を含む。</summary>
+  public ReadOnlyMemory<byte> Data { get; internal set; }
+
+  /// <summary>受信した電文。</summary>
+  public Frame? Frame { get; internal set; }
+
+  /// <summary>サーバーの場合に、相手。</summary>
+  public Session? Session { get; internal set; }
+
+  /// <summary>送信を始めてから、結果が決まるまでの時間。</summary>
+  public TimeSpan? Elapsed { get; internal set; }
+
+  /// <summary>失敗または切断の理由。</summary>
+  public DenbunFailure? Reason { get; internal set; }
+
+  /// <summary>失敗した操作の電文が、相手に届いた可能性があるか。</summary>
+  public DeliveryState? Delivery { get; internal set; }
+
+  /// <summary>呼び出し側のキャンセルによる失敗か。</summary>
+  public bool IsCanceled { get; internal set; }
+
+  /// <summary>失敗または切断の説明。</summary>
+  public string? Error { get; internal set; }
+
+  /// <summary>
+  /// 切断した時点で、終端が届かずに残っていた受信データ。なければ null。
+  /// 応答が期限切れになったのにここに値があれば、終端の設定が機器と合っていない可能性が高い。
+  /// </summary>
+  public string? IncompleteData { get; internal set; }
+}
+
+/// <summary>出来事を購読者に伝える。購読者の例外で通信を止めない。</summary>
+internal sealed class TraceSource(object sender, ILogger logger)
+{
+  public event EventHandler<TraceEventArgs>? Traced;
+
+  /// <summary>誰も見ていないときに、引数を作る手間を省く。</summary>
+  public bool IsEnabled => Traced is not null;
+
+  public void Publish(TraceEventArgs e)
+  {
+    foreach (var handler in Traced?.GetInvocationList() ?? [])
+    {
+      try
+      {
+        ((EventHandler<TraceEventArgs>)handler)(sender, e);
+      }
+      catch (Exception ex)
+      {
+        logger.LogError(ex, "Traced の処理が例外を投げました");
+      }
+    }
+  }
+}

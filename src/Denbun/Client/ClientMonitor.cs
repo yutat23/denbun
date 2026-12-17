@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace Denbun;
 
 /// <summary>クライアントの統計とログ。送受信と状態変化は、必ずここを通る。</summary>
-internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
+internal sealed class ClientMonitor(ClientOptions options, ILogger logger, TraceSource trace)
 {
   private readonly object _gate = new();
   private ConnectionState _state;
@@ -52,8 +52,14 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
   }
 
   public void Connected(int failures)
-      => logger.LogInformation(
-          "{Name}: {Host}:{Port} に接続しました(失敗 {Failures} 回の後)", options.Name, options.Host, options.Port, failures);
+  {
+    logger.LogInformation(
+        "{Name}: {Host}:{Port} に接続しました(失敗 {Failures} 回の後)", options.Name, options.Host, options.Port, failures);
+    if (trace.IsEnabled)
+    {
+      trace.Publish(new TraceEventArgs(TraceKind.Connected));
+    }
+  }
 
   public void ConnectFailed(Exception exception, int failures)
   {
@@ -65,10 +71,26 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
         exception,
         "{Name}: {Host}:{Port} に接続できません({Failures} 回目)。接続できるまで繰り返します",
         options.Name, options.Host, options.Port, failures);
+    if (trace.IsEnabled)
+    {
+      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = exception.Message });
+    }
   }
 
-  public void Disconnected(CloseReason reason)
+  /// <param name="reason">接続が終わった理由。</param>
+  /// <param name="incompleteData">終端が届かずに残っていたデータ。</param>
+  public void Disconnected(CloseReason reason, string? incompleteData)
   {
+    if (trace.IsEnabled)
+    {
+      trace.Publish(new TraceEventArgs(TraceKind.Disconnected)
+      {
+        Reason = reason.Failure,
+        Error = reason.Message,
+        IncompleteData = incompleteData,
+      });
+    }
+
     if (reason.Failure == DenbunFailure.Stopped)
     {
       logger.LogInformation("{Name}: 切断しました", options.Name);
@@ -77,6 +99,12 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
 
     RecordError(reason.Message);
     logger.LogWarning(reason.Exception, "{Name}: 接続を失いました: {Reason}", options.Name, reason.Message);
+    if (incompleteData is not null)
+    {
+      logger.LogWarning(
+          "{Name}: 終端のない受信データが残っていました。終端の設定が機器と合っているか確認してください: {Data}",
+          options.Name, ControlText.Escape(incompleteData));
+    }
   }
 
   public void Crashed(Exception exception)
@@ -84,14 +112,43 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
 
   public void Cancel(CancellationTokenSource source) => source.CancelSafely(logger);
 
-  public void Sending(IReadOnlyList<string> messages)
+  public void Sending(Operation operation)
   {
     if (logger.IsEnabled(MessageLevel))
     {
-      foreach (var message in messages)
+      foreach (var message in operation.Messages)
       {
         logger.Log(MessageLevel, "{Name}: 送信 {Message}", options.Name, ControlText.Escape(message));
       }
+    }
+
+    if (trace.IsEnabled)
+    {
+      trace.Publish(CreateTrace(TraceKind.Sending, operation, null));
+    }
+  }
+
+  public void Completed(Operation operation, TimeSpan elapsed)
+  {
+    if (trace.IsEnabled)
+    {
+      trace.Publish(CreateTrace(TraceKind.Completed, operation, elapsed));
+    }
+  }
+
+  /// <param name="operation">失敗した操作。</param>
+  /// <param name="exception">呼び出し側に伝えた例外。</param>
+  /// <param name="elapsed">送信を始めてからの時間。始めていなければ null。</param>
+  public void Failed(Operation operation, Exception exception, TimeSpan? elapsed = null)
+  {
+    if (trace.IsEnabled)
+    {
+      var e = CreateTrace(TraceKind.Failed, operation, elapsed);
+      e.Error = exception.Message;
+      e.Reason = (exception as DenbunException)?.Reason;
+      e.Delivery = exception is DenbunCanceledException canceled ? canceled.Delivery : (exception as DenbunException)?.Delivery;
+      e.IsCanceled = exception is OperationCanceledException;
+      trace.Publish(e);
     }
   }
 
@@ -103,7 +160,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
     }
   }
 
-  public void Received(Frame frame, bool isResponse)
+  public void Received(Frame frame, Operation? operation)
   {
     lock (_gate)
     {
@@ -114,7 +171,17 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
     if (logger.IsEnabled(MessageLevel))
     {
       logger.Log(
-          MessageLevel, "{Name}: 受信({Kind}) {Message}", options.Name, isResponse ? "応答" : "通知", ControlText.Escape(frame.ToString()));
+          MessageLevel, "{Name}: 受信({Kind}) {Message}", options.Name, operation is null ? "通知" : "応答", ControlText.Escape(frame.ToString()));
+    }
+
+    if (trace.IsEnabled)
+    {
+      trace.Publish(new TraceEventArgs(TraceKind.Received)
+      {
+        Frame = frame,
+        OperationId = operation?.Id,
+        IsPoll = operation?.IsPoll ?? false,
+      });
     }
   }
 
@@ -137,6 +204,16 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
       };
     }
   }
+
+  private static TraceEventArgs CreateTrace(TraceKind kind, Operation operation, TimeSpan? elapsed)
+      => new(kind)
+      {
+        OperationId = operation.Id,
+        IsPoll = operation.IsPoll,
+        Messages = operation.Messages,
+        Data = operation.Data,
+        Elapsed = elapsed,
+      };
 
   private void RecordError(string message)
   {

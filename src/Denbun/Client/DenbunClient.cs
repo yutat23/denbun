@@ -16,6 +16,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   private readonly ClientOptions _options;
   private readonly ILogger _logger;
+  private readonly TraceSource _trace;
   private readonly ClientMonitor _monitor;
   private readonly CallbackPump<Frame> _notifications;
   private readonly CallbackPump<ConnectionStateChangedEventArgs> _stateChanges;
@@ -36,7 +37,8 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
     _options = options.ValidatedCopy();
     _logger = new SafeLogger(logger ?? NullLogger<DenbunClient>.Instance);
-    _monitor = new ClientMonitor(_options, _logger);
+    _trace = new TraceSource(this, _logger);
+    _monitor = new ClientMonitor(_options, _logger, _trace);
     _notifications = new CallbackPump<Frame>($"{Name}: 通知", CallbackCapacity, HandleNotificationAsync, _logger);
     _stateChanges = new CallbackPump<ConnectionStateChangedEventArgs>(
         $"{Name}: 状態変化", CallbackCapacity, HandleStateChangeAsync, _logger);
@@ -44,6 +46,16 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   /// <summary>接続の状態が変わったときに、変わった順に呼ばれる。</summary>
   public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
+
+  /// <summary>
+  /// 接続、送受信、操作の結果が、起きた順に伝わる。監視画面や独自の記録に使う。
+  /// </summary>
+  /// <remarks>通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。</remarks>
+  public event EventHandler<TraceEventArgs>? Traced
+  {
+    add => _trace.Traced += value;
+    remove => _trace.Traced -= value;
+  }
 
   /// <summary>名前。</summary>
   public string Name => _options.Name!;
@@ -268,7 +280,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       }
 
       var connected = supervisor.Current is not null;
-      operation.Fail(new DenbunException(
+      Fail(new DenbunException(
           connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
           DeliveryState.NotSent,
           connected
@@ -280,7 +292,16 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     void Cancel()
     {
       var delivery = queue.TryWithdraw(operation) ? DeliveryState.NotSent : DeliveryState.PossiblySent;
-      operation.Fail(new DenbunCanceledException(delivery, operation.CancellationToken));
+      Fail(new DenbunCanceledException(delivery, operation.CancellationToken));
+    }
+
+    void Fail(Exception exception)
+    {
+      // 送信した後のキャンセルは、呼び出し側が待つのをやめただけで、操作は続いている
+      if (operation.Fail(exception) && exception is not DenbunCanceledException { Delivery: DeliveryState.PossiblySent })
+      {
+        supervisor.Monitor.Failed(operation, exception);
+      }
     }
 
     using (new Timer(_ => Expire(), null, operation.QueueTimeout, Timeout.InfiniteTimeSpan))

@@ -13,6 +13,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 {
   private readonly ServerOptions _options;
   private readonly ILogger _logger;
+  private readonly TraceSource _trace;
   private readonly object _gate = new();
   private readonly Dictionary<long, (Session Session, Task Running)> _sessions = [];
 
@@ -36,6 +37,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
     _options = options.ValidatedCopy();
     _logger = new SafeLogger(logger ?? NullLogger<DenbunServer>.Instance);
+    _trace = new TraceSource(this, _logger);
     Port = _options.Port;
   }
 
@@ -44,6 +46,14 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   /// <summary>相手が切断したときに呼ばれる。</summary>
   public event EventHandler<Session>? SessionDisconnected;
+
+  /// <summary>接続と送受信が、起きた順に伝わる。監視画面や独自の記録に使う。</summary>
+  /// <remarks>通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。</remarks>
+  public event EventHandler<TraceEventArgs>? Traced
+  {
+    add => _trace.Traced += value;
+    remove => _trace.Traced -= value;
+  }
 
   /// <summary>名前。</summary>
   public string Name => _options.Name!;
@@ -239,7 +249,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     {
       if (_listener == listener)
       {
-        var session = new Session(++_lastSessionId, wire, _options, _logger);
+        var session = new Session(++_lastSessionId, wire, _options, _logger, _trace);
         _sessions.Add(session.Id, (session, Task.Run(() => RunSessionAsync(session, handler))));
         return;
       }

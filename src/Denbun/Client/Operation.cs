@@ -10,6 +10,7 @@ internal sealed class Operation
 {
   private readonly TaskCompletionSource<Response> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly Stopwatch _waiting = Stopwatch.StartNew();
+  private static long _lastId;
 
   public Operation(IReadOnlyList<string> messages, Framing framing)
   {
@@ -25,6 +26,9 @@ internal sealed class Operation
       offset += frame.Length;
     }
   }
+
+  /// <summary>記録で、送信と応答を対応付けるための番号。</summary>
+  public long Id { get; } = Interlocked.Increment(ref _lastId);
 
   public IReadOnlyList<string> Messages { get; }
 
@@ -58,5 +62,6 @@ internal sealed class Operation
 
   public void Succeed(Response response) => _completion.TrySetResult(response);
 
-  public void Fail(Exception exception) => _completion.TrySetException(exception);
+  /// <returns>既に結果が決まっていれば false。</returns>
+  public bool Fail(Exception exception) => _completion.TrySetException(exception);
 }
