@@ -91,11 +91,11 @@ internal sealed class History(int capacity)
 
       while (log.Entries.Count > capacity)
       {
-        // 定期照会の索引からも外し、捨てた記録がメモリに残らないようにする
         var oldest = log.Entries.First!;
-        if (log.Polls.First is { } poll && poll.Value.Remove(oldest) && poll.Value.Count == 0 && poll.Next is not null)
+        if (oldest.Value is { Poll: true, Op: { } oldestOp } && log.Polls.TryGetValue(oldestOp, out var nodes))
         {
-          log.Polls.RemoveFirst();
+          // 定期照会の索引からも外し、捨てた記録がメモリに残らないようにする
+          nodes.Remove(oldest);
         }
 
         Discard(log, oldest);
@@ -129,28 +129,32 @@ internal sealed class History(int capacity)
 
   private void ThinOutPolls(Log log, long op, LinkedListNode<Entry> node)
   {
-    // 失敗した定期照会は間引かない。次の照会が始まったら、索引から外すだけにする
-    if (log.PollOp != op)
+    if (node.Value.Kind == TraceKind.Sending)
     {
-      if (log.PollOp is not null && !log.IsPollCompleted)
-      {
-        log.Polls.RemoveLast();
-      }
-
-      log.Polls.AddLast([]);
-      (log.PollOp, log.IsPollCompleted) = (op, false);
+      log.Polls[op] = [];
     }
 
-    log.Polls.Last!.Value.Add(node);
-    log.IsPollCompleted |= node.Value.Kind == TraceKind.Completed;
-    if (log.IsPollCompleted && log.Polls.Count > PollCapacity)
+    if (!log.Polls.TryGetValue(op, out var nodes))
     {
-      foreach (var old in log.Polls.First!.Value)
-      {
-        Discard(log, old);
-      }
+      return;
+    }
 
-      log.Polls.RemoveFirst();
+    nodes.Add(node);
+    if (node.Value.Kind == TraceKind.Failed)
+    {
+      // 失敗した定期照会は間引かない
+      log.Polls.Remove(op);
+    }
+    else if (node.Value.Kind == TraceKind.Completed)
+    {
+      log.CompletedPolls.Enqueue(op);
+      if (log.CompletedPolls.Count > PollCapacity && log.Polls.Remove(log.CompletedPolls.Dequeue(), out var olds))
+      {
+        foreach (var old in olds)
+        {
+          Discard(log, old);
+        }
+      }
     }
   }
 
@@ -164,11 +168,10 @@ internal sealed class History(int capacity)
   {
     public LinkedList<Entry> Entries { get; } = new();
 
-    /// <summary>成功した定期照会ごとの記録。最後の 1 つは、まだ終わっていないことがある。</summary>
-    public LinkedList<List<LinkedListNode<Entry>>> Polls { get; } = new();
+    /// <summary>間引く対象になる定期照会の記録。操作の番号で引く。</summary>
+    public Dictionary<long, List<LinkedListNode<Entry>>> Polls { get; } = [];
 
-    public long? PollOp { get; set; }
-
-    public bool IsPollCompleted { get; set; }
+    /// <summary>成功した定期照会の番号。古い順。</summary>
+    public Queue<long> CompletedPolls { get; } = new();
   }
 }

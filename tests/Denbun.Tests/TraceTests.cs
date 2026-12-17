@@ -154,8 +154,10 @@ public class TraceTests
     var queued = client.SendAsync("A");
 
     await Create.FailureAsync(client.SendAsync("B"));
+    await Assert.ThrowsAsync<DenbunCanceledException>(() => client.SendAsync("C", new CancellationToken(true)));
 
-    var failed = Assert.Single(traces, e => e.Kind == TraceKind.Failed);
+    Assert.Equal(["B", "C"], traces.Where(e => e.Kind == TraceKind.Failed).Select(e => e.Messages[0]));
+    var failed = traces.First(e => e.Kind == TraceKind.Failed);
     Assert.Equal(("B", DenbunFailure.QueueFull, DeliveryState.NotSent), (failed.Messages[0], failed.Reason, failed.Delivery));
     await client.StopAsync();
     await Create.FailureAsync(queued);
@@ -177,6 +179,22 @@ public class TraceTests
 
     await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
     Assert.Equal("half", traces.First(e => e.Kind == TraceKind.Disconnected).IncompleteData);
+  }
+
+  [Fact]
+  public async Task 終端まで届いた長すぎる電文は_終端のないデータとして伝えない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(
+        device.Port, o => o.Framing = Framing.Delimited(Encoding.ASCII, "\r", maxFrameBytes: 4)));
+    var traces = Collect(client);
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("ABCDE\r");
+
+    await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
+    var disconnected = traces.First(e => e.Kind == TraceKind.Disconnected);
+    Assert.Equal((DenbunFailure.ProtocolViolation, null), (disconnected.Reason, disconnected.IncompleteData));
   }
 
   [Fact]

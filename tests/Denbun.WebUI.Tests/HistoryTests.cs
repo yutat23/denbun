@@ -79,6 +79,20 @@ public class HistoryTests
   }
 
   [Fact]
+  public void 件数の上限と間引きが重なっても_定期照会を記録し続けられる()
+  {
+    var history = new History(1);
+    AddOperation(history, 1, poll: true, TraceKind.Completed);
+    history.Add(Entry(TraceKind.Connected));
+    for (var op = 2; op <= 200; op++)
+    {
+      AddOperation(history, op, poll: true, TraceKind.Completed);
+    }
+
+    Assert.Equal(200, Assert.Single(history.GetAfter(0).Entries).Op);
+  }
+
+  [Fact]
   public void 応答の多い定期照会でも_捨てた記録をメモリに残さない()
   {
     var history = new History(5);

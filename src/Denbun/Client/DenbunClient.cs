@@ -265,7 +265,9 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   {
     if (operation.CancellationToken.IsCancellationRequested)
     {
-      throw new DenbunCanceledException(DeliveryState.NotSent, operation.CancellationToken);
+      var canceled = new DenbunCanceledException(DeliveryState.NotSent, operation.CancellationToken);
+      supervisor.Monitor.Failed(operation, canceled);
+      throw canceled;
     }
 
     var queue = supervisor.Queue;

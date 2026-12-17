@@ -33,6 +33,8 @@ let lastMessageAt = null;
 let selected = decodeURIComponent(location.hash.slice(1));
 let limit = PAGE;
 let rowCount = 0;
+let runs = new WeakMap(); // 定期照会 → それを含むまとまり。表示の条件を変えると作り直す
+const drafts = new Map(); // 接続先 → 書きかけの電文
 let following = true;
 let unseen = 0;
 const nodes = new Map();
@@ -125,15 +127,23 @@ function visibleItems() {
   return items;
 }
 
-/** 成功した定期照会が続くところを、接続先ごとに 1 行にする。同じ照会への応答が変わったところでは分ける。 */
+/**
+ * 成功した同じ定期照会が続くところを 1 行にする。応答が変わったところでは分ける。
+ * 行の時刻と並びは、まとまりの最初に合わせる。応答が変わった時刻が分かり、照会のたびに行が入れ替わることもない。
+ */
 function groupPolls(items) {
   const rows = [];
   const answers = new Map();
   const keys = new Set();
-  const groups = new Map(); // 接続先 → 続いているまとまり
+  let groups = new Map(); // 照会 → 続いているまとまり
+  const flush = () => {
+    const starts = [...new Set(groups.values())].flatMap((group) => group.chain);
+    rows.push(...starts.sort((x, y) => x.date - y.date || x.items[0].seq - y.items[0].seq));
+    groups = new Map();
+  };
   for (const item of items) {
     if (!item.poll || isFailed(item)) {
-      groups.clear();
+      flush();
       rows.push(item);
       continue;
     }
@@ -142,21 +152,23 @@ function groupPolls(items) {
     const previous = answers.get(question);
     const changed = previous !== undefined && previous !== answer;
     answers.set(question, answer);
-    let group = groups.get(item.target);
+    let group = groups.get(question);
     if (!group || changed) {
-      // 先頭の照会が間引かれても同じ行とみなし、開いた状態を保つ
-      const key = item.groupKey && !keys.has(item.groupKey) ? item.groupKey : `polls ${item.key}`;
-      keys.add(key);
-      group = { type: 'group', key, target: item.target, items: [], changed };
-      groups.set(item.target, group);
-      rows.push(group);
+      // 先頭の照会が間引かれても同じ行とみなし、最初の時刻、回数、開いた状態を保つ
+      const known = runs.get(item);
+      const run = known && !keys.has(known.key) ? known : { key: `polls ${item.key}`, date: item.date, count: 1, changed };
+      keys.add(run.key);
+      group = { ...run, type: 'group', target: item.target, count: run.count - 1, items: [], latest: 0, chain: group?.chain ?? [] };
+      group.chain.push(group);
+      groups.set(question, group);
     }
-    item.groupKey = group.key;
     group.items.push(item);
-    group.date = item.date;
-    group.latest = Math.max(group.latest ?? 0, item.version);
-    group.version = `${group.items.length} ${group.items[0].key} ${group.latest}`;
+    group.count++;
+    runs.set(item, { key: group.key, date: group.date, count: group.count, changed: group.changed });
+    group.latest = Math.max(group.latest, item.version);
+    group.version = `${group.count} ${group.items[0].key} ${group.latest}`;
   }
+  flush();
   return rows;
 }
 
@@ -234,7 +246,8 @@ function buildSummary(row) {
   if (row.type === 'group') {
     const last = row.items.at(-1);
     const cells = opCells(last);
-    cells[2].append(h('span', { class: 'tag' }, row.items.length > 1 ? `定期照会 ${row.items.length}回(${formatTime(row.items[0].date)} から)` : '定期照会'));
+    cells[0] = timeCell(row.date);
+    cells[2].append(h('span', { class: 'tag' }, row.count > 1 ? `定期照会 ${row.count}回(最後は ${formatTime(last.date)})` : '定期照会'));
     if (row.changed) cells[3].append(h('span', { class: 'tag' }, '応答が変化'));
     return cells;
   }
@@ -542,6 +555,11 @@ async function send(event) {
   const destination = { instance, target: selected };
   const messages = ui.sendText.value.replace(/\n+$/, '').split('\n');
   if (ui.sendButton.disabled) return;
+  if (sendMode === 'token' && !ui.sendToken.value) {
+    showResult('合言葉を入力してください。');
+    ui.sendToken.focus();
+    return;
+  }
   if (messages.length === 1 && !messages[0]) {
     showResult('電文を入力してください。');
     return;
@@ -564,7 +582,7 @@ async function sendOne(destination, message, noResponse) {
   try {
     const response = await fetch('api/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': encodeURIComponent(ui.sendToken.value) || '1' },
+      headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': sendMode === 'token' ? encodeURIComponent(ui.sendToken.value) : '1' },
       body: JSON.stringify({ ...destination, message, noResponse }),
     });
     return (await response.json()).error;
@@ -625,8 +643,18 @@ function render() {
   renderLog();
 }
 
+/** 接続先の番号は起動ごとに変わり得るので、同じ接続先かどうかは名前とアドレスで見分ける。 */
+const identityOf = (id) => {
+  const target = targets.find((t) => t.id === id);
+  return target ? JSON.stringify([target.kind, target.name, target.address]) : '';
+};
+
 function select(id) {
+  // 書きかけの電文を、別の機器に送らないようにする
+  drafts.set(identityOf(selected), ui.sendText.value);
   selected = id;
+  ui.sendText.value = drafts.get(identityOf(id)) ?? '';
+  runs = new WeakMap();
   history.replaceState(null, '', id ? `#${id}` : location.pathname + location.search);
   limit = PAGE;
   following = true;
@@ -659,7 +687,10 @@ function connect() {
     const update = JSON.parse(event.data);
     clockOffset = new Date(update.now) - Date.now();
     lastMessageAt = update.now;
-    instance = event.lastEventId.split(':')[0];
+    const nextInstance = event.lastEventId.split(':')[0];
+    const restarted = instance !== '' && instance !== nextInstance;
+    const selectedIdentity = identityOf(selected);
+    instance = nextInstance;
     if (update.reset) {
       logs = new Map();
       nodes.clear();
@@ -668,6 +699,16 @@ function connect() {
     if (update.title) title = update.title;
     if (update.send) sendMode = update.send;
     if (update.targets) targets = update.targets;
+    if (restarted && identityOf(selected) !== selectedIdentity) {
+      // 再起動で番号が入れ替わった。同じ接続先を選び直し、なければ選択を解く
+      const draft = ui.sendText.value;
+      const same = targets.find((t) => identityOf(t.id) === selectedIdentity);
+      selected = '';
+      ui.sendText.value = '';
+      select(same?.id ?? '');
+      if (same) ui.sendText.value = draft;
+      else drafts.set(selectedIdentity, draft);
+    }
     if (selected && !targets.some((t) => t.id === selected)) selected = '';
     for (const entry of update.entries ?? []) addEntry(entry);
     if (!following && !update.reset) unseen += (update.entries ?? []).filter((e) => (!selected || e.target === selected) && !e.poll && e.kind !== 'completed').length;
@@ -695,7 +736,7 @@ ui.older.addEventListener('click', () => {
   renderLog();
   ui.log.scrollTop += anchor.getBoundingClientRect().top - top;
 });
-const refresh = () => { limit = PAGE; following = true; unseen = 0; renderLog(); };
+const refresh = () => { runs = new WeakMap(); limit = PAGE; following = true; unseen = 0; renderLog(); };
 ui.search.addEventListener('input', refresh);
 ui.onlyProblems.addEventListener('change', refresh);
 ui.hidePolls.addEventListener('change', refresh);

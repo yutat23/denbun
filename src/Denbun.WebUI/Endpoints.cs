@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -189,21 +188,7 @@ internal static class Endpoints
       return;
     }
 
-    if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
-    {
-      bodySize.MaxRequestBodySize = MaxSendBytes;
-    }
-
-    SendRequest? request;
-    try
-    {
-      request = await context.Request.ReadFromJsonAsync<SendRequest>(Json, context.RequestAborted).ConfigureAwait(false);
-    }
-    catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
-    {
-      request = null;
-    }
-
+    var request = await ReadSendRequestAsync(context.Request).ConfigureAwait(false);
     if (request is not { Target: { } target, Message: { } message })
     {
       await WriteAsync(StatusCodes.Status400BadRequest, "送信する電文を指定してください。").ConfigureAwait(false);
@@ -253,6 +238,28 @@ internal static class Endpoints
     {
       context.Response.StatusCode = status;
       return context.Response.WriteAsJsonAsync(new SendResult(error), Json, context.RequestAborted);
+    }
+  }
+
+  /// <returns>大きすぎるか、形式が違えば null。</returns>
+  private static async Task<SendRequest?> ReadSendRequestAsync(HttpRequest request)
+  {
+    if (!request.HasJsonContentType())
+    {
+      return null;
+    }
+
+    // 本文の長さは示されないことがあり、アプリ側の上限の設定も分からないため、読みながら数える
+    var buffer = new byte[MaxSendBytes + 1];
+    try
+    {
+      var length = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, request.HttpContext.RequestAborted)
+          .ConfigureAwait(false);
+      return length > MaxSendBytes ? null : JsonSerializer.Deserialize<SendRequest>(buffer.AsSpan(0, length), Json);
+    }
+    catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
+    {
+      return null;
     }
   }
 

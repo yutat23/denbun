@@ -166,11 +166,28 @@ internal sealed class DelimitedFraming : Framing
       }
       catch (FramingException)
       {
-        // 終端のないまま上限を超えたデータ
+        // 上限を超えたデータ。終端まで届いていれば、原因は終端ではなく長さ
+        if (FindAnywhere(_buffer.AsSpan(_start, _end - _start)))
+        {
+          return null;
+        }
       }
 
       var length = Math.Min(_end - _start, 200);
       return length == 0 ? null : framing._encoding.GetString(_buffer, _start, length);
+    }
+
+    private bool FindAnywhere(ReadOnlySpan<byte> data)
+    {
+      foreach (var terminator in framing._receive)
+      {
+        if (data.IndexOf(terminator.Bytes) >= 0)
+        {
+          return true;
+        }
+      }
+
+      return false;
     }
 
     /// <summary>
