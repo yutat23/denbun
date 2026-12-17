@@ -100,8 +100,11 @@ internal sealed class ConnectionSupervisor
         _monitor.Disconnected(reason.Reason, reason.IncompleteData);
 
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
-        // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける
-        failures = DateTime.UtcNow - connectedAt >= _options.ReconnectInitialDelay ? 0 : failures + 1;
+        // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
+        // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、長く使えていた場合に限る
+        var isClosedByUs = reason.Reason.Failure != DenbunFailure.ConnectionLost;
+        var stable = isClosedByUs ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
+        failures = DateTime.UtcNow - connectedAt >= stable ? 0 : failures + 1;
         await DelayAsync(failures).ConfigureAwait(false);
       }
     }

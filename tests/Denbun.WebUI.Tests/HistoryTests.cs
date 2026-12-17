@@ -10,7 +10,7 @@ public class HistoryTests
     AddOperation(history, 1, poll: false, TraceKind.Completed);
     for (var op = 2; op < 500; op++)
     {
-      AddOperation(history, op, poll: true, op == 10 ? TraceKind.Failed : TraceKind.Completed);
+      AddOperation(history, op, poll: true, op == 10 ? TraceKind.Failed : op == 11 ? TraceKind.Rejected : TraceKind.Completed);
     }
 
     var entries = history.GetAfter(0).Entries;
@@ -18,6 +18,7 @@ public class HistoryTests
     Assert.Equal(TraceKind.Connected, entries[0].Kind);
     Assert.Equal([1, 1], entries.Where(e => !e.Poll && e.Op is not null).Select(e => e.Op));
     Assert.Contains(entries, e => e is { Op: 10, Kind: TraceKind.Failed });
+    Assert.Contains(entries, e => e is { Op: 11, Kind: TraceKind.Rejected });
     Assert.Equal(History.PollCapacity, entries.Count(e => e.Poll && e.Kind == TraceKind.Completed));
     Assert.Equal(499, entries[^1].Op);
   }

@@ -13,9 +13,7 @@ internal sealed class SwitcherStub(IConfiguration configuration, ILogger<DenbunS
 
   private readonly int[] _routing = [1, 2, 3, 4];
 
-  private bool _losesNextReply;
-
-  /// <summary>次の切替を実行した後、その結果の応答だけが失われる故障を再現する。</summary>
+  /// <summary>次の切替を実行した後、その応答だけが失われる故障を再現する。</summary>
   public bool LoseNextSwitchResponse { get; set; }
 
   public Task StartAsync(CancellationToken cancellationToken)
@@ -32,16 +30,15 @@ internal sealed class SwitcherStub(IConfiguration configuration, ILogger<DenbunS
   {
     if (command == "P")
     {
-      if (_losesNextReply)
-      {
-        _losesNextReply = false;
-        return Reply.None;
-      }
-
       return Reply.Text(string.Join(';', _routing));
     }
 
-    var parts = command.TrimStart('X').Split('=');
+    if (!command.StartsWith('X'))
+    {
+      return Reply.Text("", "?");
+    }
+
+    var parts = command[1..].Split('=');
     if (parts.Length != 2
         || !int.TryParse(parts[0], out var output) || output < 1 || output > _routing.Length
         || !int.TryParse(parts[1], out var input))
@@ -50,8 +47,12 @@ internal sealed class SwitcherStub(IConfiguration configuration, ILogger<DenbunS
     }
 
     _routing[output - 1] = input;
-    _losesNextReply = LoseNextSwitchResponse;
-    LoseNextSwitchResponse = false;
-    return Reply.None;
+    if (LoseNextSwitchResponse)
+    {
+      LoseNextSwitchResponse = false;
+      return Reply.None;
+    }
+
+    return Reply.Text("");
   }
 }

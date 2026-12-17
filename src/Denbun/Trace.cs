@@ -23,6 +23,9 @@ public enum TraceKind
   /// <summary>クライアントの操作が成功した。</summary>
   Completed,
 
+  /// <summary>機器が要求を断った。<see cref="DeviceException"/> が呼び出し側に届いた。</summary>
+  Rejected,
+
   /// <summary>クライアントの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>
   Failed,
 }
@@ -62,6 +65,9 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>受信した電文。</summary>
   public Frame? Frame { get; internal set; }
 
+  /// <summary><see cref="ClientOptions.Classify"/> が <see cref="FrameKind.Ignore"/> とした電文か。</summary>
+  public bool IsIgnored { get; internal set; }
+
   /// <summary>サーバーの場合に、相手。</summary>
   public Session? Session { get; internal set; }
 
@@ -77,7 +83,7 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>呼び出し側のキャンセルによる失敗か。</summary>
   public bool IsCanceled { get; internal set; }
 
-  /// <summary>失敗または切断の説明。</summary>
+  /// <summary>失敗、拒否、切断の説明。</summary>
   public string? Error { get; internal set; }
 
   /// <summary>

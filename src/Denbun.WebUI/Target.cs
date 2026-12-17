@@ -74,6 +74,7 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Reason = e.Reason?.ToString(),
       Delivery = e.Delivery?.ToString(),
       Canceled = e.IsCanceled,
+      Ignored = e.IsIgnored,
       Error = e.Error,
       Incomplete = e.IncompleteData is null ? null : recordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,

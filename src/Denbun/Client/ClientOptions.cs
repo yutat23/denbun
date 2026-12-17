@@ -55,11 +55,14 @@ public sealed class ClientOptions
   public bool LogMessages { get; set; }
 
   /// <summary>
-  /// 機器が自発的に送る通知なら true を返す。操作の途中に届いた通知を、応答と取り違えないために使う。
+  /// 受信した電文の種類を返す。機器が自発的に送る通知や意味のない電文を、応答と取り違えないために使う。
   /// 設定しないと、応答を待っている間に届いた電文は、全てその操作の応答とみなす。
-  /// 受信処理の中で呼ばれるため、すぐに返すこと。
   /// </summary>
-  public Func<Frame, bool>? IsNotification { get; set; }
+  /// <remarks>
+  /// 受信処理の中で、届いた全ての電文について呼ばれる。すぐに返すこと。
+  /// 例外を投げると、その電文は使われず、接続を作り直す。
+  /// </remarks>
+  public Func<Frame, FrameKind>? Classify { get; set; }
 
   /// <summary>設定ファイルから読み込む。不明な項目や値の誤りは例外にする。</summary>
   public static ClientOptions FromConfiguration(IConfigurationSection section)

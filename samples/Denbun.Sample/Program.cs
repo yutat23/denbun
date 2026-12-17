@@ -6,12 +6,13 @@ using Sample;
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory, Args = args });
 builder.Services.AddSingleton<SwitcherStub>();
 builder.Services.AddHostedService(services => services.GetRequiredService<SwitcherStub>());
+builder.Services.AddSingleton(services => new Switcher(services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher")));
 builder.Services.AddDenbun(denbun =>
 {
   denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
 
   // 状態の定期照会。死活監視も兼ねる
-  denbun.Client("switcher").Poll(Switcher.GetRouting, TimeSpan.FromSeconds(30), (_, routing, _) =>
+  denbun.Client("switcher").Poll(Switcher.Routing, TimeSpan.FromSeconds(30), (_, routing, _) =>
   {
     Console.WriteLine($"[定期照会] 現在の状態: {string.Join(", ", routing)}");
     return Task.CompletedTask;
@@ -23,7 +24,7 @@ await host.StartAsync();
 try
 {
   await RunAsync(
-      host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher"),
+      host.Services.GetRequiredService<Switcher>(),
       host.Services.GetRequiredService<SwitcherStub>());
 }
 finally
@@ -31,18 +32,19 @@ finally
   await host.StopAsync();
 }
 
-static async Task RunAsync(DenbunClient client, SwitcherStub stub)
+static async Task RunAsync(Switcher switcher, SwitcherStub stub)
 {
   Console.WriteLine("--- 1. 切り替えて、結果の状態を確かめる");
-  var routing = await client.RequestAsync(Switcher.Switch(output: 1, input: 9));
+  await switcher.SwitchAsync(output: 1, input: 9);
+  var routing = await switcher.GetRoutingAsync();
   Console.WriteLine($"切替後: {string.Join(", ", routing)}");
 
   Console.WriteLine("--- 2. 機器が拒否する。接続はそのまま使える");
   try
   {
-    await client.RequestAsync(Switcher.Switch(output: 99, input: 1));
+    await switcher.SwitchAsync(output: 99, input: 1);
   }
-  catch (SwitcherException ex)
+  catch (DeviceException ex)
   {
     Console.WriteLine(ex.Message);
   }
@@ -51,14 +53,14 @@ static async Task RunAsync(DenbunClient client, SwitcherStub stub)
   stub.LoseNextSwitchResponse = true;
   try
   {
-    await client.RequestAsync(Switcher.Switch(output: 2, input: 5));
+    await switcher.SwitchAsync(output: 2, input: 5);
   }
   catch (DenbunException ex)
   {
     Console.WriteLine($"{ex.Reason} / {ex.Delivery}: {ex.Message}");
   }
 
-  routing = await client.RequestAsync(Switcher.GetRouting);
-  Console.WriteLine($"確認した状態: {string.Join(", ", routing)}(接続 {client.GetSnapshot().ConnectionCount} 回目)");
+  routing = await switcher.GetRoutingAsync();
+  Console.WriteLine($"確認した状態: {string.Join(", ", routing)}");
   Console.WriteLine(routing[1] == 5 ? "切替は実行されていた" : "切替は実行されていなかった");
 }

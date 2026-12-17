@@ -174,7 +174,7 @@ public class HostingTests
         .Client("a")
         .ConfigureOptions(o =>
         {
-          o.IsNotification = f => f.Text.StartsWith("ALARM");
+          o.Classify = f => f.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response;
           o.Name = "別名は使われない";
         })
         .OnNotification((_, frame, _) =>

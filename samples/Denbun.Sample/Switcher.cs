@@ -3,24 +3,36 @@ using Denbun;
 namespace Sample;
 
 /// <summary>
-/// 架空の映像切替器の電文。機器に固有の知識は、このファイルだけに置く。
+/// 架空の映像切替器。機器に固有の知識は、このファイルだけに置く。
 /// <code>
-/// X{出力}={入力}   切替。成功すると何も返さない。誤りがあれば ! を返す
+/// X{出力}={入力}   切替。成功すると # だけを返す
 /// P               状態照会。出力 1 から順に入力番号を ; 区切りで返し、# で終わる
+/// 共通             電文が分からなければ ?、値に誤りがあれば ! を返す
 /// </code>
 /// </summary>
-internal static class Switcher
+internal sealed class Switcher(DenbunClient client)
 {
-  public static Request<int[]> GetRouting { get; } = Request
+  /// <summary>今の状態。定期照会にも使う。</summary>
+  public static Request<int[]> Routing { get; } = Request
       .Create("P")
-      // 切替に失敗すると、照会の応答より前に ! が届く。照会の応答まで受け取ってから判定する
-      .Until(frame => frame.Terminator == "#")
-      .Parse(response => response.Frames.Count > 1
-          ? throw new SwitcherException($"機器が切替を拒否しました({response.Frames[0].Terminator})")
-          : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+      .Parse(response => GetBody(response).Split(';').Select(int.Parse).ToArray());
 
-  /// <summary>切り替えて、その結果の状態を返す。</summary>
-  public static Request<int[]> Switch(int output, int input) => GetRouting.PrecededBy($"X{output}={input}");
+  public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
+      => client.RequestAsync(Routing, cancellationToken);
+
+  public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+      => client.RequestAsync(
+          Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+              ? true
+              // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
+              : throw new FormatException("切替の応答に本文があります。")),
+          cancellationToken);
+
+  private static string GetBody(Response response) => response.Last.Terminator switch
+  {
+    "#" => response.Last.Text,
+    "?" => throw new DeviceException("機器が電文を理解できませんでした。"),
+    "!" => throw new DeviceException("機器が値を受け付けませんでした。"),
+    _ => throw new FormatException("未知の終端です。"),
+  };
 }
-
-internal sealed class SwitcherException(string message) : Exception(message);

@@ -8,12 +8,9 @@
 終端の付け外し、要求と応答の対応付け、再接続、期限の管理を引き受けます。
 
 ```csharp
-// 切り替えて、その結果の状態を受け取る。2 つの電文の間に、他の要求は割り込まない
-int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
+// 状態を照会し、応答を確かめて、型のある値で受け取る
+int[] routing = await client.RequestAsync(GetRouting, cancellationToken);
 ```
-
-`PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。
-1 つの要求は、既定では最初の応答で完了します。電文ごとに応答が返る機器では、1 電文ずつ別の要求にするか、`Until` で最後の応答まで受け取ってください。残った応答が、次の要求の応答に見えるおそれがあります。
 
 ## 対応環境
 
@@ -60,10 +57,33 @@ Console.WriteLine(frame.Terminator); // "#"
 ```csharp
 static readonly Request<int[]> GetRouting = Request
     .Create("P")
-    .Parse(response => response.Last.Terminator == "#"
-        ? response.Last.Text.Split(';').Select(int.Parse).ToArray()
-        : throw new InvalidOperationException("機器が異常を返しました: " + response.Last.Terminator));
+    .Parse(response => response.Last.Terminator switch
+    {
+        "#" => response.Last.Text.Split(';').Select(int.Parse).ToArray(),
+        "?" or "!" => throw new DeviceException("機器が拒否しました"),
+        _ => throw new FormatException("未知の終端です"),
+    });
 ```
+
+`Parse` では、応答が期待した形かまで確かめます。投げた例外の種類で、その後の動きが変わります。
+
+| `Parse` の結果 | 呼び出し側 | 接続 |
+|---|---|---|
+| 値を返した | その値 | そのまま |
+| `DeviceException` を投げた | そのまま届く | そのまま |
+| それ以外の例外を投げた(`int.Parse` の失敗など) | `DenbunException`(`ProtocolViolation`) | 作り直す |
+
+`DeviceException` は、仕様書に異常や拒否と書かれた応答だけに使ってください。予想外の応答は、別の要求の応答かもしれません。接続を作り直して、次の要求に持ち越さないようにします。
+`Parse` は通信の処理の中で、呼び出し側がキャンセルした後にも呼ばれます。短い変換だけを書き、状態の保存などは結果を受け取ってから行います。
+
+1 つの要求は、既定では最初の応答で完了します。切替にも応答が返る機器では、切替と照会を別の要求にして、順に待ちます。
+
+```csharp
+await client.RequestAsync(Switch(output: 1, input: 9)); // 切替の応答を確かめる
+int[] routing = await client.RequestAsync(GetRouting);
+```
+
+機器ごとの電文は、`DenbunClient` を受け取る普通のクラスにまとめると使い回せます。[サンプル](./samples/Denbun.Sample/Switcher.cs)を参照してください。
 
 ### 応答のない電文
 
@@ -71,6 +91,7 @@ static readonly Request<int[]> GetRouting = Request
 
 | 機器の動き | 書き方 |
 |---|---|
+| 必ず応答する | `RequestAsync`。`PrecededBy` や `SendAsync` は使わない |
 | 何があっても応答しない | `SendAsync("X1=9")`。書き込みが終わると完了する |
 | 応答しないが、状態を照会できる | `GetRouting.PrecededBy("X1=9")`。照会の応答で結果を確かめる |
 | 異常のときだけ応答する | 上と同じ形に `Until` を加え、照会の応答まで受け取ってから判定する |
@@ -81,11 +102,14 @@ static readonly Request<int[]> GetRouting = Request
     .Create("P")
     .Until(frame => frame.Terminator == "#")
     .Parse(response => response.Frames.Count > 1
-        ? throw new InvalidOperationException("機器が切替を拒否しました")
+        ? throw new DeviceException("機器が切替を拒否しました")
         : response.Last.Text.Split(';').Select(int.Parse).ToArray());
 ```
 
 `response.Frames` には、条件を満たした最後の電文も含めて、届いた順に全て入ります。複数行の応答も同じように `Until` で受け取ります。
+
+`PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
+必ず応答が返る電文を `PrecededBy` に渡すと、その応答で要求が終わり、本来の応答が残ります。
 
 異常のときに応答し得る電文を `SendAsync` で送らないでください。遅れて届いた応答が、次の要求の応答に見えるおそれがあります。
 
@@ -94,7 +118,11 @@ static readonly Request<int[]> GetRouting = Request
 ```csharp
 try
 {
-    await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
+    await client.RequestAsync(Switch(output: 1, input: 9), cancellationToken);
+}
+catch (DeviceException ex)
+{
+    // 機器が断った
 }
 catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 {
@@ -112,10 +140,12 @@ catch (DenbunException ex)
 | 期限内に応答がそろわない | `DenbunException`(`ResponseTimeout`) | 作り直す |
 | 応答を待つ間に切れた | `DenbunException`(`ConnectionLost`) | つなぎ直す |
 | 呼び出し側がキャンセルした | `DenbunCanceledException`(`OperationCanceledException` の派生) | そのまま |
-| 機器が異常を返した | `Parse` の中で投げた例外 | そのまま |
+| 機器が断った | `Parse` の中で投げた `DeviceException` | そのまま |
+| 応答を解釈できない | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
 - 電文を自動で送り直すことはありません。
 - 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
+- つなぎ直しても期限切れや解釈できない応答が続く場合は、再接続の間隔を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って捨てます。
 
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
@@ -142,14 +172,15 @@ await using var client = new DenbunClient(new ClientOptions
     Host = "192.0.2.10",
     Port = 5000,
     Framing = Framing.Delimited(Encoding.ASCII, send: "\r"),
-    IsNotification = frame => frame.Text.StartsWith("ALARM"),
+    Classify = frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response,
 });
 client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
 client.Start();
 ```
 
-機器が自発的に電文を送る場合は、必ず `IsNotification` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
-通知と判別した電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。
+機器が自発的に電文を送る場合は、必ず `Classify` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
+`Notification` とした電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。空行のような意味のない電文は `FrameKind.Ignore` にすると捨てます。
+`Classify` は届いた全ての電文について呼ばれます。例外を投げると、その電文を使わずに接続を作り直します。
 
 通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。
 
@@ -201,7 +232,8 @@ builder.Services.AddDenbun(denbun =>
 {
     denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
     denbun.Client("switcher")
-        .ConfigureOptions(options => options.IsNotification = frame => frame.Text.StartsWith("ALARM"))
+        .ConfigureOptions(options => options.Classify =
+            frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response)
         .OnNotification((services, frame, token) =>
             services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token))
         .Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
@@ -292,7 +324,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 ## サンプル
 
-- [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、結果不明の切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
+- [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、機器クラスの書き方、結果不明の切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): .NET Framework 4.8 のコンソールアプリ。
 

@@ -145,15 +145,51 @@ internal sealed class Connection
         await exchange.Answered.Task.ConfigureAwait(false);
       }
 
-      _monitor.Completed(operation, exchange.Elapsed);
-      operation.Succeed(new Response(exchange.Frames));
+      Finish(operation, new Response(exchange.Frames), exchange.Elapsed);
     }
     else
     {
-      var exception = reason!.ToException();
-      _monitor.Failed(operation, exception, exchange.Elapsed);
-      operation.Fail(exception);
+      Fail(operation, reason!, exchange.Elapsed);
     }
+  }
+
+  /// <summary>
+  /// 応答を解釈して結果を決める。次の操作を始める前に行い、解釈できなければ接続を閉じる。
+  /// 応答の対応がずれていた場合に、ずれたまま次へ進まないため。
+  /// </summary>
+  private void Finish(Operation operation, Response response, TimeSpan elapsed)
+  {
+    object? result;
+    try
+    {
+      result = operation.Parse(response);
+    }
+    catch (DeviceException ex)
+    {
+      _monitor.Rejected(operation, ex, elapsed);
+      operation.Fail(ex);
+      return;
+    }
+    catch (Exception ex)
+    {
+      // 例外のメッセージには受信内容が入ることがあるため、理由には種類だけを書く。詳しくは警告ログに残す
+      var reason = new CloseReason(
+          DenbunFailure.ProtocolViolation, $"応答を解釈できませんでした({ex.GetType().Name})。", ex);
+      _monitor.Uninterpretable(response);
+      Close(reason);
+      Fail(operation, reason, elapsed);
+      return;
+    }
+
+    _monitor.Completed(operation, elapsed);
+    operation.Succeed(result);
+  }
+
+  private void Fail(Operation operation, CloseReason reason, TimeSpan elapsed)
+  {
+    var exception = reason.ToException();
+    _monitor.Failed(operation, exception, elapsed);
+    operation.Fail(exception);
   }
 
   private static async Task WaitForBothAsync(Task write, Task answered)
@@ -228,8 +264,13 @@ internal sealed class Connection
   /// <summary>届いた電文を、実行中の操作の応答か、それ以外かに振り分ける。</summary>
   private void Dispatch(Frame frame, Exchange? exchange)
   {
-    var isResponse = exchange is { Operation.ExpectsResponse: true, IsAnswered: false }
-        && !(_options.IsNotification is { } isNotification && Invoke(isNotification, frame, nameof(ClientOptions.IsNotification)));
+    var kind = _options.Classify is { } classify ? Invoke(classify, frame, nameof(ClientOptions.Classify)) : FrameKind.Response;
+    if (kind is not (FrameKind.Response or FrameKind.Notification or FrameKind.Ignore))
+    {
+      throw new FramingException($"{nameof(ClientOptions.Classify)} が未知の値を返しました: {kind}");
+    }
+
+    var isResponse = kind == FrameKind.Response && exchange is { Operation.ExpectsResponse: true, IsAnswered: false };
     var isLast = isResponse
         && (exchange!.Operation.IsComplete is not { } isComplete || Invoke(isComplete, frame, nameof(Request.Until)));
     lock (_gate)
@@ -251,7 +292,12 @@ internal sealed class Connection
       }
     }
 
-    _monitor.Received(frame, isResponse ? exchange!.Operation : null);
+    _monitor.Received(frame, isResponse ? exchange!.Operation : null, isIgnored: kind == FrameKind.Ignore);
+    if (kind == FrameKind.Ignore)
+    {
+      return;
+    }
+
     if (!isResponse)
     {
       _onNotification(frame);
@@ -266,11 +312,11 @@ internal sealed class Connection
     }
   }
 
-  private static bool Invoke(Func<Frame, bool> predicate, Frame frame, string name)
+  private static T Invoke<T>(Func<Frame, T> callback, Frame frame, string name)
   {
     try
     {
-      return predicate(frame);
+      return callback(frame);
     }
     catch (Exception ex)
     {

@@ -178,21 +178,23 @@ public class ClientTests
   }
 
   [Fact]
-  public async Task 機器の異常応答を例外にしても_接続は維持される()
+  public async Task 機器が断ると_その例外が届き_接続は維持される()
   {
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port);
     using var link = await device.AcceptAsync();
-    var strict = Request.Create("A").Parse<int>(r => throw new InvalidDataException(r.Last.Text));
+    var strict = Request.Create("A").Parse<int>(r => throw new SampleDeviceException(r.Last.Text));
 
     var request = client.RequestAsync(strict);
     await link.ReadAsync();
     await link.WriteAsync("E01\r");
 
-    Assert.Equal("E01", (await Assert.ThrowsAsync<InvalidDataException>(() => request)).Message);
+    Assert.Equal("E01", (await Assert.ThrowsAsync<SampleDeviceException>(() => request)).Message);
     await client.SendAsync("B");
     Assert.Equal("B", await link.ReadAsync());
   }
+
+  private sealed class SampleDeviceException(string message) : DeviceException(message);
 
   [Fact]
   public async Task 完了条件の例外は_原因つきで失敗し_接続を作り直す()

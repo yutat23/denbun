@@ -10,12 +10,12 @@ public class TraceTests
   public async Task クライアントの出来事は_起きた順に操作と対応付けて伝わる()
   {
     using var device = new FakeDevice();
-    await using var client = new DenbunClient(Create.Options(device.Port, o => o.IsNotification = f => f.Text == "N"));
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.Classify = f => f.Text == "N" ? FrameKind.Notification : FrameKind.Response));
     var traces = Collect(client);
     client.Start();
     using (var link = await device.AcceptAsync())
     {
-      var request = client.RequestAsync(Request.Create("A", "B").Until(f => f.Text == "b"));
+      var request = client.RequestAsync(Request.Create("B").PrecededBy("A").Until(f => f.Text == "b"));
       await link.ReadAsync();
       await link.ReadAsync();
       await link.WriteAsync("a\rN\rb\r");

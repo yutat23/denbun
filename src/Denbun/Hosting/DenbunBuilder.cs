@@ -88,7 +88,7 @@ public sealed class DenbunClientBuilder
   }
 
   /// <summary>
-  /// 設定を変える。<see cref="ClientOptions.IsNotification"/> など、設定ファイルに書けないものを加えるときに使う。
+  /// 設定を変える。<see cref="ClientOptions.Classify"/> など、設定ファイルに書けないものを加えるときに使う。
   /// </summary>
   public DenbunClientBuilder ConfigureOptions(Action<ClientOptions> configure)
   {

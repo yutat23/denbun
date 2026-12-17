@@ -136,6 +136,25 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
+  /// <param name="operation">機器が断った操作。</param>
+  /// <param name="exception">呼び出し側に伝えた例外。</param>
+  /// <param name="elapsed">送信を始めてからの時間。</param>
+  public void Rejected(Operation operation, DeviceException exception, TimeSpan elapsed)
+  {
+    if (trace.IsEnabled)
+    {
+      var e = CreateTrace(TraceKind.Rejected, operation, elapsed);
+      e.Error = exception.Message;
+      trace.Publish(e);
+    }
+  }
+
+  /// <summary>仕様書と見比べられるよう、解釈できなかった応答をそのまま残す。例外は、続く切断の記録に残る。</summary>
+  public void Uninterpretable(Response response)
+      => logger.LogWarning(
+          "{Name}: 応答を解釈できないため、接続を作り直します: {Response}",
+          options.Name, string.Join(" ", response.Frames.Select(static f => ControlText.Escape(f.ToString()))));
+
   /// <param name="operation">失敗した操作。</param>
   /// <param name="exception">呼び出し側に伝えた例外。</param>
   /// <param name="elapsed">送信を始めてからの時間。始めていなければ null。</param>
@@ -160,7 +179,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  public void Received(Frame frame, Operation? operation)
+  public void Received(Frame frame, Operation? operation, bool isIgnored)
   {
     lock (_gate)
     {
@@ -168,10 +187,13 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       _lastReceivedAt = frame.ReceivedAt;
     }
 
-    if (logger.IsEnabled(MessageLevel))
+    var level = isIgnored ? LogLevel.Debug : MessageLevel;
+    if (logger.IsEnabled(level))
     {
       logger.Log(
-          MessageLevel, "{Name}: 受信({Kind}) {Message}", options.Name, operation is null ? "通知" : "応答", ControlText.Escape(frame.ToString()));
+          level,
+          "{Name}: 受信({Kind}) {Message}",
+          options.Name, isIgnored ? "無視" : operation is null ? "通知" : "応答", ControlText.Escape(frame.ToString()));
     }
 
     if (trace.IsEnabled)
@@ -179,6 +201,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       trace.Publish(new TraceEventArgs(TraceKind.Received)
       {
         Frame = frame,
+        IsIgnored = isIgnored,
         OperationId = operation?.Id,
         IsPoll = operation?.IsPoll ?? false,
       });

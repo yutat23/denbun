@@ -8,12 +8,9 @@ It is made for devices such as video switchers, power controllers and measuring 
 It takes care of terminators, matching responses to requests, reconnection and timeouts.
 
 ```csharp
-// Switch, then receive the resulting state. No other request gets in between the two messages.
-int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
+// Query the state, check the response, and receive it as a typed value.
+int[] routing = await client.RequestAsync(GetRouting, cancellationToken);
 ```
-
-You can also send several messages first: `PrecededBy("X1=9", "X2=5")`.
-A request completes on its first response by default. If the device answers every message, send each one as its own request, or use `Until` to receive up to the last response; a leftover response could otherwise be taken as the answer to the next request.
 
 Exception messages, logs and XML documentation are in Japanese.
 
@@ -62,10 +59,33 @@ Put the message and the way to read its response into a reusable `Request`.
 ```csharp
 static readonly Request<int[]> GetRouting = Request
     .Create("P")
-    .Parse(response => response.Last.Terminator == "#"
-        ? response.Last.Text.Split(';').Select(int.Parse).ToArray()
-        : throw new InvalidOperationException("The device returned an error: " + response.Last.Terminator));
+    .Parse(response => response.Last.Terminator switch
+    {
+        "#" => response.Last.Text.Split(';').Select(int.Parse).ToArray(),
+        "?" or "!" => throw new DeviceException("The device rejected the request"),
+        _ => throw new FormatException("Unknown terminator"),
+    });
 ```
+
+Check in `Parse` that the response has the expected form. What happens next depends on the exception it throws.
+
+| Outcome of `Parse` | What the caller gets | Connection |
+|---|---|---|
+| Returned a value | The value | Kept |
+| Threw `DeviceException` | The same exception | Kept |
+| Threw anything else, e.g. `int.Parse` failed | `DenbunException` (`ProtocolViolation`) | Replaced |
+
+Use `DeviceException` only for responses that the specification defines as errors or rejections. An unexpected response may belong to another request, so the connection is replaced instead of carrying the mismatch over to the next one.
+`Parse` runs as part of the communication, even after the caller has canceled. Keep it to a short conversion, and save state after you receive the result.
+
+A request completes on its first response by default. If the device also answers the switch command, send the switch and the query as separate requests, one after the other.
+
+```csharp
+await client.RequestAsync(Switch(output: 1, input: 9)); // Checks the response to the switch
+int[] routing = await client.RequestAsync(GetRouting);
+```
+
+To reuse the messages of a device, put them in an ordinary class that takes a `DenbunClient`. See the [sample](./samples/Denbun.Sample/Switcher.cs).
 
 ### Messages without a response
 
@@ -73,6 +93,7 @@ Choose according to how the device behaves.
 
 | Device behavior | How to write it |
 |---|---|
+| Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
 | Never responds | `SendAsync("X1=9")`. Completes when the write finishes |
 | Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=9")`. Check the result with the query response |
 | Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
@@ -83,11 +104,14 @@ static readonly Request<int[]> GetRouting = Request
     .Create("P")
     .Until(frame => frame.Terminator == "#")
     .Parse(response => response.Frames.Count > 1
-        ? throw new InvalidOperationException("The device rejected the switch")
+        ? throw new DeviceException("The device rejected the switch")
         : response.Last.Text.Split(';').Select(int.Parse).ToArray());
 ```
 
 `response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
+
+You can also send several messages first: `PrecededBy("X1=9", "X2=5")`. No other request gets in between.
+If you pass a message that is always answered to `PrecededBy`, that answer completes the request and the real response is left over.
 
 Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
 
@@ -96,7 +120,11 @@ Do not use `SendAsync` for messages that may be answered on error. A late answer
 ```csharp
 try
 {
-    await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
+    await client.RequestAsync(Switch(output: 1, input: 9), cancellationToken);
+}
+catch (DeviceException ex)
+{
+    // The device rejected it.
 }
 catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 {
@@ -114,10 +142,12 @@ catch (DenbunException ex)
 | The response was not complete in time | `DenbunException` (`ResponseTimeout`) | Replaced |
 | Disconnected while waiting | `DenbunException` (`ConnectionLost`) | Reconnected |
 | The caller canceled | `DenbunCanceledException` (an `OperationCanceledException`) | Kept |
-| The device returned an error | The exception thrown in `Parse` | Kept |
+| The device rejected the request | The `DeviceException` thrown in `Parse` | Kept |
+| The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Replaced |
 
 - Messages are never resent automatically.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
+- If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default).
 - Canceling after sending has started only stops the waiting. The response is still received in the background and discarded.
 
 Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) runs from acceptance until sending starts; `ResponseTimeout` (5 seconds by default) runs from there until the response is complete.
@@ -144,14 +174,15 @@ await using var client = new DenbunClient(new ClientOptions
     Host = "192.0.2.10",
     Port = 5000,
     Framing = Framing.Delimited(Encoding.ASCII, send: "\r"),
-    IsNotification = frame => frame.Text.StartsWith("ALARM"),
+    Classify = frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response,
 });
 client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
 client.Start();
 ```
 
-Always set `IsNotification` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
-Messages identified as notifications go only to `OnNotification`, not to `response.Frames`.
+Always set `Classify` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
+Messages classified as `Notification` go only to `OnNotification`, not to `response.Frames`. Meaningless messages, such as empty lines, can be dropped with `FrameKind.Ignore`.
+`Classify` is called for every message received. If it throws, the message is not used and the connection is replaced.
 
 If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` tells how many.
 
@@ -203,7 +234,8 @@ builder.Services.AddDenbun(denbun =>
 {
     denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
     denbun.Client("switcher")
-        .ConfigureOptions(options => options.IsNotification = frame => frame.Text.StartsWith("ALARM"))
+        .ConfigureOptions(options => options.Classify =
+            frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response)
         .OnNotification((services, frame, token) =>
             services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token))
         .Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>

@@ -39,6 +39,8 @@ internal sealed record Entry
 
   public bool Canceled { get; init; }
 
+  public bool Ignored { get; init; }
+
   public string? Error { get; init; }
 
   public string? Incomplete { get; init; }
@@ -140,7 +142,7 @@ internal sealed class History(int capacity)
     }
 
     nodes.Add(node);
-    if (node.Value.Kind == TraceKind.Failed)
+    if (node.Value.Kind is TraceKind.Failed or TraceKind.Rejected)
     {
       // 失敗した定期照会は間引かない
       log.Polls.Remove(op);

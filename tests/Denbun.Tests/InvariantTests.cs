@@ -115,7 +115,7 @@ public class InvariantTests
     await using var client = Create.Started(device.Port);
     using var link = await device.AcceptAsync();
 
-    var request = client.RequestAsync(Request.Create("SET", "STATUS").Until(f => f.Text.Contains(';')));
+    var request = client.RequestAsync(Request.Create("STATUS").PrecededBy("SET").Until(f => f.Text.Contains(';')));
     var next = client.SendAsync("NEXT");
     await link.ReadAsync();
     await link.ReadAsync();
@@ -250,7 +250,7 @@ public class InvariantTests
   {
     using var device = new FakeDevice();
     await using var client = new DenbunClient(
-        Create.Options(device.Port, o => o.IsNotification = f => f.Text.StartsWith("ALARM")));
+        Create.Options(device.Port, o => o.Classify = f => f.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response));
     var notified = System.Threading.Channels.Channel.CreateUnbounded<string>();
     client.OnNotification((frame, _) => notified.Writer.WriteAsync(frame.Text).AsTask());
     client.Start();

@@ -100,7 +100,9 @@ function forget(log, items) {
   }
 }
 
-const isFailed = (item) => item.result?.kind === 'failed';
+const isFailed = (item) => item.result?.kind === 'failed' || item.result?.kind === 'rejected';
+
+const failureOf = (result) => result.kind === 'rejected' ? '機器が拒否' : result.canceled ? '取り消し' : REASONS[result.reason] ?? result.reason ?? '失敗';
 const isProblem = (item) => isFailed(item) || (item.type === 'event' && isBadEvent(item.entry));
 const isBadEvent = (entry) => entry.kind === 'connectFailed' || (entry.kind === 'disconnected' && (entry.reason !== 'Stopped' || 'incomplete' in entry));
 
@@ -235,11 +237,10 @@ function outcomeOf(item) {
   const received = receivedLines(item.received);
   if (!result) return received.length ? received : [h('span', { class: 'line note' }, item.sent.length ? '応答を待っています' : '')];
   if (result.kind === 'completed') return received.length ? received : [h('span', { class: 'line note' }, '送信しました(応答を待たない電文)')];
-  const label = result.canceled ? '取り消し' : REASONS[result.reason] ?? result.reason ?? '失敗';
   return [
     ...received,
-    h('span', { class: 'line fail' }, h('span', { class: 'arrow fail' }, '✕'), label),
-    h('span', { class: 'note' }, result.delivery === 'PossiblySent' ? '機器に届いた可能性があります' : '機器には送っていません'),
+    h('span', { class: 'line fail' }, h('span', { class: 'arrow fail' }, '✕'), failureOf(result)),
+    h('span', { class: 'note' }, result.kind === 'rejected' ? result.error : result.delivery === 'PossiblySent' ? '機器に届いた可能性があります' : '機器には送っていません'),
   ];
 }
 
@@ -260,7 +261,7 @@ function buildSummary(row) {
   const { entry } = row;
   if (row.type === 'message') {
     const sent = entry.kind === 'sending';
-    const tag = entry.remote ? h('span', { class: 'tag' }, entry.remote) : h('span', { class: 'tag' }, '通知');
+    const tag = entry.remote ? h('span', { class: 'tag' }, entry.remote) : h('span', { class: 'tag' }, entry.ignored ? '無視' : '通知');
     const content = cell(sent ? sentLines([entry]) : receivedLines([entry]));
     content.append(tag);
     // サーバーでは、相手から受信した電文が左、こちらの応答が右になる
@@ -514,7 +515,7 @@ function renderChart(ops) {
       const bar = h('i');
       if (!failed) bar.style.height = `${item.result.ms / max * 100}%`;
       const request = requestsOf(item).flatMap((e) => e.messages ?? []).join(' ');
-      const result = failed ? `✕ ${REASONS[item.result.reason] ?? '失敗'}` : formatElapsed(item.result.ms);
+      const result = failed ? `✕ ${failureOf(item.result)}` : formatElapsed(item.result.ms);
       const tip = `${item.date.getMonth() + 1}/${item.date.getDate()} ${formatMs(item.date)}  ${result}\n${request.replace(CONTROLS, controlPicture).slice(0, 80)}`;
       return h('button', {
         type: 'button', class: failed && 'bad', 'aria-label': tip, tabindex: '-1',
@@ -640,6 +641,7 @@ function exportLines(e) {
     return [`${e.kind === 'sending' ? '送信 →' : '受信 ←'}${who} ${text}${e.hex ? `  [${spaced(e.hex, e.size)}]` : ''}`];
   }
   if (e.kind === 'completed') return [`完了 ${formatElapsed(e.ms)}`];
+  if (e.kind === 'rejected') return [`機器が拒否 ${e.error ?? ''}`];
   if (e.kind === 'failed') return [`失敗 ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
   if (e.kind === 'connected') return [`接続${who}`];
   if (e.kind === 'connectFailed') return [`接続できません${e.count > 1 ? ` (${e.count}回)` : ''}: ${e.error ?? ''}`];

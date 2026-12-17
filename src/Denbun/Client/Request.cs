@@ -5,9 +5,9 @@ namespace Denbun;
 /// </summary>
 public sealed class Request
 {
-  private Request(string[] messages)
+  private Request(string message)
   {
-    Messages = Array.AsReadOnly(messages);
+    Messages = Array.AsReadOnly([message]);
   }
 
   private Request(Request source)
@@ -28,22 +28,15 @@ public sealed class Request
   internal TimeSpan? ResponseTimeout { get; private set; }
 
   /// <summary>
-  /// 要求を作る。応答は、既定では最初の 1 件で完了する。
+  /// 電文を 1 件送り、その応答を待つ要求を作る。応答は、既定では最初の 1 件で完了する。
   /// </summary>
   /// <remarks>
-  /// 電文ごとに応答が返る機器へ複数の電文を送るときは、1 電文ずつ別の要求にするか、<see cref="Until"/> で最後の応答まで受け取る。
-  /// 残った応答が、次の要求の応答に見えるおそれがある。
+  /// 電文ごとに応答が返る機器へ続けて送るときは、1 件ずつ別の要求にして、順に待つ。
+  /// 応答のない電文を先に送るときは <see cref="PrecededBy"/> を使う。
   /// </remarks>
-  /// <param name="messages">送る電文。終端は自動で付くため含めない。</param>
-  public static Request Create(params string[] messages)
-  {
-    if (messages is null || messages.Length == 0 || messages.Any(static m => m is null))
-    {
-      throw new ArgumentException("電文を 1 つ以上指定してください。", nameof(messages));
-    }
-
-    return new Request((string[])messages.Clone());
-  }
+  /// <param name="message">送る電文。終端は自動で付くため含めない。</param>
+  public static Request Create(string message)
+      => new(message ?? throw new ArgumentNullException(nameof(message)));
 
   /// <summary>
   /// 条件を満たす電文が届くまで受け取る。複数行の応答や、先行する電文が異常時だけ応答する機器で使う。
@@ -52,9 +45,21 @@ public sealed class Request
   public Request Until(Func<Frame, bool> isComplete)
       => new(this) { IsComplete = isComplete ?? throw new ArgumentNullException(nameof(isComplete)) };
 
-  /// <summary>この要求の前に送る電文を加える。応答のないコマンドと状態照会を 1 つの操作にする。</summary>
+  /// <summary>この要求の前に送る電文を加える。成功しても応答のないコマンドと状態照会を、1 つの操作にする。</summary>
+  /// <remarks>
+  /// 必ず応答が返る電文には使わないこと。その応答でこの要求が終わり、本来の応答が残る。
+  /// 失敗したときだけ応答が返る電文なら、<see cref="Until"/> で照会の応答まで受け取る。
+  /// </remarks>
+  /// <param name="messages">先に送る電文。終端は自動で付くため含めない。</param>
   public Request PrecededBy(params string[] messages)
-      => new(this) { Messages = Array.AsReadOnly([.. Create(messages).Messages, .. Messages]) };
+  {
+    if (messages is null || messages.Length == 0 || messages.Any(static m => m is null))
+    {
+      throw new ArgumentException("電文を 1 つ以上指定してください。", nameof(messages));
+    }
+
+    return new Request(this) { Messages = Array.AsReadOnly([.. messages, .. Messages]) };
+  }
 
   /// <summary>受け付けてから送信を始めるまでの期限を、この要求だけ変える。</summary>
   public Request WithQueueTimeout(TimeSpan timeout)
@@ -64,9 +69,18 @@ public sealed class Request
   public Request WithResponseTimeout(TimeSpan timeout)
       => new(this) { ResponseTimeout = Timeouts.Validate(timeout, nameof(timeout)) };
 
-  /// <summary>応答を型に変換する。</summary>
+  /// <summary>応答の形を確かめて、型に変換する。終わるまで、次の操作は始まらない。</summary>
+  /// <remarks>
+  /// 例外の種類で、その後の動きが変わる。
+  /// <list type="bullet">
+  /// <item><see cref="DeviceException"/>: 機器が断った。そのまま呼び出し側に届き、接続は維持される。</item>
+  /// <item>それ以外: 応答を解釈できない。呼び出し側には <see cref="DenbunException"/>(<see cref="DenbunFailure.ProtocolViolation"/>)が届き、
+  /// 応答の取り違えを次の操作に持ち越さないよう、接続を作り直す。</item>
+  /// </list>
+  /// </remarks>
   /// <param name="parse">
-  /// 変換処理。機器の異常応答は、ここで例外にする。例外はそのまま呼び出し側に届き、接続は維持される。
+  /// 変換処理。通信の処理の中で呼ばれるため、すぐに返すこと。状態の保存などは、結果を受け取ってから行う。
+  /// 呼び出し側がキャンセルしても呼ばれる。<see cref="CancellationToken"/> は使わないこと。
   /// </param>
   public Request<T> Parse<T>(Func<Response, T> parse)
       => new(this, parse ?? throw new ArgumentNullException(nameof(parse)));
@@ -85,7 +99,7 @@ public sealed class Request<T>
 
   internal Request Inner { get; }
 
-  internal T ParseResponse(Response response) => _parse(response);
+  internal object? ParseResponse(Response response) => _parse(response);
 
   /// <inheritdoc cref="Request.PrecededBy"/>
   public Request<T> PrecededBy(params string[] messages) => new(Inner.PrecededBy(messages), _parse);

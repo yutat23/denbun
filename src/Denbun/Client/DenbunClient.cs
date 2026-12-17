@@ -149,13 +149,14 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
   /// <summary>要求を 1 つの操作として実行し、応答を返す。</summary>
-  public Task<Response> RequestAsync(Request request, CancellationToken cancellationToken = default)
-      => ExecuteAsync(
+  public async Task<Response> RequestAsync(Request request, CancellationToken cancellationToken = default)
+      => (Response)(await ExecuteAsync(
           GetSupervisor(),
-          CreateOperation(request ?? throw new ArgumentNullException(nameof(request)), cancellationToken));
+          CreateOperation(request ?? throw new ArgumentNullException(nameof(request)), cancellationToken)).ConfigureAwait(false))!;
 
   /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
-  /// <summary>要求を 1 つの操作として実行し、応答を変換して返す。変換時の例外はそのまま届く。</summary>
+  /// <summary>要求を 1 つの操作として実行し、応答を変換して返す。</summary>
+  /// <exception cref="DeviceException">機器が要求を断り、<see cref="Request.Parse"/> の処理がこれを投げた場合。</exception>
   public async Task<T> RequestAsync<T>(Request<T> request, CancellationToken cancellationToken = default)
   {
     if (request is null)
@@ -163,7 +164,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       throw new ArgumentNullException(nameof(request));
     }
 
-    return request.ParseResponse(await RequestAsync(request.Inner, cancellationToken).ConfigureAwait(false));
+    return (T)(await ExecuteAsync(GetSupervisor(), CreateOperation(request, cancellationToken)).ConfigureAwait(false))!;
   }
 
   /// <summary>
@@ -195,7 +196,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     Timeouts.Validate(every, nameof(every));
 
     // 電文の誤りは、実行中のログではなくここで分かるようにする
-    _ = CreateOperation(request.Inner, CancellationToken.None);
+    _ = CreateOperation(request, CancellationToken.None);
 
     var poller = new Poller<T>(this, request, every, onResult, onError, _logger);
     lock (_gate)
@@ -220,7 +221,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// 設定できるのは 1 つで、後から設定したものに置き換わる。
   /// </summary>
   /// <remarks>
-  /// 操作の途中に届く通知を応答と区別するには、<see cref="ClientOptions.IsNotification"/> も設定する。
+  /// 操作の途中に届く通知を応答と区別するには、<see cref="ClientOptions.Classify"/> も設定する。
   /// 処理が遅れて 1000 件たまると、その後の通知は捨てる。捨てた数は <see cref="ConnectionSnapshot.DroppedNotifications"/> で分かる。
   /// </remarks>
   public void OnNotification(Func<Frame, CancellationToken, Task> handler)
@@ -247,11 +248,20 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <param name="cancellationToken">呼び出し側のキャンセル。</param>
   /// <param name="pollTarget">定期照会の場合に、照会の対象とする接続。</param>
   /// <param name="pollTimeout">定期照会の場合の待ち期限。</param>
-  internal Operation CreateOperation(
-      Request request, CancellationToken cancellationToken, Connection? pollTarget = null, TimeSpan? pollTimeout = null)
+  internal Operation CreateOperation<T>(
+      Request<T> request, CancellationToken cancellationToken, Connection? pollTarget = null, TimeSpan? pollTimeout = null)
+      => CreateOperation(request.Inner, cancellationToken, pollTarget, pollTimeout, request.ParseResponse);
+
+  private Operation CreateOperation(
+      Request request,
+      CancellationToken cancellationToken,
+      Connection? pollTarget = null,
+      TimeSpan? pollTimeout = null,
+      Func<Response, object?>? parse = null)
       => new(request.Messages, _options.Framing!)
       {
         ExpectsResponse = true,
+        Parse = parse ?? (static response => response),
         IsComplete = request.IsComplete,
         IsPoll = pollTarget is not null,
         Target = pollTarget,
@@ -261,7 +271,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       };
 
   /// <summary>操作を並べて結果を待つ。待つのをやめても、送信を始めた操作は接続側で続く。</summary>
-  internal static async Task<Response> ExecuteAsync(ConnectionSupervisor supervisor, Operation operation)
+  internal static async Task<object?> ExecuteAsync(ConnectionSupervisor supervisor, Operation operation)
   {
     if (operation.CancellationToken.IsCancellationRequested)
     {

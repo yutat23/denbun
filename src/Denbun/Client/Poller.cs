@@ -70,11 +70,11 @@ internal sealed class Poller<T>(
   {
     try
     {
-      var operation = _client.CreateOperation(request.Inner, token, connection, interval);
-      Response response;
+      var operation = _client.CreateOperation(request, token, connection, interval);
+      T result;
       try
       {
-        response = await DenbunClient.ExecuteAsync(supervisor, operation).ConfigureAwait(false);
+        result = (T)(await DenbunClient.ExecuteAsync(supervisor, operation).ConfigureAwait(false))!;
       }
       catch (DenbunException ex) when (ex is { Delivery: DeliveryState.NotSent, Reason: not DenbunFailure.QueueTimeout })
       {
@@ -82,7 +82,7 @@ internal sealed class Poller<T>(
         return;
       }
 
-      await onResult(request.ParseResponse(response), token).ConfigureAwait(false);
+      await onResult(result, token).ConfigureAwait(false);
     }
     catch (Exception ex) when (!token.IsCancellationRequested)
     {

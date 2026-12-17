@@ -8,7 +8,7 @@ namespace Denbun;
 /// </summary>
 internal sealed class Operation
 {
-  private readonly TaskCompletionSource<Response> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private readonly TaskCompletionSource<object?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly Stopwatch _waiting = Stopwatch.StartNew();
   private static long _lastId;
 
@@ -40,6 +40,9 @@ internal sealed class Operation
   /// <summary>最後の応答かどうか。null なら最初の 1 件で完了する。</summary>
   public Func<Frame, bool>? IsComplete { get; init; }
 
+  /// <summary>応答を結果に変換する。省略すると <see cref="Response"/> のまま返す。</summary>
+  public Func<Response, object?> Parse { get; init; } = static response => response;
+
   public TimeSpan QueueTimeout { get; init; }
 
   public TimeSpan ResponseTimeout { get; init; }
@@ -58,9 +61,10 @@ internal sealed class Operation
   /// <summary>通知の処理が遅れていても、期限切れやキャンセルの後に送り始めないための確認。</summary>
   public bool IsWithdrawn => CancellationToken.IsCancellationRequested || _waiting.Elapsed >= QueueTimeout;
 
-  public Task<Response> Completion => _completion.Task;
+  /// <summary><see cref="Parse"/> の戻り値で完了する。</summary>
+  public Task<object?> Completion => _completion.Task;
 
-  public void Succeed(Response response) => _completion.TrySetResult(response);
+  public void Succeed(object? result) => _completion.TrySetResult(result);
 
   /// <returns>既に結果が決まっていれば false。</returns>
   public bool Fail(Exception exception) => _completion.TrySetException(exception);
