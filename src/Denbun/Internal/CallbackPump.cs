@@ -1,0 +1,67 @@
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+
+namespace Denbun;
+
+/// <summary>
+/// 利用者の処理を、通信とは別の流れで 1 件ずつ順に呼ぶ。遅い処理や例外で通信を止めないために使う。
+/// </summary>
+internal sealed class CallbackPump<T>
+{
+  private readonly Channel<T> _channel;
+  private readonly Func<T, CancellationToken, Task> _callback;
+  private readonly string _description;
+  private readonly ILogger _logger;
+  private readonly CancellationTokenSource _stopping = new();
+  private long _dropped;
+
+  public CallbackPump(string description, int capacity, Func<T, CancellationToken, Task> callback, ILogger logger)
+  {
+    _description = description;
+    _callback = callback;
+    _logger = logger;
+    _channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity) { SingleReader = true });
+    _ = Task.Run(RunAsync);
+  }
+
+  public void Post(T item)
+  {
+    if (!_channel.Writer.TryWrite(item) && !_stopping.IsCancellationRequested)
+    {
+      var dropped = Interlocked.Increment(ref _dropped);
+      _logger.LogWarning("{Description}の処理が追いつかず、破棄しました(累計 {Dropped} 件)", _description, dropped);
+    }
+  }
+
+  /// <summary>
+  /// 受け付けを終える。残りは処理し、実行中の処理にはキャンセルを伝える。
+  /// 処理の中から呼ばれても止まらないよう、完了は待たない。
+  /// </summary>
+  public void Stop()
+  {
+    _channel.Writer.TryComplete();
+    _stopping.CancelSafely(_logger);
+  }
+
+  private async Task RunAsync()
+  {
+    while (await _channel.Reader.WaitToReadAsync().ConfigureAwait(false))
+    {
+      while (_channel.Reader.TryRead(out var item))
+      {
+        try
+        {
+          await _callback(item, _stopping.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+          // 停止による中断
+        }
+        catch (Exception ex)
+        {
+          _logger.LogError(ex, "{Description}の処理が例外を投げました", _description);
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,317 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Denbun;
+
+/// <summary>
+/// 1 台の機器との接続を保ち、操作を 1 件ずつ順に実行する。
+/// </summary>
+/// <remarks>
+/// 全てのメンバーは、複数のスレッドから同時に呼び出せる。
+/// 通知・状態変化・定期照会の処理は、UI スレッドではないスレッドで呼ばれる。
+/// </remarks>
+public sealed class DenbunClient : IAsyncDisposable, IDisposable
+{
+  private const int CallbackCapacity = 1000;
+
+  private readonly ClientOptions _options;
+  private readonly ILogger _logger;
+  private readonly ClientMonitor _monitor;
+  private readonly CallbackPump<Frame> _notifications;
+  private readonly CallbackPump<ConnectionStateChangedEventArgs> _stateChanges;
+  private readonly List<Poller> _pollers = [];
+  private readonly object _gate = new();
+  private volatile ConnectionSupervisor? _supervisor;
+  private volatile Func<Frame, CancellationToken, Task>? _notificationHandler;
+  private Task? _disposing;
+
+  /// <summary>クライアントを作る。接続は <see cref="Start"/> を呼ぶまで始めない。</summary>
+  /// <exception cref="ArgumentException">設定に誤りがある場合。</exception>
+  public DenbunClient(ClientOptions options, ILogger<DenbunClient>? logger = null)
+  {
+    if (options is null)
+    {
+      throw new ArgumentNullException(nameof(options));
+    }
+
+    _options = options.ValidatedCopy();
+    _logger = logger ?? NullLogger<DenbunClient>.Instance;
+    _monitor = new ClientMonitor(_options, _logger);
+    _notifications = new CallbackPump<Frame>($"{Name}: 通知", CallbackCapacity, HandleNotificationAsync, _logger);
+    _stateChanges = new CallbackPump<ConnectionStateChangedEventArgs>(
+        $"{Name}: 状態変化", CallbackCapacity, HandleStateChangeAsync, _logger);
+  }
+
+  /// <summary>接続の状態が変わったときに、変わった順に呼ばれる。</summary>
+  public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
+
+  /// <summary>名前。</summary>
+  public string Name => _options.Name!;
+
+  /// <summary>現在の接続の状態。</summary>
+  public ConnectionState State => _monitor.State;
+
+  /// <summary>
+  /// 接続を始め、停止するまで保ち続ける。接続の完了は待たない。既に始めている場合は何もしない。
+  /// </summary>
+  public void Start()
+  {
+    lock (_gate)
+    {
+      if (_disposing is not null)
+      {
+        throw new ObjectDisposedException(nameof(DenbunClient));
+      }
+
+      if (_supervisor is { Stopping.IsCancellationRequested: false })
+      {
+        return;
+      }
+
+      _supervisor = new ConnectionSupervisor(
+          _options, _monitor, _stateChanges.Post, _notifications.Post, _supervisor?.Running ?? Task.CompletedTask);
+      foreach (var poller in _pollers)
+      {
+        Run(poller, _supervisor);
+      }
+    }
+  }
+
+  /// <summary>
+  /// 切断し、再接続もやめる。待っている操作は <see cref="DenbunFailure.Stopped"/> で失敗する。
+  /// </summary>
+  public Task StopAsync() => _supervisor?.StopAsync() ?? Task.CompletedTask;
+
+  /// <summary>接続するまで待つ。期限は <paramref name="cancellationToken"/> で指定する。</summary>
+  /// <remarks>送信や要求は自分で接続を待つため、先に呼ぶ必要はない。</remarks>
+  /// <exception cref="DenbunException">開始していない、または待っている間に停止した場合。</exception>
+  public async Task WaitForConnectionAsync(CancellationToken cancellationToken = default)
+      => await GetSupervisor().WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+  /// <summary>
+  /// 応答を待たずに送る。書き込みが終わると完了する。相手が受け取って実行したことは保証しない。
+  /// </summary>
+  /// <remarks>
+  /// 異常時だけ応答する電文には使わないこと。遅れて届いた応答が、次の操作の応答に見えるおそれがある。
+  /// 状態照会と合わせて <see cref="Request.Until"/> で受け取る。
+  /// </remarks>
+  /// <param name="message">電文。終端は自動で付くため含めない。</param>
+  /// <param name="cancellationToken">送信を始める前なら送らずにやめる。始めた後は、待つのだけをやめる。</param>
+  /// <exception cref="DenbunException">送れなかった場合。</exception>
+  /// <exception cref="DenbunCanceledException">キャンセルした場合。電文が届いた可能性があるかも分かる。</exception>
+  public Task SendAsync(string message, CancellationToken cancellationToken = default)
+  {
+    var operation = new Operation([message], _options.Framing!)
+    {
+      QueueTimeout = _options.QueueTimeout,
+      ResponseTimeout = _options.ResponseTimeout,
+      CancellationToken = cancellationToken,
+    };
+    return ExecuteAsync(GetSupervisor(), operation);
+  }
+
+  /// <summary>電文を 1 件送り、最初に届いた応答を返す。</summary>
+  /// <param name="message">電文。終端は自動で付くため含めない。</param>
+  /// <param name="cancellationToken">
+  /// 送信を始める前なら送らずにやめる。始めた後は待つのだけをやめ、届いた応答は捨てる。接続は切れない。
+  /// </param>
+  /// <exception cref="DenbunException">応答を得られなかった場合。</exception>
+  /// <exception cref="DenbunCanceledException">キャンセルした場合。電文が届いた可能性があるかも分かる。</exception>
+  public async Task<Frame> RequestAsync(string message, CancellationToken cancellationToken = default)
+      => (await RequestAsync(Request.Create(message), cancellationToken).ConfigureAwait(false)).Last;
+
+  /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
+  /// <summary>要求を 1 つの操作として実行し、応答を返す。</summary>
+  public Task<Response> RequestAsync(Request request, CancellationToken cancellationToken = default)
+      => ExecuteAsync(
+          GetSupervisor(),
+          CreateOperation(request ?? throw new ArgumentNullException(nameof(request)), cancellationToken));
+
+  /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
+  /// <summary>要求を 1 つの操作として実行し、応答を変換して返す。変換時の例外はそのまま届く。</summary>
+  public async Task<T> RequestAsync<T>(Request<T> request, CancellationToken cancellationToken = default)
+  {
+    if (request is null)
+    {
+      throw new ArgumentNullException(nameof(request));
+    }
+
+    return request.ParseResponse(await RequestAsync(request.Inner, cancellationToken).ConfigureAwait(false));
+  }
+
+  /// <summary>
+  /// 接続している間、定期的に要求を送る。接続した直後にも 1 回送る。
+  /// 通常の操作を優先し、前回の処理が終わるまで次は送らない。
+  /// 応答がなければ接続を作り直すため、機器の死活監視を兼ねる。
+  /// </summary>
+  /// <param name="request">送る要求。</param>
+  /// <param name="every">前回の処理が終わってから次を送るまでの間隔。</param>
+  /// <param name="onResult">応答を受け取る処理。</param>
+  /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。</param>
+  /// <returns>Dispose すると照会をやめる。</returns>
+  public IDisposable Poll<T>(
+      Request<T> request,
+      TimeSpan every,
+      Func<T, CancellationToken, Task> onResult,
+      Func<Exception, CancellationToken, Task>? onError = null)
+  {
+    if (request is null)
+    {
+      throw new ArgumentNullException(nameof(request));
+    }
+
+    if (onResult is null)
+    {
+      throw new ArgumentNullException(nameof(onResult));
+    }
+
+    Timeouts.Validate(every, nameof(every));
+
+    // 電文の誤りは、実行中のログではなくここで分かるようにする
+    _ = CreateOperation(request.Inner, CancellationToken.None);
+
+    var poller = new Poller<T>(this, request, every, onResult, onError, _logger);
+    lock (_gate)
+    {
+      if (_disposing is not null)
+      {
+        throw new ObjectDisposedException(nameof(DenbunClient));
+      }
+
+      _pollers.Add(poller);
+      if (_supervisor is { Stopping.IsCancellationRequested: false } supervisor)
+      {
+        Run(poller, supervisor);
+      }
+    }
+
+    return poller;
+  }
+
+  /// <summary>
+  /// 通知を受け取る処理を設定する。操作の応答ではない電文が、届いた順に 1 件ずつ渡される。
+  /// 設定できるのは 1 つで、後から設定したものに置き換わる。
+  /// </summary>
+  /// <remarks>
+  /// 操作の途中に届く通知を応答と区別するには、<see cref="ClientOptions.IsNotification"/> も設定する。
+  /// </remarks>
+  public void OnNotification(Func<Frame, CancellationToken, Task> handler)
+      => _notificationHandler = handler ?? throw new ArgumentNullException(nameof(handler));
+
+  /// <summary>接続状態と統計を取得する。</summary>
+  public ConnectionSnapshot GetSnapshot() => _monitor.GetSnapshot(_supervisor?.Queue.Count ?? 0);
+
+  /// <summary>停止して破棄する。実行中の通知などの処理は、キャンセルを伝えるだけで終了は待たない。</summary>
+  public async ValueTask DisposeAsync() => await DisposeOnceAsync().ConfigureAwait(false);
+
+  /// <summary>停止と破棄を始める。切断の完了は待たない。待つ場合は <see cref="DisposeAsync"/> を使う。</summary>
+  public void Dispose() => _ = DisposeOnceAsync();
+
+  internal void RemovePoller(Poller poller)
+  {
+    lock (_gate)
+    {
+      _pollers.Remove(poller);
+    }
+  }
+
+  /// <param name="request">要求。</param>
+  /// <param name="cancellationToken">呼び出し側のキャンセル。</param>
+  /// <param name="pollTarget">定期照会の場合に、照会の対象とする接続。</param>
+  /// <param name="pollTimeout">定期照会の場合の待ち期限。</param>
+  internal Operation CreateOperation(
+      Request request, CancellationToken cancellationToken, Connection? pollTarget = null, TimeSpan? pollTimeout = null)
+      => new(request.Messages, _options.Framing!)
+      {
+        ExpectsResponse = true,
+        IsComplete = request.IsComplete,
+        IsPoll = pollTarget is not null,
+        Target = pollTarget,
+        QueueTimeout = request.QueueTimeout ?? pollTimeout ?? _options.QueueTimeout,
+        ResponseTimeout = request.ResponseTimeout ?? _options.ResponseTimeout,
+        CancellationToken = cancellationToken,
+      };
+
+  /// <summary>操作を並べて結果を待つ。待つのをやめても、送信を始めた操作は接続側で続く。</summary>
+  internal static async Task<Response> ExecuteAsync(ConnectionSupervisor supervisor, Operation operation)
+  {
+    if (operation.CancellationToken.IsCancellationRequested)
+    {
+      throw new DenbunCanceledException(DeliveryState.NotSent, operation.CancellationToken);
+    }
+
+    var queue = supervisor.Queue;
+    queue.Enqueue(operation);
+    if (!operation.IsPoll)
+    {
+      supervisor.Wake();
+    }
+
+    void Expire()
+    {
+      if (!queue.TryWithdraw(operation))
+      {
+        return;
+      }
+
+      var connected = supervisor.Current is not null;
+      operation.Fail(new DenbunException(
+          connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
+          DeliveryState.NotSent,
+          connected
+              ? $"先に並んだ操作が終わらず、{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に送信を始められませんでした。"
+              : $"{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に接続できませんでした。",
+          supervisor.LastConnectError));
+    }
+
+    void Cancel()
+    {
+      var delivery = queue.TryWithdraw(operation) ? DeliveryState.NotSent : DeliveryState.PossiblySent;
+      operation.Fail(new DenbunCanceledException(delivery, operation.CancellationToken));
+    }
+
+    using (new Timer(_ => Expire(), null, operation.QueueTimeout, Timeout.InfiniteTimeSpan))
+    using (operation.CancellationToken.Register(Cancel))
+    {
+      return await operation.Completion.ConfigureAwait(false);
+    }
+  }
+
+  private static void Run(Poller poller, ConnectionSupervisor supervisor)
+      => _ = Task.Run(() => poller.RunAsync(supervisor));
+
+  private ConnectionSupervisor GetSupervisor() => _supervisor ?? throw OperationQueue.Stopped();
+
+  private Task DisposeOnceAsync()
+  {
+    lock (_gate)
+    {
+      // 何度呼ばれても、最初の破棄の完了を待てるようにする
+      return _disposing ??= Task.Run(async () =>
+      {
+        await StopAsync().ConfigureAwait(false);
+        _notifications.Stop();
+        _stateChanges.Stop();
+      });
+    }
+  }
+
+  private Task HandleNotificationAsync(Frame frame, CancellationToken cancellationToken)
+  {
+    if (_notificationHandler is { } handler)
+    {
+      return handler(frame, cancellationToken);
+    }
+
+    _logger.LogWarning(
+        "{Name}: 応答ではない電文を受信しましたが、OnNotification が設定されていません: {Message}",
+        Name, ControlText.Escape(frame.ToString()));
+    return Task.CompletedTask;
+  }
+
+  private Task HandleStateChangeAsync(ConnectionStateChangedEventArgs change, CancellationToken cancellationToken)
+  {
+    StateChanged?.Invoke(this, change);
+    return Task.CompletedTask;
+  }
+}

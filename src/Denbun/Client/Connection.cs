@@ -1,0 +1,283 @@
+namespace Denbun;
+
+/// <summary>接続が終わった理由。</summary>
+internal sealed class CloseReason(DenbunFailure failure, string message, Exception? exception = null)
+{
+  public DenbunFailure Failure { get; } = failure;
+
+  public string Message { get; } = message;
+
+  public Exception? Exception { get; } = exception;
+
+  public DenbunException ToException() => new(Failure, DeliveryState.PossiblySent, Message, Exception);
+}
+
+/// <summary>
+/// 確立した TCP 接続 1 本。つながっている間は使い続け、切れたら捨てる。
+/// 受信途中のデータも応答待ちもここが所有するので、次の接続には何も残らない。
+/// </summary>
+internal sealed class Connection
+{
+  private readonly Wire _wire;
+  private readonly ClientOptions _options;
+  private readonly OperationQueue _queue;
+  private readonly ClientMonitor _monitor;
+  private readonly Action<Frame> _onNotification;
+  private readonly FrameDecoder _decoder;
+
+  private readonly CancellationTokenSource _closing = new();
+  private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+  // _current と _reason を守る。応答の到着、期限切れ、切断のどれが先かは、ここだけで決まる
+  private readonly object _gate = new();
+  private Exchange? _current;
+  private CloseReason? _reason;
+
+  public Connection(
+      Wire wire,
+      ClientOptions options,
+      OperationQueue queue,
+      ClientMonitor monitor,
+      Action<Frame> onNotification)
+  {
+    _wire = wire;
+    _options = options;
+    _queue = queue;
+    _monitor = monitor;
+    _onNotification = onNotification;
+    _decoder = options.Framing!.CreateDecoder();
+  }
+
+  /// <summary>接続が終わると完了する。失敗にはならない。</summary>
+  public Task Closed => _closed.Task;
+
+  /// <summary>接続が終わるまで操作を実行し、終わった理由を返す。</summary>
+  public async Task<CloseReason> RunAsync(CancellationToken stoppingToken)
+  {
+    using (stoppingToken.Register(() => Close(new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。"))))
+    {
+      await Task.WhenAll(Task.Run(ReceiveAsync, CancellationToken.None), ExecuteOperationsAsync()).ConfigureAwait(false);
+    }
+
+    return _reason!;
+  }
+
+  private async Task ExecuteOperationsAsync()
+  {
+    while (await _queue.StartNextAsync(TryStart, _closing.Token).ConfigureAwait(false))
+    {
+      await ExecuteAsync(_current!).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>
+  /// 操作をこの接続に割り当てる。書き込みの完了より先に応答が届くことがあるため、書く前に受け付けを始める。
+  /// </summary>
+  private StartResult TryStart(Operation operation)
+  {
+    lock (_gate)
+    {
+      if (_reason is not null)
+      {
+        return StartResult.ConnectionClosed;
+      }
+
+      if (operation.Target is { } target && target != this)
+      {
+        return StartResult.Obsolete;
+      }
+
+      _current = new Exchange(operation);
+      return StartResult.Started;
+    }
+  }
+
+  private async Task ExecuteAsync(Exchange exchange)
+  {
+    var operation = exchange.Operation;
+    var write = _wire.WriteAsync(operation.Data);
+    var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
+    if (!await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false))
+    {
+      Close(new CloseReason(
+          DenbunFailure.ResponseTimeout,
+          $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"));
+    }
+    else if (write.IsFaulted)
+    {
+      Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception!.InnerException));
+    }
+
+    // ここで書き込みが終わっていないのは、接続を閉じた場合だけ。閉じたので、書き込みはすぐに終わる
+    var written = await SucceedsAsync(write).ConfigureAwait(false);
+    transfer.Forget();
+
+    CloseReason? reason;
+    lock (_gate)
+    {
+      _current = null;
+      reason = _reason;
+    }
+
+    if (written)
+    {
+      _monitor.Sent(operation.Messages);
+    }
+
+    // 応答を受け取った直後に切れた場合は、応答を優先する
+    if (written && (exchange.IsAnswered || !operation.ExpectsResponse))
+    {
+      operation.Succeed(new Response(exchange.Frames));
+    }
+    else
+    {
+      operation.Fail(reason!.ToException());
+    }
+  }
+
+  private static async Task WaitForBothAsync(Task write, Task answered)
+  {
+    await write.ConfigureAwait(false);
+    await answered.ConfigureAwait(false);
+  }
+
+  private static async Task<bool> SucceedsAsync(Task task)
+  {
+    try
+    {
+      await task.ConfigureAwait(false);
+      return true;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  private async Task ReceiveAsync()
+  {
+    var buffer = new byte[4096];
+    try
+    {
+      while (true)
+      {
+        var count = await _wire.ReadAsync(buffer).ConfigureAwait(false);
+        if (count == 0)
+        {
+          Close(new CloseReason(DenbunFailure.ConnectionLost, "相手が接続を閉じました。"));
+          return;
+        }
+
+        // まとめて届いた電文は、届いた時点の操作だけに対応させる。
+        // 処理している間に次の操作が始まっても、その応答にはしない
+        Exchange? exchange;
+        lock (_gate)
+        {
+          exchange = _current;
+        }
+
+        _decoder.Append(buffer, count);
+        while (_decoder.TryRead(out var frame))
+        {
+          Dispatch(frame, exchange);
+        }
+      }
+    }
+    catch (FramingException ex)
+    {
+      Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex));
+    }
+    catch (UserCallbackException ex)
+    {
+      Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex.InnerException));
+    }
+    catch (Exception ex)
+    {
+      // こちらから閉じた場合もここに来るが、その理由は既に記録されている
+      Close(new CloseReason(DenbunFailure.ConnectionLost, "受信中に接続が切れました。", ex));
+    }
+  }
+
+  /// <summary>届いた電文を、実行中の操作の応答か、それ以外かに振り分ける。</summary>
+  private void Dispatch(Frame frame, Exchange? exchange)
+  {
+    var isResponse = exchange is { Operation.ExpectsResponse: true, IsAnswered: false }
+        && !(_options.IsNotification is { } isNotification && Invoke(isNotification, frame, nameof(ClientOptions.IsNotification)));
+    var isLast = isResponse
+        && (exchange!.Operation.IsComplete is not { } isComplete || Invoke(isComplete, frame, nameof(Request.Until)));
+    lock (_gate)
+    {
+      if (_reason is not null)
+      {
+        // 期限切れの後に届いた応答など。この接続はもう信用できないので捨てる
+        return;
+      }
+
+      if (isResponse)
+      {
+        exchange!.Frames.Add(frame);
+        exchange.IsAnswered = isLast;
+      }
+    }
+
+    _monitor.Received(frame, isResponse);
+    if (!isResponse)
+    {
+      _onNotification(frame);
+    }
+    else if (isLast)
+    {
+      exchange!.Answered.TrySetResult(true);
+    }
+    else if (exchange!.Frames.Count >= _options.MaxResponseFrames)
+    {
+      throw new FramingException($"応答が上限の {_options.MaxResponseFrames} 件に達しても、完了条件を満たしませんでした。");
+    }
+  }
+
+  private static bool Invoke(Func<Frame, bool> predicate, Frame frame, string name)
+  {
+    try
+    {
+      return predicate(frame);
+    }
+    catch (Exception ex)
+    {
+      // 応答かどうかを決められないまま続けると、以降の対応がずれる
+      throw new UserCallbackException($"{name} に渡された処理が例外を投げました。", ex);
+    }
+  }
+
+  /// <summary>接続を終える。理由は最初のものだけが残る。</summary>
+  private void Close(CloseReason reason)
+  {
+    lock (_gate)
+    {
+      if (_reason is not null)
+      {
+        return;
+      }
+
+      _reason = reason;
+    }
+
+    _wire.Dispose();
+    _closing.Cancel();
+    _closed.TrySetResult(true);
+  }
+
+  private sealed class UserCallbackException(string message, Exception inner) : Exception(message, inner);
+
+  /// <summary>実行中の操作が、この接続でどこまで進んだか。</summary>
+  private sealed class Exchange(Operation operation)
+  {
+    public Operation Operation { get; } = operation;
+
+    public List<Frame> Frames { get; } = [];
+
+    public TaskCompletionSource<bool> Answered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>応答がそろったか。<see cref="Frames"/> は、これが true になった後は変わらない。</summary>
+    public bool IsAnswered { get; set; }
+  }
+}

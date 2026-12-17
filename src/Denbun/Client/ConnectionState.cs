@@ -1,0 +1,65 @@
+namespace Denbun;
+
+/// <summary>接続の状態。</summary>
+public enum ConnectionState
+{
+  /// <summary>開始していない、または停止した。</summary>
+  Stopped,
+
+  /// <summary>接続を試みている。再接続の待ち時間を含む。</summary>
+  Connecting,
+
+  /// <summary>接続している。</summary>
+  Connected,
+}
+
+/// <summary>接続の状態が変わったことを伝える。</summary>
+public sealed class ConnectionStateChangedEventArgs : EventArgs
+{
+  internal ConnectionStateChangedEventArgs(ConnectionState previous, ConnectionState current)
+  {
+    Previous = previous;
+    Current = current;
+  }
+
+  /// <summary>変わる前の状態。</summary>
+  public ConnectionState Previous { get; }
+
+  /// <summary>変わった後の状態。</summary>
+  public ConnectionState Current { get; }
+}
+
+/// <summary>ある時点の接続状態と統計。</summary>
+public sealed class ConnectionSnapshot
+{
+  internal ConnectionSnapshot()
+  {
+  }
+
+  /// <summary>接続の状態。</summary>
+  public ConnectionState State { get; internal set; }
+
+  /// <summary>現在の接続が確立した時刻。接続していなければ null。</summary>
+  public DateTimeOffset? ConnectedAt { get; internal set; }
+
+  /// <summary>最後に電文を受信した時刻。</summary>
+  public DateTimeOffset? LastReceivedAt { get; internal set; }
+
+  /// <summary>接続に成功した回数。</summary>
+  public long ConnectionCount { get; internal set; }
+
+  /// <summary>送信した電文の数。</summary>
+  public long MessagesSent { get; internal set; }
+
+  /// <summary>受信した電文の数。</summary>
+  public long MessagesReceived { get; internal set; }
+
+  /// <summary>送信を待っている操作の数。</summary>
+  public int QueuedOperations { get; internal set; }
+
+  /// <summary>最後に起きた接続の失敗または切断の理由。</summary>
+  public string? LastError { get; internal set; }
+
+  /// <summary><see cref="LastError"/> が起きた時刻。</summary>
+  public DateTimeOffset? LastErrorAt { get; internal set; }
+}

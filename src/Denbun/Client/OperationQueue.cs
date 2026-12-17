@@ -1,0 +1,150 @@
+namespace Denbun;
+
+/// <summary>操作を始めようとした結果。</summary>
+internal enum StartResult
+{
+  Started,
+
+  /// <summary>接続が使えない。操作は次の接続のために残す。</summary>
+  ConnectionClosed,
+
+  /// <summary>別の接続のための操作だった。もう意味がないので捨てる。</summary>
+  Obsolete,
+}
+
+/// <summary>
+/// 送信を待つ操作の列。「待っている」と「始まった」の境目はこのロックだけで決まるため、
+/// キャンセルや期限切れで取り下げた操作は、決して送信されない。
+/// </summary>
+internal sealed class OperationQueue(int capacity)
+{
+  private readonly object _gate = new();
+  private readonly LinkedList<Operation> _operations = new();
+  private readonly LinkedList<Operation> _polls = new();
+  private TaskCompletionSource<bool>? _arrival;
+  private bool _closed;
+
+  public int Count
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _operations.Count + _polls.Count;
+      }
+    }
+  }
+
+  /// <summary>定期照会以外の操作が待っているか。</summary>
+  public bool HasOperations
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _operations.Count > 0;
+      }
+    }
+  }
+
+  public void Enqueue(Operation operation)
+  {
+    lock (_gate)
+    {
+      if (_closed)
+      {
+        throw Stopped();
+      }
+
+      if (_operations.Count >= capacity && !operation.IsPoll)
+      {
+        throw new DenbunException(
+            DenbunFailure.QueueFull, DeliveryState.NotSent, $"送信を待つ操作が上限の {capacity} 件に達しています。");
+      }
+
+      GetList(operation).AddLast(operation);
+      _arrival?.TrySetResult(true);
+    }
+  }
+
+  /// <summary>まだ始まっていなければ取り下げる。false なら、既に始まっている。</summary>
+  public bool TryWithdraw(Operation operation)
+  {
+    lock (_gate)
+    {
+      GetList(operation).Remove(operation);
+      return !operation.IsStarted;
+    }
+  }
+
+  /// <summary>次の操作を始める。接続が終わるまで待ち、終わった場合は false を返す。</summary>
+  /// <param name="tryStart">
+  /// 操作を接続に割り当てる。列のロックの中で呼ぶので、取り下げと同時に起きても、どちらか一方だけが成立する。
+  /// </param>
+  /// <param name="closing">接続が終わったことを伝える。</param>
+  public async Task<bool> StartNextAsync(Func<Operation, StartResult> tryStart, CancellationToken closing)
+  {
+    while (true)
+    {
+      Task arrival;
+      lock (_gate)
+      {
+        while ((_operations.First ?? _polls.First) is { } node)
+        {
+          var operation = node.Value;
+          if (operation.IsWithdrawn)
+          {
+            // 期限切れやキャンセルの処理がまだ届いていない。結果はそちらで確定する
+            node.List!.Remove(node);
+            continue;
+          }
+
+          switch (tryStart(operation))
+          {
+            case StartResult.Started:
+              node.List!.Remove(node);
+              operation.IsStarted = true;
+              return true;
+            case StartResult.ConnectionClosed:
+              return false;
+            default:
+              node.List!.Remove(node);
+              operation.Fail(new DenbunException(
+                  DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信する前に接続が切れました。"));
+              continue;
+          }
+        }
+
+        _arrival = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        arrival = _arrival.Task;
+      }
+
+      if (!await arrival.CompletesWithinAsync(Timeout.InfiniteTimeSpan, closing).ConfigureAwait(false))
+      {
+        return false;
+      }
+    }
+  }
+
+  public void Close()
+  {
+    Operation[] remaining;
+    lock (_gate)
+    {
+      _closed = true;
+      remaining = [.. _operations, .. _polls];
+      _operations.Clear();
+      _polls.Clear();
+    }
+
+    foreach (var operation in remaining)
+    {
+      operation.Fail(Stopped());
+    }
+  }
+
+  public static DenbunException Stopped()
+      => new(DenbunFailure.Stopped, DeliveryState.NotSent, "クライアントは開始していないか、停止しています。");
+
+  private LinkedList<Operation> GetList(Operation operation) => operation.IsPoll ? _polls : _operations;
+}

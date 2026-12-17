@@ -1,0 +1,184 @@
+using System.Net;
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+
+namespace Denbun;
+
+/// <summary>サーバーに接続している相手 1 つ。</summary>
+public sealed class Session
+{
+  private readonly Wire _wire;
+  private readonly ServerOptions _options;
+  private readonly ILogger _logger;
+  private readonly SemaphoreSlim _sending = new(1, 1);
+
+  // 処理を待つ電文。あふれそうな間は受信を止め、相手の送信を待たせる
+  private readonly Channel<Frame> _received = Channel.CreateBounded<Frame>(100);
+  private readonly CancellationTokenSource _closing = new();
+  private readonly LogLevel _messageLevel;
+  private int _closed;
+
+  internal Session(long id, Wire wire, ServerOptions options, ILogger logger)
+  {
+    Id = id;
+    _wire = wire;
+    _options = options;
+    _logger = logger;
+    _messageLevel = options.LogMessages ? LogLevel.Information : LogLevel.Debug;
+  }
+
+  /// <summary>サーバー内で一意の番号。</summary>
+  public long Id { get; }
+
+  /// <summary>相手のアドレス。</summary>
+  public IPEndPoint RemoteEndPoint => _wire.RemoteEndPoint;
+
+  /// <summary>接続した時刻。</summary>
+  public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
+
+  /// <summary>接続しているか。</summary>
+  public bool IsConnected => Volatile.Read(ref _closed) == 0;
+
+  /// <summary>相手の要求とは関係なく電文を送る。</summary>
+  /// <param name="text">本文。終端は自動で付くため含めない。</param>
+  /// <param name="terminator">既定と異なる終端を使う場合に指定する。</param>
+  /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
+  /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
+  public async Task SendAsync(string text, string? terminator = null, CancellationToken cancellationToken = default)
+  {
+    var data = _options.Framing!.Encode(text, terminator);
+    await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+    try
+    {
+      if (!IsConnected)
+      {
+        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "相手は既に切断しています。");
+      }
+
+      // 途中でやめると相手側で電文が壊れるため、書き込みは中断しない
+      var write = _wire.WriteAsync(data);
+      if (!await write.CompletesWithinAsync(_options.SendTimeout, CancellationToken.None).ConfigureAwait(false))
+      {
+        write.Forget();
+        Disconnect();
+        throw new DenbunException(
+            DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent,
+            $"{_options.SendTimeout.TotalSeconds:0.###} 秒以内に書き込めなかったため、切断しました。");
+      }
+
+      await write.ConfigureAwait(false);
+      Log("送信", text);
+    }
+    catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+    {
+      Disconnect();
+      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "送信中に接続が切れました。", ex);
+    }
+    finally
+    {
+      _sending.Release();
+    }
+  }
+
+  /// <summary>切断する。</summary>
+  public void Disconnect()
+  {
+    if (Interlocked.Exchange(ref _closed, 1) == 0)
+    {
+      _wire.Dispose();
+      _closing.CancelSafely(_logger);
+    }
+  }
+
+  /// <summary>切断するまで受信する。電文は届いた順に、前の処理が終わってから次を処理する。</summary>
+  internal async Task RunAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    // 処理が長引いている間も相手の切断に気づけるよう、受信は処理と分ける
+    var processing = ProcessAsync(handler);
+    await ReceiveAsync().ConfigureAwait(false);
+
+    // 電文を送ってすぐに切断する相手もいるため、届いている分を処理する猶予を置く
+    await processing.CompletesWithinAsync(_options.DisconnectGracePeriod, _closing.Token).ConfigureAwait(false);
+    Disconnect();
+    await processing.ConfigureAwait(false);
+  }
+
+  private async Task ProcessAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    while (await _received.Reader.WaitToReadAsync().ConfigureAwait(false))
+    {
+      while (_received.Reader.TryRead(out var frame))
+      {
+        if (IsConnected)
+        {
+          await HandleAsync(handler, frame).ConfigureAwait(false);
+        }
+      }
+    }
+  }
+
+  private async Task ReceiveAsync()
+  {
+    var decoder = _options.Framing!.CreateDecoder();
+    var buffer = new byte[4096];
+    try
+    {
+      while (await _wire.ReadAsync(buffer).ConfigureAwait(false) is > 0 and var count)
+      {
+        decoder.Append(buffer, count);
+        while (decoder.TryRead(out var frame))
+        {
+          Log("受信", frame.ToString());
+          await _received.Writer.WriteAsync(frame, _closing.Token).ConfigureAwait(false);
+        }
+      }
+    }
+    catch (FramingException ex)
+    {
+      _logger.LogWarning("{Name}: セッション {Id} を切断します: {Reason}", _options.Name, Id, ex.Message);
+      Disconnect();
+    }
+    catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+    {
+      _logger.LogDebug(ex, "{Name}: セッション {Id} の受信が終わりました", _options.Name, Id);
+      Disconnect();
+    }
+    finally
+    {
+      _received.Writer.TryComplete();
+    }
+  }
+
+  private async Task HandleAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler, Frame frame)
+  {
+    try
+    {
+      var reply = await handler(this, frame, _closing.Token).ConfigureAwait(false);
+      if (reply?.Content is { } content)
+      {
+        await SendAsync(content, reply.Terminator, _closing.Token).ConfigureAwait(false);
+      }
+    }
+    catch (OperationCanceledException) when (!IsConnected)
+    {
+      // 処理中に切断された
+    }
+    catch (DenbunException ex)
+    {
+      _logger.LogInformation("{Name}: セッション {Id} に返信できませんでした: {Reason}", _options.Name, Id, ex.Message);
+    }
+    catch (Exception ex)
+    {
+      // 1 件の処理の失敗で、他の電文やセッションを巻き込まない
+      _logger.LogError(ex, "{Name}: セッション {Id} の電文の処理が例外を投げました", _options.Name, Id);
+    }
+  }
+
+  private void Log(string direction, string text)
+  {
+    if (_logger.IsEnabled(_messageLevel))
+    {
+      _logger.Log(_messageLevel, "{Name}: セッション {Id} {Direction} {Message}", _options.Name, Id, direction, ControlText.Escape(text));
+    }
+  }
+}

@@ -1,0 +1,285 @@
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Denbun;
+
+/// <summary>
+/// 電文を受け付けて返信する。機器のスタブや、機器からの接続を待つアプリで使う。
+/// </summary>
+/// <remarks>イベントと受信処理は、UI スレッドではないスレッドで呼ばれる。</remarks>
+public sealed class DenbunServer : IAsyncDisposable, IDisposable
+{
+  private readonly ServerOptions _options;
+  private readonly ILogger _logger;
+  private readonly object _gate = new();
+  private readonly Dictionary<long, (Session Session, Task Running)> _sessions = [];
+
+  // 受信処理の中から StopAsync を呼ばれたときに、自分自身の終了を待たないための目印
+  private readonly AsyncLocal<Session?> _current = new();
+
+  private Func<Session, Frame, CancellationToken, Task<Reply>>? _handler;
+  private Socket? _listener;
+  private Task _accepting = Task.CompletedTask;
+  private long _lastSessionId;
+  private volatile bool _disposed;
+
+  /// <summary>サーバーを作る。待ち受けは <see cref="StartAsync"/> を呼ぶまで始めない。</summary>
+  /// <exception cref="ArgumentException">設定に誤りがある場合。</exception>
+  public DenbunServer(ServerOptions options, ILogger<DenbunServer>? logger = null)
+  {
+    if (options is null)
+    {
+      throw new ArgumentNullException(nameof(options));
+    }
+
+    _options = options.ValidatedCopy();
+    _logger = logger ?? NullLogger<DenbunServer>.Instance;
+    Port = _options.Port;
+  }
+
+  /// <summary>相手が接続したときに呼ばれる。</summary>
+  public event EventHandler<Session>? SessionConnected;
+
+  /// <summary>相手が切断したときに呼ばれる。</summary>
+  public event EventHandler<Session>? SessionDisconnected;
+
+  /// <summary>名前。</summary>
+  public string Name => _options.Name!;
+
+  /// <summary>待ち受けているポート。</summary>
+  public int Port { get; private set; }
+
+  /// <summary>待ち受けているか。</summary>
+  public bool IsRunning
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _listener is not null;
+      }
+    }
+  }
+
+  /// <summary>接続している相手の一覧。</summary>
+  public IReadOnlyList<Session> Sessions
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return [.. _sessions.Values.Select(static s => s.Session)];
+      }
+    }
+  }
+
+  /// <summary>
+  /// 受信した電文の処理を設定する。戻り値がそのまま返信になる。<see cref="StartAsync"/> より前に呼ぶこと。
+  /// </summary>
+  /// <param name="handler">
+  /// 同じ相手からの電文は、届いた順に 1 件ずつ渡される。相手が異なれば同時に呼ばれる。
+  /// 例外を投げると記録して返信せず、接続は維持する。
+  /// </param>
+  public void Handle(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    lock (_gate)
+    {
+      if (_listener is not null)
+      {
+        throw new InvalidOperationException("Handle は StartAsync より前に呼んでください。");
+      }
+
+      _handler = handler ?? throw new ArgumentNullException(nameof(handler));
+    }
+  }
+
+  /// <summary>待ち受けを始める。既に始めている場合は何もしない。</summary>
+  /// <exception cref="SocketException">ポートを使えない場合。</exception>
+  public Task StartAsync(CancellationToken cancellationToken = default)
+  {
+    cancellationToken.ThrowIfCancellationRequested();
+    lock (_gate)
+    {
+      if (_disposed)
+      {
+        throw new ObjectDisposedException(nameof(DenbunServer));
+      }
+
+      if (_listener is not null)
+      {
+        return Task.CompletedTask;
+      }
+
+      var handler = _handler ?? throw new InvalidOperationException("先に Handle で受信処理を設定してください。");
+      var listener = new Socket(_options.Address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+      try
+      {
+        listener.Bind(new IPEndPoint(_options.Address, _options.Port));
+        listener.Listen(int.MaxValue);
+      }
+      catch
+      {
+        listener.Dispose();
+        throw;
+      }
+
+      Port = ((IPEndPoint)listener.LocalEndPoint!).Port;
+      _listener = listener;
+      _accepting = Task.Run(() => AcceptAsync(listener, handler), CancellationToken.None);
+    }
+
+    _logger.LogInformation("{Name}: ポート {Port} で待ち受けを始めました", Name, Port);
+    return Task.CompletedTask;
+  }
+
+  /// <summary>待ち受けをやめ、全ての相手を切断し、受信処理が終わるまで待つ。</summary>
+  /// <param name="cancellationToken">受信処理の終了を待つのをやめる。待ち受けの停止と切断は必ず行う。</param>
+  public async Task StopAsync(CancellationToken cancellationToken = default)
+  {
+    Socket? listener;
+    (Session Session, Task Running)[] sessions;
+    Task accepting;
+    lock (_gate)
+    {
+      listener = _listener;
+      _listener = null;
+      sessions = [.. _sessions.Values];
+      accepting = _accepting;
+    }
+
+    // 切断すると利用者の処理が呼ばれることがあるため、ロックの外で行う
+    listener?.Dispose();
+    foreach (var (session, _) in sessions)
+    {
+      session.Disconnect();
+    }
+
+    // 前回の停止で待つのをやめていた場合も、残っている処理の終了を待つ
+    var running = sessions.Where(s => s.Session != _current.Value).Select(static s => s.Running);
+    await WaitAsync(Task.WhenAll([accepting, .. running]), cancellationToken).ConfigureAwait(false);
+    if (listener is not null)
+    {
+      _logger.LogInformation("{Name}: 停止しました", Name);
+    }
+  }
+
+  /// <summary>停止して破棄する。</summary>
+  public async ValueTask DisposeAsync()
+  {
+    _disposed = true;
+    await StopAsync().ConfigureAwait(false);
+  }
+
+  /// <summary>停止と破棄を始める。受信処理の終了は待たない。待つ場合は <see cref="DisposeAsync"/> を使う。</summary>
+  public void Dispose() => _ = DisposeAsync().AsTask();
+
+  private static async Task WaitAsync(Task task, CancellationToken cancellationToken)
+  {
+    if (!await task.CompletesWithinAsync(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false))
+    {
+      cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    await task.ConfigureAwait(false);
+  }
+
+  private async Task AcceptAsync(Socket listener, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    while (true)
+    {
+      Socket socket;
+      try
+      {
+        socket = await listener.AcceptAsync().ConfigureAwait(false);
+      }
+      catch (Exception ex)
+      {
+        if (!IsCurrent(listener))
+        {
+          return;
+        }
+
+        // ハンドル不足などの一時的な失敗で、待ち受けそのものを終わらせない
+        _logger.LogError(ex, "{Name}: 接続の受け付けに失敗しました", Name);
+        await Task.Delay(100).ConfigureAwait(false);
+        continue;
+      }
+
+      try
+      {
+        Accept(listener, socket, handler);
+      }
+      catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+      {
+        // 受け付けた直後に相手が切断した
+        _logger.LogDebug(ex, "{Name}: 接続はすぐに切断されました", Name);
+        socket.Dispose();
+      }
+    }
+  }
+
+  private bool IsCurrent(Socket listener)
+  {
+    lock (_gate)
+    {
+      return _listener == listener;
+    }
+  }
+
+  private void Accept(Socket listener, Socket socket, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    var wire = new Wire(socket, _options.TcpKeepAlive);
+    lock (_gate)
+    {
+      if (_listener == listener)
+      {
+        var session = new Session(++_lastSessionId, wire, _options, _logger);
+        _sessions.Add(session.Id, (session, Task.Run(() => RunSessionAsync(session, handler))));
+        return;
+      }
+    }
+
+    // 受け付けている間に停止した
+    wire.Dispose();
+  }
+
+  private async Task RunSessionAsync(Session session, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    _current.Value = session;
+    _logger.LogInformation("{Name}: セッション {Id} が {RemoteEndPoint} から接続しました", Name, session.Id, session.RemoteEndPoint);
+    Raise(SessionConnected, session);
+    try
+    {
+      await session.RunAsync(handler).ConfigureAwait(false);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "{Name}: セッション {Id} が想定外の例外で終わりました", Name, session.Id);
+    }
+
+    lock (_gate)
+    {
+      _sessions.Remove(session.Id);
+    }
+
+    _logger.LogInformation("{Name}: セッション {Id} が切断しました", Name, session.Id);
+    Raise(SessionDisconnected, session);
+  }
+
+  private void Raise(EventHandler<Session>? handlers, Session session)
+  {
+    foreach (var handler in handlers?.GetInvocationList() ?? [])
+    {
+      try
+      {
+        ((EventHandler<Session>)handler)(this, session);
+      }
+      catch (Exception ex)
+      {
+        _logger.LogError(ex, "{Name}: イベントの処理が例外を投げました", Name);
+      }
+    }
+  }
+}

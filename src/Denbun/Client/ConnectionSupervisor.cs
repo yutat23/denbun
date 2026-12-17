@@ -1,0 +1,179 @@
+namespace Denbun;
+
+/// <summary>
+/// 開始から停止まで、接続を保ち続ける。切れたら新しい <see cref="Connection"/> を作る。
+/// </summary>
+internal sealed class ConnectionSupervisor
+{
+  private readonly ClientOptions _options;
+  private readonly ClientMonitor _monitor;
+  private readonly Action<ConnectionStateChangedEventArgs> _onStateChanged;
+  private readonly Action<Frame> _onNotification;
+  private readonly CancellationTokenSource _stopping = new();
+
+  private TaskCompletionSource<Connection> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private TaskCompletionSource<bool> _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private volatile Exception? _lastConnectError;
+
+  public ConnectionSupervisor(
+      ClientOptions options,
+      ClientMonitor monitor,
+      Action<ConnectionStateChangedEventArgs> onStateChanged,
+      Action<Frame> onNotification,
+      Task previous)
+  {
+    _options = options;
+    _monitor = monitor;
+    _onStateChanged = onStateChanged;
+    _onNotification = onNotification;
+    Queue = new OperationQueue(options.MaxQueuedOperations);
+    Stopping = _stopping.Token;
+    if (previous.IsCompleted)
+    {
+      ChangeState(ConnectionState.Connecting);
+    }
+
+    Running = Task.Run(() => RunAsync(previous));
+  }
+
+  /// <summary>切断まで含めて終わると完了する。失敗にはならない。</summary>
+  public Task Running { get; }
+
+  public OperationQueue Queue { get; }
+
+  public CancellationToken Stopping { get; }
+
+  public Exception? LastConnectError => _lastConnectError;
+
+  /// <summary>接続するまで待つ。停止した場合は <see cref="DenbunException"/>。</summary>
+  public Task<Connection> WaitForConnectionAsync(CancellationToken cancellationToken)
+      => Volatile.Read(ref _connected).Task.WaitAsync(cancellationToken);
+
+  /// <summary>操作が来たことを伝え、再接続の待ち時間を切り上げる。</summary>
+  public void Wake() => Volatile.Read(ref _wake).TrySetResult(true);
+
+  /// <summary>現在の接続。接続していなければ null。</summary>
+  public Connection? Current
+      => Volatile.Read(ref _connected).Task is { Status: TaskStatus.RanToCompletion } task ? task.Result : null;
+
+  public Task StopAsync()
+  {
+    _monitor.Cancel(_stopping);
+    return Running;
+  }
+
+  private async Task RunAsync(Task previous)
+  {
+    var failures = 0;
+    try
+    {
+      // 停止を待たずに再開された場合、前の接続の後始末と状態の更新が混ざらないようにする
+      await previous.ConfigureAwait(false);
+      ChangeState(ConnectionState.Connecting);
+      while (!Stopping.IsCancellationRequested)
+      {
+        Wire wire;
+        try
+        {
+          wire = await Wire.ConnectAsync(
+              _options.Host, _options.Port, _options.ConnectTimeout, _options.TcpKeepAlive, Stopping).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+          if (Stopping.IsCancellationRequested)
+          {
+            break;
+          }
+
+          _lastConnectError = ex;
+          _monitor.ConnectFailed(ex, ++failures);
+          await DelayAsync(failures).ConfigureAwait(false);
+          continue;
+        }
+
+        _lastConnectError = null;
+        _monitor.Connected(failures);
+        var connectedAt = DateTime.UtcNow;
+        var reason = await UseAsync(wire).ConfigureAwait(false);
+        _monitor.Disconnected(reason);
+
+        // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
+        // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける
+        failures = DateTime.UtcNow - connectedAt >= _options.ReconnectInitialDelay ? 0 : failures + 1;
+        await DelayAsync(failures).ConfigureAwait(false);
+      }
+    }
+    catch (OperationCanceledException) when (Stopping.IsCancellationRequested)
+    {
+      // 停止した
+    }
+    catch (Exception ex)
+    {
+      // 再開したときに、この失敗を引き継がない
+      _monitor.Crashed(ex);
+    }
+    finally
+    {
+      Queue.Close();
+      ChangeState(ConnectionState.Stopped);
+      _connected.TrySetException(OperationQueue.Stopped());
+      _connected.Task.Forget();
+    }
+  }
+
+  private async Task<CloseReason> UseAsync(Wire wire)
+  {
+    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification);
+    ChangeState(ConnectionState.Connected);
+    _connected.TrySetResult(connection);
+
+    var reason = await connection.RunAsync(Stopping).ConfigureAwait(false);
+
+    Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
+    if (!Stopping.IsCancellationRequested)
+    {
+      ChangeState(ConnectionState.Connecting);
+    }
+
+    return reason;
+  }
+
+  private async Task DelayAsync(int failures)
+  {
+    if (failures == 0)
+    {
+      return;
+    }
+
+    // 操作が次々に来ても、最初の待ち時間より短い間隔では接続しない
+    var initial = _options.ReconnectInitialDelay;
+    await Task.Delay(initial, Stopping).ConfigureAwait(false);
+
+    // それを超える分は、操作が待っていれば期限に間に合うように切り上げる
+    var wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    Volatile.Write(ref _wake, wake);
+    var rest = GetDelay(failures) - initial;
+    if (rest > TimeSpan.Zero && !Queue.HasOperations)
+    {
+      await wake.Task.CompletesWithinAsync(rest, Stopping).ConfigureAwait(false);
+      Stopping.ThrowIfCancellationRequested();
+    }
+  }
+
+  private TimeSpan GetDelay(int failures)
+  {
+    // 何日も失敗し続けても桁あふれしないよう、倍々の途中で上限に止める
+    var milliseconds = _options.ReconnectInitialDelay.TotalMilliseconds * Math.Pow(2, Math.Min(failures - 1, 30));
+    return milliseconds >= _options.ReconnectMaxDelay.TotalMilliseconds
+        ? _options.ReconnectMaxDelay
+        : TimeSpan.FromMilliseconds(milliseconds);
+  }
+
+  private void ChangeState(ConnectionState state)
+  {
+    if (_monitor.ChangeState(state) is { } change)
+    {
+      _onStateChanged(change);
+    }
+  }
+}

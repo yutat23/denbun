@@ -1,0 +1,105 @@
+using Microsoft.Extensions.Configuration;
+
+namespace Denbun;
+
+/// <summary>
+/// クライアントの設定。<see cref="DenbunClient"/> は作成時に写しを取るため、後から変えても影響しない。
+/// </summary>
+public sealed class ClientOptions
+{
+  /// <summary>ログなどで使う名前。省略すると <c>host:port</c>。</summary>
+  public string? Name { get; set; }
+
+  /// <summary>接続先のホスト名または IP アドレス。</summary>
+  public string Host { get; set; } = "";
+
+  /// <summary>接続先のポート。</summary>
+  public int Port { get; set; }
+
+  /// <summary>電文の組み立て方と切り出し方。必須。</summary>
+  public Framing? Framing { get; set; }
+
+  /// <summary>接続 1 回あたりの期限。</summary>
+  public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+  /// <summary>
+  /// 受け付けてから送信を始めるまでの期限。接続待ちと順番待ちの両方を含み、再接続しても延びない。
+  /// </summary>
+  public TimeSpan QueueTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+  /// <summary>
+  /// 送信を始めてから応答がそろうまでの期限。応答を待たない送信では、書き込みの期限になる。
+  /// 超えると、遅れて届いた応答の取り違えを防ぐため接続を作り直す。
+  /// </summary>
+  public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+  /// <summary>再接続の最初の待ち時間。失敗が続くと <see cref="ReconnectMaxDelay"/> まで倍々に延びる。</summary>
+  public TimeSpan ReconnectInitialDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+  /// <summary>再接続の待ち時間の上限。</summary>
+  public TimeSpan ReconnectMaxDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+  /// <summary>送信を待てる操作の数。</summary>
+  public int MaxQueuedOperations { get; set; } = 1000;
+
+  /// <summary>1 つの操作で受け取れる電文の数。<see cref="Request.Until"/> の条件が成立しない場合の歯止め。</summary>
+  public int MaxResponseFrames { get; set; } = 1000;
+
+  /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
+  public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
+
+  /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
+  public bool LogMessages { get; set; }
+
+  /// <summary>
+  /// 機器が自発的に送る通知なら true を返す。操作の途中に届いた通知を、応答と取り違えないために使う。
+  /// 受信処理の中で呼ばれるため、すぐに返すこと。
+  /// </summary>
+  public Func<Frame, bool>? IsNotification { get; set; }
+
+  /// <summary>設定ファイルから読み込む。不明な項目や値の誤りは例外にする。</summary>
+  public static ClientOptions FromConfiguration(IConfigurationSection section)
+      => ConfigurationReader.ReadClient(section);
+
+  internal string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"{Host}:{Port}" : Name!;
+
+  internal ClientOptions ValidatedCopy()
+  {
+    if (string.IsNullOrWhiteSpace(Host))
+    {
+      throw new ArgumentException($"{nameof(Host)} を指定してください。");
+    }
+
+    if (Port is < 1 or > 65535)
+    {
+      throw new ArgumentException($"{nameof(Port)} は 1 から 65535 で指定してください: {Port}");
+    }
+
+    if (Framing is null)
+    {
+      throw new ArgumentException($"{nameof(Framing)} を指定してください。例: Framing.Delimited(Encoding.ASCII, \"\\r\")");
+    }
+
+    Timeouts.Validate(ConnectTimeout, nameof(ConnectTimeout));
+    Timeouts.Validate(QueueTimeout, nameof(QueueTimeout));
+    Timeouts.Validate(ResponseTimeout, nameof(ResponseTimeout));
+    Timeouts.Validate(ReconnectInitialDelay, nameof(ReconnectInitialDelay));
+    Timeouts.Validate(ReconnectMaxDelay, nameof(ReconnectMaxDelay));
+    if (ReconnectMaxDelay < ReconnectInitialDelay)
+    {
+      throw new ArgumentException($"{nameof(ReconnectMaxDelay)} は {nameof(ReconnectInitialDelay)} 以上にしてください。");
+    }
+
+    if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)
+    {
+      throw new ArgumentException($"{nameof(MaxQueuedOperations)} と {nameof(MaxResponseFrames)} は 1 以上にしてください。");
+    }
+
+    TcpKeepAlive?.Validate();
+
+    var copy = (ClientOptions)MemberwiseClone();
+    copy.Name = DisplayName;
+    copy.TcpKeepAlive = TcpKeepAlive?.Copy();
+    return copy;
+  }
+}
