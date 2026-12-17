@@ -13,6 +13,7 @@ int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancell
 ```
 
 `PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。
+1 つの要求は、既定では最初の応答で完了します。電文ごとに応答が返る機器では、1 電文ずつ別の要求にするか、`Until` で最後の応答まで受け取ってください。残った応答が、次の要求の応答に見えるおそれがあります。
 
 ## 対応環境
 
@@ -20,6 +21,8 @@ int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancell
 |---|---|
 | `net10.0` | .NET 10 以降 |
 | `netstandard2.0` | .NET Framework(4.8 で動作確認)など |
+
+監視画面の `Denbun.WebUI` は `net10.0` だけに対応します。
 
 ## インストール
 
@@ -259,6 +262,25 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 
 要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに断りたい場合にだけ `IsConnected` を見てください。
 
+### 監視画面(Web UI)
+
+`Denbun.WebUI` は、接続の状態と電文のやり取りをブラウザで見るための別パッケージです。画面が不要なら、入れる必要はありません。
+
+![監視画面](./docs/images/webui.png)
+
+```bash
+dotnet add package Denbun.WebUI
+```
+
+```csharp
+builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://localhost:8080/
+```
+
+`AddDenbun` で登録したクライアントと、DI に登録した `DenbunServer` が自動で並びます。要求と応答は 1 行にまとまり、かかった時間、失敗の理由、機器に届いた可能性があるかが分かります。
+使い方の詳細と、画面から送信できるようにする設定は [Denbun.WebUI の README](./src/Denbun.WebUI/README.md) にあります。
+
+独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、すぐに返してください。
+
 ## 注意
 
 - **文字コード**: Shift_JIS などは `DenbunEncoding.Get("shift_jis")` で取得できます。UTF-16 など、ASCII と互換のない文字コードは使えません。
@@ -271,6 +293,7 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 ## サンプル
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、結果不明の切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
+- [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): .NET Framework 4.8 のコンソールアプリ。
 
 設計の考え方は [docs/design.md](./docs/design.md) にあります。

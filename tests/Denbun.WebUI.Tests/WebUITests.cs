@@ -1,0 +1,368 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Denbun.Tests;
+
+public class WebUITests
+{
+  [Fact]
+  public async Task 画面を開くと_接続先の状態とこれまでの記録が届き_その後は増えた分だけが届く()
+  {
+    await using var site = await Site.StartAsync();
+    await site.Client.RequestAsync("HELLO");
+    using var http = site.CreateHttp();
+    using var page = await http.GetAsync("");
+    Assert.Contains("script-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
+    Assert.Contains("app.js", await page.Content.ReadAsStringAsync());
+
+    using var stream = await Updates.OpenAsync(http);
+    var first = (await stream.ReadAsync()).Data;
+    Assert.True(first.GetProperty("reset").GetBoolean());
+    Assert.Equal("off", first.GetProperty("send").GetString());
+    var target = first.GetProperty("targets")[0];
+    Assert.Equal(("client", "connected", 1), (target.GetProperty("kind").GetString(), target.GetProperty("state").GetString(), target.GetProperty("sent").GetInt32()));
+    Assert.Equal(["connected", "sending", "received", "completed"], Kinds(first));
+    Assert.Equal("48454C4C4F0D", first.GetProperty("entries")[1].GetProperty("hex").GetString());
+    Assert.Equal("re:HELLO", first.GetProperty("entries")[2].GetProperty("text").GetString());
+
+    await site.Client.RequestAsync("2");
+    var kinds = new List<string>();
+    while (kinds.Count < 3)
+    {
+      var next = (await stream.ReadAsync()).Data;
+      Assert.False(next.TryGetProperty("reset", out _));
+      kinds.AddRange(Kinds(next));
+    }
+
+    Assert.Equal(["sending", "received", "completed"], kinds);
+  }
+
+  [Fact]
+  public async Task つなぎ直した画面には続きだけを送り_アプリが再起動していれば全体を送る()
+  {
+    await using var site = await Site.StartAsync();
+    using var http = site.CreateHttp();
+    string id;
+    using (var stream = await Updates.OpenAsync(http))
+    {
+      id = (await stream.ReadAsync()).Id;
+    }
+
+    await site.Client.RequestAsync("A");
+    using var resumed = await Updates.OpenAsync(http, id);
+    var update = (await resumed.ReadAsync()).Data;
+    Assert.False(update.TryGetProperty("reset", out _));
+    Assert.Equal(["sending", "received", "completed"], Kinds(update));
+
+    using var restarted = await Updates.OpenAsync(http, "another:1");
+    update = (await restarted.ReadAsync()).Data;
+    Assert.True(update.GetProperty("reset").GetBoolean());
+    Assert.Equal(4, Kinds(update).Length);
+  }
+
+  [Fact]
+  public async Task 画面を開いたままでも_すぐに停止できる()
+  {
+    await using var site = await Site.StartAsync();
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    await stream.ReadAsync();
+
+    var stopwatch = Stopwatch.StartNew();
+    await site.UI.StopAsync();
+
+    Assert.InRange(stopwatch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+    Assert.Null(site.UI.Url);
+  }
+
+  [Fact]
+  public async Task この端末だけの画面は_他の名前で開こうとする要求を拒む()
+  {
+    await using var site = await Site.StartAsync();
+    using var http = site.CreateHttp();
+    foreach (var (host, expected) in new[] { ("evil.example", HttpStatusCode.Forbidden), ("localhost", HttpStatusCode.OK), ("127.0.0.1", HttpStatusCode.OK), ("[::1]", HttpStatusCode.OK) })
+    {
+      using var request = new HttpRequestMessage(HttpMethod.Get, "");
+      request.Headers.Host = $"{host}:{site.UI.Url!.Port}";
+      using var response = await http.SendAsync(request);
+      Assert.Equal(expected, response.StatusCode);
+    }
+  }
+
+  [Fact]
+  public async Task 内容を記録しない設定では_電文が画面に届かない()
+  {
+    await using var site = await Site.StartAsync(o => o.RecordMessages = false);
+    await site.Client.RequestAsync("SECRET");
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var update = (await stream.ReadAsync()).Data;
+
+    Assert.DoesNotContain("SECRET", update.GetRawText());
+    Assert.DoesNotContain(Convert.ToHexString("SECRET"u8), update.GetRawText());
+    Assert.Equal(7, update.GetProperty("entries")[1].GetProperty("size").GetInt32());
+  }
+
+  [Theory]
+  [InlineData(false, null, "1", HttpStatusCode.Forbidden)]
+  [InlineData(true, null, null, HttpStatusCode.Forbidden)]
+  [InlineData(true, null, "1", HttpStatusCode.OK)]
+  [InlineData(true, "合言葉", "1", HttpStatusCode.Forbidden)]
+  [InlineData(true, "合言葉", "%E5%90%88%E8%A8%80%E8%91%89", HttpStatusCode.OK)]
+  public async Task 送信は_許可されていてヘッダーが正しいときだけできる(bool allow, string? token, string? header, HttpStatusCode expected)
+  {
+    await using var site = await Site.StartAsync(o => (o.AllowSend, o.SendToken) = (allow, token));
+    using var http = site.CreateHttp();
+    using var response = await SendAsync(http, header, new { target = "c0", message = "X1=2" });
+
+    Assert.Equal(expected, response.StatusCode);
+    Assert.Equal(expected == HttpStatusCode.OK ? ["X1=2"] : [], site.ReceivedByDevice);
+  }
+
+  [Fact]
+  public async Task 送信の失敗と誤りは_理由が返る()
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    using var http = site.CreateHttp();
+
+    using var failed = await SendAsync(http, "1", new { target = "c0", message = "SILENT" });
+    Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+    Assert.Contains("応答", (await failed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+
+    using var noResponse = await SendAsync(http, "1", new { target = "c0", message = "SILENT", noResponse = true });
+    Assert.False((await noResponse.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("error", out _));
+
+    using var unknown = await SendAsync(http, "1", new { target = "c9", message = "A" });
+    Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    using var empty = await SendAsync(http, "1", new { target = "c0" });
+    Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+    using var notJson = new HttpRequestMessage(HttpMethod.Post, "api/send") { Content = new StringContent("A", Encoding.UTF8, "text/plain") };
+    notJson.Headers.Add("X-Denbun-Send", "1");
+    using var rejected = await http.SendAsync(notJson);
+    Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+  }
+
+  [Theory]
+  [InlineData(false, "off")]
+  [InlineData(true, "on")]
+  public async Task アプリの中で公開した画面からは_認証された人だけが合言葉なしで送信できる(bool isAuthenticated, string expected)
+  {
+    var builder = WebApplication.CreateSlimBuilder();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    builder.Services.AddDenbunWebUI(o => o.AllowSend = true);
+    await using var app = builder.Build();
+    app.Use((context, next) =>
+    {
+      context.User = new ClaimsPrincipal(new ClaimsIdentity(isAuthenticated ? "test" : null));
+      return next(context);
+    });
+    app.MapDenbunWebUI("/tools/denbun");
+    await app.StartAsync();
+    using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/tools/denbun/") };
+
+    using var redirected = await http.GetAsync("/tools/denbun");
+    Assert.Equal("/tools/denbun/", redirected.RequestMessage!.RequestUri!.AbsolutePath);
+    using var stream = await Updates.OpenAsync(http);
+    Assert.Equal(expected, (await stream.ReadAsync()).Data.GetProperty("send").GetString());
+    using var response = await SendAsync(http, "1", new { target = "c0", message = "A" });
+    Assert.Equal(isAuthenticated ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden, response.StatusCode);
+  }
+
+  [Fact]
+  public async Task DIで登録すると_クライアントとサーバーが最初の接続から記録される()
+  {
+    var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+    var server = CreateDevice([]);
+    await server.StartAsync();
+    builder.Services.AddSingleton(_ => server);
+    builder.Services.AddDenbun(denbun => denbun.AddClient("機器", CreateOptions(server.Port)));
+    builder.Services.AddDenbunWebUI(o => o.Port = 0);
+    using var host = builder.Build();
+    await host.StartAsync();
+    var ui = host.Services.GetRequiredService<DenbunWebUI>();
+    await host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("機器").RequestAsync("A");
+
+    var entries = ui.History.GetAfter(0).Entries;
+    Assert.Equal(["機器", server.Name], ui.GetStatuses().Select(t => t.Name));
+    Assert.Equal(TraceKind.Connected, entries.First(e => e.Target == "c0").Kind);
+    Assert.Equal(TraceKind.Connected, entries.First(e => e.Target == "s1").Kind);
+    await host.StopAsync();
+  }
+
+  [Fact]
+  public async Task 画面のポートが使えなくても_アプリは起動する()
+  {
+    using var occupied = new TcpListener(IPAddress.Loopback, 0);
+    occupied.Start();
+    var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+    builder.Services.AddDenbunWebUI(o => o.Port = ((IPEndPoint)occupied.LocalEndpoint).Port);
+    using var host = builder.Build();
+
+    await host.StartAsync();
+
+    Assert.Null(host.Services.GetRequiredService<DenbunWebUI>().Url);
+    await host.StopAsync();
+  }
+
+  [Fact]
+  public void 危険な設定と誤った設定は_登録した時点で例外になる()
+  {
+    var services = new ServiceCollection();
+    var ex = Assert.Throws<ArgumentException>(() => services.AddDenbunWebUI(o => (o.Port, o.Address, o.AllowSend) = (8080, "0.0.0.0", true)));
+    Assert.Contains("SendToken", ex.Message);
+    services.AddDenbunWebUI(o => (o.Port, o.Address, o.AllowSend, o.SendToken) = (8080, "0.0.0.0", true, "x"));
+    Assert.Throws<ArgumentException>(() => services.AddDenbunWebUI(o => o.Address = "どこか"));
+
+    var configuration = new ConfigurationBuilder().AddInMemoryCollection([new("WebUI:Prot", "8080")]).Build();
+    Assert.Throws<InvalidOperationException>(() => services.AddDenbunWebUI(configuration.GetSection("WebUI")));
+  }
+
+  [Fact]
+  public async Task 無効にすると_待ち受けも記録もしない()
+  {
+    await using var site = await Site.StartAsync(o => o.Enabled = false);
+    await site.Client.RequestAsync("A");
+
+    Assert.Null(site.UI.Url);
+    Assert.Empty(site.UI.GetStatuses());
+    Assert.Empty(site.UI.History.GetAfter(0).Entries);
+  }
+
+  private static string[] Kinds(JsonElement update)
+      => update.TryGetProperty("entries", out var entries) ? [.. entries.EnumerateArray().Select(e => e.GetProperty("kind").GetString()!)] : [];
+
+  private static Task<HttpResponseMessage> SendAsync(HttpClient http, string? header, object body)
+  {
+    var request = new HttpRequestMessage(HttpMethod.Post, "api/send") { Content = JsonContent.Create(body) };
+    if (header is not null)
+    {
+      request.Headers.Add("X-Denbun-Send", header);
+    }
+
+    return http.SendAsync(request);
+  }
+
+  private static ClientOptions CreateOptions(int port) => new()
+  {
+    Host = "127.0.0.1",
+    Port = port,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    ResponseTimeout = TimeSpan.FromMilliseconds(500),
+  };
+
+  private static DenbunServer CreateDevice(List<string> received)
+  {
+    var device = new DenbunServer(new ServerOptions { Address = IPAddress.Loopback, Framing = Framing.Delimited(Encoding.ASCII, "\r") });
+    device.Handle((_, frame, _) =>
+    {
+      lock (received)
+      {
+        received.Add(frame.Text);
+      }
+
+      return Task.FromResult(frame.Text == "SILENT" ? Reply.None : Reply.Text("re:" + frame.Text));
+    });
+    return device;
+  }
+
+  private sealed class Site : IAsyncDisposable
+  {
+    private readonly DenbunServer _device;
+    private readonly List<string> _received = [];
+
+    private Site(Action<WebUIOptions>? configure)
+    {
+      var options = new WebUIOptions { Port = 0 };
+      configure?.Invoke(options);
+      UI = new DenbunWebUI(options);
+      _device = CreateDevice(_received);
+    }
+
+    public DenbunWebUI UI { get; }
+
+    public DenbunClient Client { get; private set; } = null!;
+
+    public string[] ReceivedByDevice
+    {
+      get
+      {
+        lock (_received)
+        {
+          return [.. _received];
+        }
+      }
+    }
+
+    public static async Task<Site> StartAsync(Action<WebUIOptions>? configure = null)
+    {
+      var site = new Site(configure);
+      await site._device.StartAsync();
+      site.Client = new DenbunClient(CreateOptions(site._device.Port));
+      site.UI.Add(site.Client);
+      site.Client.Start();
+      await site.Client.WaitForConnectionAsync();
+      await site.UI.StartAsync();
+      return site;
+    }
+
+    public HttpClient CreateHttp() => new() { BaseAddress = new Uri($"http://127.0.0.1:{UI.Url!.Port}/"), Timeout = TimeSpan.FromSeconds(10) };
+
+    public async ValueTask DisposeAsync()
+    {
+      await UI.DisposeAsync();
+      await Client.DisposeAsync();
+      await _device.DisposeAsync();
+    }
+  }
+
+  private sealed class Updates(HttpResponseMessage response, StreamReader reader) : IDisposable
+  {
+    public static async Task<Updates> OpenAsync(HttpClient http, string? lastEventId = null)
+    {
+      using var request = new HttpRequestMessage(HttpMethod.Get, "api/stream");
+      if (lastEventId is not null)
+      {
+        request.Headers.Add("Last-Event-ID", lastEventId);
+      }
+
+      var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+      response.EnsureSuccessStatusCode();
+      return new Updates(response, new StreamReader(await response.Content.ReadAsStreamAsync()));
+    }
+
+    public async Task<(string Id, JsonElement Data)> ReadAsync()
+    {
+      using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+      var id = "";
+      while (await reader.ReadLineAsync(timeout.Token) is { } line)
+      {
+        if (line.StartsWith("id: ", StringComparison.Ordinal))
+        {
+          id = line[4..];
+        }
+        else if (line.StartsWith("data: ", StringComparison.Ordinal))
+        {
+          return (id, JsonDocument.Parse(line[6..]).RootElement);
+        }
+      }
+
+      throw new EndOfStreamException();
+    }
+
+    public void Dispose()
+    {
+      reader.Dispose();
+      response.Dispose();
+    }
+  }
+}

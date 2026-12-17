@@ -26,4 +26,6 @@ jobs:
         if: runner.os == 'Windows'
         run: dotnet run --project samples/Denbun.Sample.NetFramework --configuration Release --no-build
       - name: Pack
-        run: dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts
+        run: |
+          dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts
+          dotnet pack src/Denbun.WebUI/Denbun.WebUI.csproj --configuration Release --no-build --output artifacts

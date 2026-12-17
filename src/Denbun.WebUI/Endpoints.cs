@@ -1,0 +1,247 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Denbun;
+
+internal static class Endpoints
+{
+  /// <summary>
+  /// 送信時に付けさせるヘッダー。ブラウザは、独自のヘッダーが付いた要求を他のサイトから送らせないため、
+  /// 他のサイトを開いただけで機器が操作されることを防ぐ。トークンを使う場合は、その値を入れる。
+  /// </summary>
+  public const string SendHeader = "X-Denbun-Send";
+
+  private const int MaxSendBytes = 64 * 1024;
+  private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(500);
+  private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
+
+  private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+  {
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
+    Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+  };
+
+  /// <param name="endpoints">登録先。</param>
+  /// <param name="ui">画面。</param>
+  /// <param name="pattern">画面のパス。</param>
+  /// <param name="isLocal">この PC からしか届かないことが分かっているか。</param>
+  public static IEndpointConventionBuilder Map(IEndpointRouteBuilder endpoints, DenbunWebUI ui, string pattern, bool isLocal)
+  {
+    var group = endpoints.MapGroup(pattern);
+    group.MapGet("", (RequestDelegate)(context =>
+    {
+      // 画面の中のリンクは相対パスなので、末尾のスラッシュを必須にする
+      if (context.Request.Path.Value is not { } path || !path.EndsWith('/'))
+      {
+        context.Response.Redirect(context.Request.PathBase + context.Request.Path + "/" + context.Request.QueryString);
+        return Task.CompletedTask;
+      }
+
+      return WriteAssetAsync(context, "index.html", "text/html; charset=utf-8");
+    }));
+    group.MapGet("app.css", (RequestDelegate)(context => WriteAssetAsync(context, "app.css", "text/css; charset=utf-8")));
+    group.MapGet("app.js", (RequestDelegate)(context => WriteAssetAsync(context, "app.js", "text/javascript; charset=utf-8")));
+    group.MapGet("api/stream", (RequestDelegate)(context => StreamAsync(context, ui, isLocal)));
+    group.MapPost("api/send", (RequestDelegate)(context => SendAsync(context, ui, isLocal)));
+    return group;
+  }
+
+  private static async Task WriteAssetAsync(HttpContext context, string name, string contentType)
+  {
+    using var asset = typeof(Endpoints).Assembly.GetManifestResourceStream(name)!;
+    var headers = context.Response.Headers;
+    headers.ContentSecurityPolicy =
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; " +
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+    headers.XContentTypeOptions = "nosniff";
+    headers.CacheControl = "no-cache";
+    context.Response.ContentType = contentType;
+    await asset.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
+  }
+
+  /// <summary>最初に全体を、その後は変わった分だけを送り続ける。</summary>
+  private static async Task StreamAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
+  {
+    var response = context.Response;
+    response.ContentType = "text/event-stream; charset=utf-8";
+    response.Headers.CacheControl = "no-cache, no-store";
+    // nginx などの中継で、まとめて送られないようにする
+    response.Headers["X-Accel-Buffering"] = "no";
+
+    // 開いたままの画面があっても、アプリの終了を待たせない
+    var lifetime = context.RequestServices.GetRequiredService<IHostApplicationLifetime>();
+    using var stopping = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+    var seq = GetResumePoint(context.Request, ui);
+    var isFirst = true;
+    byte[] lastTargets = [];
+    var lastWrite = DateTime.UtcNow;
+    using var timer = new PeriodicTimer(Interval);
+    try
+    {
+      do
+      {
+        var (entries, lastSeq) = ui.History.GetAfter(seq ?? 0);
+        var targets = ui.GetStatuses();
+        var targetsJson = JsonSerializer.SerializeToUtf8Bytes(targets, Json);
+        var targetsChanged = !targetsJson.AsSpan().SequenceEqual(lastTargets);
+        if (isFirst || entries.Length > 0 || targetsChanged)
+        {
+          var update = JsonSerializer.Serialize(
+              new Update
+              {
+                Now = DateTimeOffset.UtcNow,
+                Reset = isFirst && seq is null,
+                Title = isFirst ? ui.Title : null,
+                Send = isFirst ? GetSendMode(context, ui, isLocal) : null,
+                Targets = targetsChanged ? targets : null,
+                Entries = entries.Length > 0 ? entries : null,
+              },
+              Json);
+          await response.WriteAsync($"id: {ui.Instance}:{lastSeq}\ndata: {update}\n\n", stopping.Token).ConfigureAwait(false);
+          (isFirst, lastTargets, seq, lastWrite) = (false, targetsJson, lastSeq, DateTime.UtcNow);
+        }
+        else if (DateTime.UtcNow - lastWrite >= KeepAliveInterval)
+        {
+          await response.WriteAsync(":\n\n", stopping.Token).ConfigureAwait(false);
+          lastWrite = DateTime.UtcNow;
+        }
+
+        await response.Body.FlushAsync(stopping.Token).ConfigureAwait(false);
+      }
+      while (await timer.WaitForNextTickAsync(stopping.Token).ConfigureAwait(false));
+    }
+    catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+    {
+      // 画面が閉じられた、またはアプリが終了する
+    }
+  }
+
+  /// <returns>画面がつなぎ直した場合に、どこまで受け取っているか。初めてか、アプリが再起動していれば null。</returns>
+  private static long? GetResumePoint(HttpRequest request, DenbunWebUI ui)
+  {
+    var id = request.Headers["Last-Event-ID"].ToString();
+    var separator = id.IndexOf(':');
+    return separator > 0 && id[..separator] == ui.Instance && long.TryParse(id[(separator + 1)..], out var seq) ? seq : null;
+  }
+
+  private static SendMode GetSendMode(HttpContext context, DenbunWebUI ui, bool isLocal)
+      => !ui.Options.AllowSend ? SendMode.Off
+          : ui.Options.SendToken is not null ? SendMode.Token
+          : isLocal || context.User.Identity?.IsAuthenticated == true ? SendMode.On
+          : SendMode.Off;
+
+  private static async Task SendAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
+  {
+    var header = context.Request.Headers[SendHeader].ToString();
+    var mode = GetSendMode(context, ui, isLocal);
+    if (mode == SendMode.Off || header.Length == 0)
+    {
+      await WriteAsync(StatusCodes.Status403Forbidden, "この画面からの送信は許可されていません。").ConfigureAwait(false);
+      return;
+    }
+
+    if (mode == SendMode.Token && !IsSameToken(header, ui.Options.SendToken!))
+    {
+      await WriteAsync(StatusCodes.Status403Forbidden, "合言葉が違います。").ConfigureAwait(false);
+      return;
+    }
+
+    SendRequest? request;
+    try
+    {
+      request = context.Request.ContentLength is > MaxSendBytes
+          ? null
+          : await context.Request.ReadFromJsonAsync<SendRequest>(Json, context.RequestAborted).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
+    {
+      request = null;
+    }
+
+    if (request is not { Target: { } target, Message: { } message })
+    {
+      await WriteAsync(StatusCodes.Status400BadRequest, "送信する電文を指定してください。").ConfigureAwait(false);
+      return;
+    }
+
+    if (ui.FindClient(target) is not { } client)
+    {
+      await WriteAsync(StatusCodes.Status404NotFound, "送信先が見つかりません。").ConfigureAwait(false);
+      return;
+    }
+
+    ui.Logger.LogInformation(
+        "監視画面({RemoteAddress})から {Name} へ送信します: {Message}",
+        context.Connection.RemoteIpAddress, client.Name, JsonSerializer.Serialize(message));
+    try
+    {
+      if (request.NoResponse)
+      {
+        await client.SendAsync(message, context.RequestAborted).ConfigureAwait(false);
+      }
+      else
+      {
+        await client.RequestAsync(message, context.RequestAborted).ConfigureAwait(false);
+      }
+
+      await WriteAsync(StatusCodes.Status200OK, null).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is DenbunException or ArgumentException)
+    {
+      // 電文の誤りと通信の失敗は、画面の操作としては正常な結果
+      await WriteAsync(StatusCodes.Status200OK, ex.Message).ConfigureAwait(false);
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+    {
+      // 画面が閉じられた
+    }
+
+    Task WriteAsync(int status, string? error)
+    {
+      context.Response.StatusCode = status;
+      return context.Response.WriteAsJsonAsync(new SendResult(error), Json, context.RequestAborted);
+    }
+  }
+
+  private static bool IsSameToken(string actual, string expected)
+  {
+    // 合言葉に日本語を使えるよう、画面側は URL エンコードして送る
+    return CryptographicOperations.FixedTimeEquals(
+        SHA256.HashData(Encoding.UTF8.GetBytes(Uri.UnescapeDataString(actual))),
+        SHA256.HashData(Encoding.UTF8.GetBytes(expected)));
+  }
+
+  private enum SendMode
+  {
+    Off,
+    On,
+    Token,
+  }
+
+  private sealed record Update
+  {
+    public DateTimeOffset Now { get; init; }
+
+    public bool Reset { get; init; }
+
+    public string? Title { get; init; }
+
+    public SendMode? Send { get; init; }
+
+    public TargetStatus[]? Targets { get; init; }
+
+    public Entry[]? Entries { get; init; }
+  }
+
+  private sealed record SendRequest(string? Target, string? Message, bool NoResponse);
+
+  private sealed record SendResult(string? Error);
+}

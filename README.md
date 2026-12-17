@@ -13,6 +13,7 @@ int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancell
 ```
 
 You can also send several messages first: `PrecededBy("X1=9", "X2=5")`.
+A request completes on its first response by default. If the device answers every message, send each one as its own request, or use `Until` to receive up to the last response; a leftover response could otherwise be taken as the answer to the next request.
 
 Exception messages, logs and XML documentation are in Japanese.
 
@@ -22,6 +23,8 @@ Exception messages, logs and XML documentation are in Japanese.
 |---|---|
 | `net10.0` | .NET 10 or later |
 | `netstandard2.0` | .NET Framework (verified on 4.8) and others |
+
+The monitoring page, `Denbun.WebUI`, supports `net10.0` only.
 
 ## Installation
 
@@ -261,6 +264,25 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 
 Requests wait for the connection by themselves, so there is no need to check first. Look at `IsConnected` only when you want to refuse immediately while disconnected.
 
+### Monitoring page (Web UI)
+
+`Denbun.WebUI` is a separate package that shows connection states and traffic in a browser. Skip it if you do not need a page. The page itself is in Japanese.
+
+![Monitoring page](./docs/images/webui.png)
+
+```bash
+dotnet add package Denbun.WebUI
+```
+
+```csharp
+builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://localhost:8080/
+```
+
+Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
+By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
+
+To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly.
+
 ## Notes
 
 - **Encodings**: Get Shift_JIS and others with `DenbunEncoding.Get("shift_jis")`. Encodings that are not ASCII-compatible, such as UTF-16, are not supported.
@@ -273,6 +295,7 @@ Requests wait for the connection by themselves, so there is no need to check fir
 ## Samples
 
 - `samples/Denbun.Sample`: Generic Host, configuration file, device stub, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
+- `samples/Denbun.Sample.WebUI`: The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
 - `samples/Denbun.Sample.NetFramework`: A .NET Framework 4.8 console application.
 
 ## License

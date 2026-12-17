@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>通信の監視</title>
+<link id="icon" rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<nav class="side" aria-label="接続先">
+  <header class="app">
+    <h1 id="app-title">通信の監視</h1>
+    <p id="app-summary">読み込み中</p>
+  </header>
+  <ul id="targets" class="targets-list"></ul>
+</nav>
+
+<main>
+  <p id="offline" class="notice bad" role="status" hidden></p>
+
+  <section id="head" class="head" aria-labelledby="name">
+    <div class="plate">
+      <h2 id="name"></h2>
+      <p id="address"></p>
+      <p id="state" class="state"></p>
+    </div>
+    <p id="problem" class="notice bad" hidden></p>
+    <div id="overview" class="overview">
+      <dl id="stats" class="stats"></dl>
+      <figure id="chart" class="chart" hidden>
+        <figcaption>応答時間 <span id="chart-max"></span></figcaption>
+        <div id="bars" class="bars"></div>
+      </figure>
+    </div>
+  </section>
+
+  <div class="tools" role="group" aria-label="記録の表示">
+    <input id="search" type="search" placeholder="電文を検索" aria-label="電文を検索" autocomplete="off" spellcheck="false">
+    <label class="check"><input id="only-problems" type="checkbox"> 失敗と切断だけ</label>
+    <label class="check"><input id="hide-polls" type="checkbox"> 定期照会を隠す</label>
+    <fieldset class="switch">
+      <legend class="sr">電文の表し方</legend>
+      <label><input type="radio" name="format" value="text" checked><span>文字</span></label>
+      <label><input type="radio" name="format" value="hex"><span>16進</span></label>
+    </fieldset>
+    <button id="save" type="button" class="quiet">記録を保存</button>
+  </div>
+
+  <div class="log-frame">
+    <div id="log" class="log" tabindex="0" role="region" aria-label="通信の記録">
+      <button id="older" type="button" class="quiet older" hidden>これより前の記録を表示</button>
+      <div id="rows"></div>
+      <p id="empty" class="empty" hidden></p>
+    </div>
+    <button id="latest" type="button" class="latest" hidden></button>
+  </div>
+
+  <form id="send" class="send" hidden>
+    <textarea id="send-text" rows="1" placeholder="送信する電文(1行に1つ。終端は自動で付きます)" aria-label="送信する電文" autocomplete="off" spellcheck="false"></textarea>
+    <div class="send-side">
+      <input id="send-token" type="password" placeholder="合言葉" aria-label="合言葉" autocomplete="off" hidden>
+      <label class="check"><input id="send-wait" type="checkbox" checked> 応答を待つ</label>
+      <button id="send-button" type="submit" class="primary"></button>
+    </div>
+    <p id="send-result" class="send-result" role="status" hidden></p>
+  </form>
+</main>
+<div id="tip" class="tip" hidden></div>
+</body>
+</html>

@@ -30,6 +30,10 @@ public sealed class Request
   /// <summary>
   /// 要求を作る。応答は、既定では最初の 1 件で完了する。
   /// </summary>
+  /// <remarks>
+  /// 電文ごとに応答が返る機器へ複数の電文を送るときは、1 電文ずつ別の要求にするか、<see cref="Until"/> で最後の応答まで受け取る。
+  /// 残った応答が、次の要求の応答に見えるおそれがある。
+  /// </remarks>
   /// <param name="messages">送る電文。終端は自動で付くため含めない。</param>
   public static Request Create(params string[] messages)
   {
