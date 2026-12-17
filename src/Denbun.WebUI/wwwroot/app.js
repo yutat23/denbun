@@ -178,6 +178,7 @@ const pad = (value, length = 2) => String(value).padStart(length, '0');
 const formatTime = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 const formatMs = (date) => `${formatTime(date)}.${pad(date.getMilliseconds(), 3)}`;
 const formatDay = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+const formatLongDay = (date) => `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日(${'日月火水木金土'[date.getDay()]})`;
 const now = () => new Date(Date.now() + clockOffset);
 
 function formatSince(date) {
@@ -247,7 +248,7 @@ function buildSummary(row) {
     const last = row.items.at(-1);
     const cells = opCells(last);
     cells[0] = timeCell(row.date);
-    cells[2].append(h('span', { class: 'tag' }, row.count > 1 ? `定期照会 ${row.count}回(最後は ${formatTime(last.date)})` : '定期照会'));
+    cells[2].append(h('span', { class: 'tag' }, row.count > 1 ? `定期照会 ${row.count}回(最後は ${formatDay(last.date) === formatDay(row.date) ? '' : `${last.date.getMonth() + 1}/${last.date.getDate()} `}${formatTime(last.date)})` : '定期照会'));
     if (row.changed) cells[3].append(h('span', { class: 'tag' }, '応答が変化'));
     return cells;
   }
@@ -354,12 +355,25 @@ function visible2(entry) {
   return [...visible(entry.text), ...visible(entry.terminator ?? '')];
 }
 
+/** 日付が変わるところに、見出しを挟む。 */
+function withDays(rows) {
+  const result = [];
+  let last = null;
+  for (const row of rows) {
+    const day = formatDay(row.date);
+    if (day !== last) result.push({ type: 'day', key: `day ${day} ${row.key}`, date: row.date, version: day });
+    last = day;
+    result.push(row);
+  }
+  return result;
+}
+
 function renderLog() {
   const all = groupPolls(visibleItems());
   // 過去の記録を読んでいる間は、新しい記録が増えても、先頭の行を消さない
   if (!following) limit += Math.max(0, all.length - rowCount);
   rowCount = all.length;
-  const rows = all.slice(-limit);
+  const rows = withDays(all.slice(-limit));
   const format = isHex() ? 'x' : 't';
   ui.older.hidden = all.length <= limit;
   ui.log.classList.toggle('show-names', !selected);
@@ -369,10 +383,10 @@ function renderLog() {
   for (const row of rows) {
     used.add(row.key);
     let node = nodes.get(row.key);
-    if (!node) nodes.set(row.key, (node = createNode()));
+    if (!node) nodes.set(row.key, (node = row.type === 'day' ? { element: h('h3', { class: 'day' }, formatLongDay(row.date)) } : createNode()));
     node.row = row;
     const version = `${format} ${row.version}`;
-    if (node.version !== version) {
+    if (row.type !== 'day' && node.version !== version) {
       node.version = version;
       node.element.className = `row ${row.type === 'event' ? `event${isBadEvent(row.entry) ? ' bad' : ''}` : ''}`;
       node.summary.replaceChildren(...buildSummary(row));
@@ -501,7 +515,7 @@ function renderChart(ops) {
       if (!failed) bar.style.height = `${item.result.ms / max * 100}%`;
       const request = requestsOf(item).flatMap((e) => e.messages ?? []).join(' ');
       const result = failed ? `✕ ${REASONS[item.result.reason] ?? '失敗'}` : formatElapsed(item.result.ms);
-      const tip = `${formatMs(item.date)}  ${result}\n${request.replace(CONTROLS, controlPicture).slice(0, 80)}`;
+      const tip = `${item.date.getMonth() + 1}/${item.date.getDate()} ${formatMs(item.date)}  ${result}\n${request.replace(CONTROLS, controlPicture).slice(0, 80)}`;
       return h('button', {
         type: 'button', class: failed && 'bad', 'aria-label': tip, tabindex: '-1',
         onpointerenter: (e) => showTip(e.currentTarget, tip), onpointerleave: hideTip, onclick: () => reveal(item),
@@ -729,7 +743,7 @@ new ResizeObserver(() => { if (following) ui.log.scrollTop = ui.log.scrollHeight
 ui.latest.addEventListener('click', () => { following = true; unseen = 0; renderLog(); ui.log.focus({ preventScroll: true }); });
 ui.older.addEventListener('click', () => {
   // 見ていた行を、同じ位置に保つ
-  const anchor = ui.rows.firstChild;
+  const anchor = ui.rows.querySelector('.row');
   const top = anchor.getBoundingClientRect().top;
   limit += PAGE;
   following = false;
