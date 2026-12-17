@@ -12,6 +12,8 @@
 int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
 ```
 
+`PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。
+
 ## 対応環境
 
 | ターゲット | 実行環境 |
@@ -97,7 +99,7 @@ catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 }
 catch (DenbunException ex)
 {
-    // 届いた可能性がある。送り直さず、まず状態を確かめる(理由は ex.Reason)
+    // 届いた可能性がある。送り直さず、まず状態を確かめる(理由は ex.Reason。DenbunFailure.ResponseTimeout など)
 }
 ```
 
@@ -170,7 +172,7 @@ await server.StartAsync();
 複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。接続している全員に送るには `server.Sessions` を使います。
 
 ```csharp
-server.Handle(async (session, frame, token) =>
+server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 {
     foreach (var line in lines)
     {
@@ -247,7 +249,14 @@ foreach (var device in devices)
 ### 接続の状態
 
 `IsConnected`、`State`、`Host`、`Port` で今の状態と接続先が分かります。`GetSnapshot()` では、送受信の件数や最後のエラー(`LastError`、文字列)が分かります。変化は `StateChanged` で受け取れます。
-全てのクライアントは `IDenbunClientRegistry.Clients` で取得できます。
+
+```csharp
+foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
+{
+    Console.WriteLine($"{item.Name} {item.Host}:{item.Port} {item.IsConnected} {item.GetSnapshot().LastError}");
+}
+```
+
 要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに断りたい場合にだけ `IsConnected` を見てください。
 
 ## 注意
@@ -256,6 +265,7 @@ foreach (var device in devices)
 - **Shift_JIS の終端**: 2 バイト文字の 2 バイト目には英字や `|` などと同じ値が現れます。終端には制御文字か、`#` `?` `!` などを使ってください。
 - **CR と CRLF**: `receive: ["\r", "\r\n"]` とすると、どちらで終わる電文も受け取れます。`Frame.Terminator` は常に短い方の CR になります。
 - **スレッド**: 通知、状態変化、定期照会の処理は、UI スレッドではないスレッドで呼ばれます。
+- **定期照会と通知の順序**: この 2 つの処理は同時に呼ばれることがあり、受信した順とは限りません。同じ状態を両方から更新する場合は、`Frame.ReceivedAt` を比べて、古い結果で上書きしないようにしてください。通知の処理どうしは、受信した順に 1 件ずつ呼ばれます。
 - **暗号化と認証**: 通信は暗号化されず、サーバーは接続元を確かめません。信頼できるネットワークの中で使ってください。
 
 ## サンプル

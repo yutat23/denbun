@@ -12,6 +12,8 @@ It takes care of terminators, matching responses to requests, reconnection and t
 int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
 ```
 
+You can also send several messages first: `PrecededBy("X1=9", "X2=5")`.
+
 Exception messages, logs and XML documentation are in Japanese.
 
 ## Supported frameworks
@@ -99,7 +101,7 @@ catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 }
 catch (DenbunException ex)
 {
-    // It may have arrived. Check the state first instead of resending (see ex.Reason).
+    // It may have arrived. Check the state first instead of resending (see ex.Reason, e.g. DenbunFailure.ResponseTimeout).
 }
 ```
 
@@ -172,7 +174,7 @@ await server.StartAsync();
 To return several lines, send all but the last with `session.SendAsync`. Use `server.Sessions` to send to everyone connected.
 
 ```csharp
-server.Handle(async (session, frame, token) =>
+server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 {
     foreach (var line in lines)
     {
@@ -249,7 +251,14 @@ foreach (var device in devices)
 ### Connection state
 
 `IsConnected`, `State`, `Host` and `Port` tell the current state and the target. `GetSnapshot()` gives counters and the last error (`LastError`, a string); `StateChanged` reports changes.
-`IDenbunClientRegistry.Clients` lists all clients.
+
+```csharp
+foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
+{
+    Console.WriteLine($"{item.Name} {item.Host}:{item.Port} {item.IsConnected} {item.GetSnapshot().LastError}");
+}
+```
+
 Requests wait for the connection by themselves, so there is no need to check first. Look at `IsConnected` only when you want to refuse immediately while disconnected.
 
 ## Notes
@@ -258,6 +267,7 @@ Requests wait for the connection by themselves, so there is no need to check fir
 - **Terminators in Shift_JIS**: The second byte of a double-byte character can equal a letter or `|`. Use control characters or symbols such as `#`, `?` and `!` as terminators.
 - **CR and CRLF**: `receive: ["\r", "\r\n"]` accepts both. `Frame.Terminator` is always the shorter one, CR.
 - **Threads**: Notification, state change and polling callbacks do not run on the UI thread.
+- **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare `Frame.ReceivedAt` so that an older result does not overwrite a newer one. Notifications themselves are handled one at a time, in the order received.
 - **Security**: Traffic is not encrypted and the server does not authenticate peers. Use it inside a trusted network.
 
 ## Samples
