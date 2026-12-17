@@ -121,7 +121,7 @@ public class WebUITests
       texts.Add((await stream.ReadAsync()).Data.GetRawText());
     }
 
-    Assert.DoesNotContain(texts, static t => t.Contains("HIDDEN"));
+    Assert.DoesNotContain(texts, static t => t.Contains("HIDDEN") || t.Contains("terminator"));
   }
 
   [Theory]

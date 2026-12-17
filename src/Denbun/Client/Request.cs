@@ -93,9 +93,7 @@ public sealed class Request
     }
 
     // 待たずに成功とみなすことになるため、中で失敗しても気づけない
-    if (typeof(Task).IsAssignableFrom(typeof(T))
-        || typeof(T) == typeof(ValueTask)
-        || (typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(ValueTask<>)))
+    if (TaskHelper.IsTask(typeof(T)))
     {
       throw new ArgumentException("非同期の処理は渡せません。応答の変換だけを行い、残りは結果を受け取ってから行ってください。", nameof(parse));
     }
@@ -116,6 +114,9 @@ public sealed class Request<T>
   }
 
   internal Request Inner { get; }
+
+  /// <summary>利用側が渡した変換処理。</summary>
+  internal Delegate Parser => _parse;
 
   internal object? ParseResponse(Response response) => _parse(response);
 

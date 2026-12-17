@@ -251,18 +251,20 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <param name="pollTimeout">定期照会の場合の待ち期限。</param>
   internal Operation CreateOperation<T>(
       Request<T> request, CancellationToken cancellationToken, Connection? pollTarget = null, TimeSpan? pollTimeout = null)
-      => CreateOperation(request.Inner, cancellationToken, pollTarget, pollTimeout, request.ParseResponse);
+      => CreateOperation(request.Inner, cancellationToken, pollTarget, pollTimeout, request.ParseResponse, request.Parser);
 
   private Operation CreateOperation(
       Request request,
       CancellationToken cancellationToken,
       Connection? pollTarget = null,
       TimeSpan? pollTimeout = null,
-      Func<Response, object?>? parse = null)
+      Func<Response, object?>? parse = null,
+      Delegate? parser = null)
       => new(request.Messages, _options.Framing!)
       {
         ExpectsResponse = true,
         Parse = parse ?? (static response => response),
+        Parser = parser,
         IsComplete = request.IsComplete,
         IsPoll = pollTarget is not null,
         Target = pollTarget,

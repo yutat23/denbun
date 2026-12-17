@@ -256,11 +256,7 @@ public class ParseTests
   public async Task つなぎ直しても解釈できない応答が続くと_間隔を延ばす()
   {
     using var device = new FakeDevice();
-    await using var client = Create.Started(device.Port, o =>
-    {
-      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
-      o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
-    });
+    await using var client = StartedWithBackoff(device);
 
     // 別の照会が成功しても、失敗の回数は戻さない
     client.Poll(Request.Create("OK").Parse(r => r.Last.Text), TimeSpan.FromSeconds(30), (_, _) => Task.CompletedTask);
@@ -335,11 +331,7 @@ public class ParseTests
   public async Task つなぎ直しても解釈できない応答が続くと_機器がすぐ切断しても間隔を延ばす()
   {
     using var device = new FakeDevice();
-    await using var client = Create.Started(device.Port, o =>
-    {
-      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
-      o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
-    });
+    await using var client = StartedWithBackoff(device);
     using var closed = new SemaphoreSlim(0);
     client.Poll(
         Request.Create("BAD").Parse<int>(_ =>
@@ -366,18 +358,39 @@ public class ParseTests
     Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(450), TimeSpan.FromSeconds(5));
   }
 
-  [Fact]
-  public async Task 前回失敗した照会がつなぎ直した後に成功していれば_単発の失敗として数え直す()
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 前回失敗した照会がしばらく成功していれば_単発の失敗として数え直す(bool failsInUntil)
   {
     using var device = new FakeDevice();
-    await using var client = Create.Started(device.Port, o =>
+    await using var client = StartedWithBackoff(device);
+    var request = failsInUntil
+        ? Request.Create("P").Until(f => int.Parse(f.Text) > 0).Parse(r => int.Parse(r.Last.Text))
+        : Number;
+    client.Poll(request, TimeSpan.FromMilliseconds(10), (_, _) => Task.CompletedTask, (_, _) => Task.CompletedTask);
+
+    var gaps = await MeasureGapsAsync(device, 8, async link =>
     {
-      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
-      o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
+      await link.ReadAsync();
+      await Task.Delay(600);
+      await link.WriteAsync("1\r");
+      await link.ReadAsync();
+      await link.WriteAsync("???\r");
     });
+
+    // 数え直さなければ、最後の待ち時間は 50 ミリ秒の 2 の 6 乗倍で 3.2 秒になる
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(600), TimeSpan.FromSeconds(3));
+  }
+
+  [Fact]
+  public async Task つないだ直後だけ成功する照会では_間隔を延ばす()
+  {
+    using var device = new FakeDevice();
+    await using var client = StartedWithBackoff(device);
     client.Poll(Number, TimeSpan.FromMilliseconds(10), (_, _) => Task.CompletedTask, (_, _) => Task.CompletedTask);
 
-    var gaps = await MeasureGapsAsync(device, 9, async link =>
+    var gaps = await MeasureGapsAsync(device, 5, async link =>
     {
       foreach (var reply in new[] { "1", "2", "???" })
       {
@@ -386,9 +399,36 @@ public class ParseTests
       }
     });
 
-    // 数え直さなければ、最後の間隔は 50 ミリ秒の 2 の 7 乗倍で 6.4 秒になる
-    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(40), TimeSpan.FromSeconds(3));
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(390), TimeSpan.FromSeconds(5));
   }
+
+  [Fact]
+  public async Task 同じ電文でも_応答を確かめない照会の成功では数え直さない()
+  {
+    using var device = new FakeDevice();
+    await using var client = StartedWithBackoff(device);
+    var gaps = await MeasureGapsAsync(device, 5, async link =>
+    {
+      var loose = client.RequestAsync("P");
+      await link.ReadAsync();
+      await Task.Delay(600);
+      await link.WriteAsync("???\r");
+      await loose;
+      var strict = client.RequestAsync(Number);
+      await link.ReadAsync();
+      await link.WriteAsync("???\r");
+      await Create.FailureAsync(strict);
+    });
+
+    // 接続中の 600 ミリ秒に、待ち時間の 400 ミリ秒が加わる
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(980), TimeSpan.FromSeconds(5));
+  }
+
+  private static DenbunClient StartedWithBackoff(FakeDevice device) => Create.Started(device.Port, o =>
+  {
+    o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
+    o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
+  });
 
   /// <summary>接続を受け付けるたびに <paramref name="use"/> を行い、受け付けた間隔を返す。</summary>
   private static async Task<TimeSpan[]> MeasureGapsAsync(FakeDevice device, int count, Func<FakeDevice.Link, Task> use)
@@ -417,6 +457,29 @@ public class ParseTests
     Assert.Throws<ArgumentException>(() => request.Parse(_ => Task.CompletedTask));
     Assert.Throws<ArgumentException>(() => request.Parse(_ => default(ValueTask)));
     Assert.Throws<ArgumentException>(() => request.Parse(_ => new ValueTask<int>(1)));
+  }
+
+  [Theory]
+  [InlineData("Task")]
+  [InlineData("ValueTask")]
+  [InlineData("ValueTask<int>")]
+  public async Task 型から分からない非同期の解釈は_失敗として接続を作り直す(string kind)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("A").Parse<object>(_ => kind switch
+    {
+      "Task" => Task.FromException<int>(new FormatException()),
+      "ValueTask" => default(ValueTask),
+      _ => new ValueTask<int>(1),
+    }));
+    await link.ReadAsync();
+    await link.WriteAsync("a\r");
+
+    Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(request)).Reason);
+    using var fresh = await device.AcceptAsync();
   }
 
   [Fact]

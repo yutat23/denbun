@@ -27,10 +27,10 @@ internal sealed class ConnectionResult(CloseReason reason)
   /// </summary>
   public bool IsFaulty { get; init; }
 
-  /// <summary>その原因になった操作が送ったバイト列。どの操作のせいでもなければ null。</summary>
-  public byte[]? FaultyData { get; init; }
+  /// <summary>その原因になった操作。どの操作のせいでもなければ null。</summary>
+  public OperationSignature? Culprit { get; init; }
 
-  /// <summary>前の接続でその原因になった操作と同じものが、この接続では成功したか。</summary>
+  /// <summary>前の接続でその原因になった操作と同じものが、この接続ではしばらく成功していたか。</summary>
   public bool HasRecovered { get; init; }
 }
 
@@ -45,7 +45,8 @@ internal sealed class Connection
   private readonly OperationQueue _queue;
   private readonly ClientMonitor _monitor;
   private readonly Action<Frame> _onNotification;
-  private readonly byte[]? _suspect;
+  private readonly OperationSignature? _suspect;
+  private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
 
   private readonly CancellationTokenSource _closing = new();
@@ -56,7 +57,7 @@ internal sealed class Connection
   private Exchange? _current;
   private CloseReason? _reason;
   private bool _isFaulty;
-  private byte[]? _faultyData;
+  private OperationSignature? _culprit;
   private bool _hasRecovered;
 
   /// <param name="wire">つながったソケット。</param>
@@ -64,14 +65,14 @@ internal sealed class Connection
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
   /// <param name="onNotification">応答ではない電文の渡し先。</param>
-  /// <param name="suspect">前の接続を使えなくした操作が送ったバイト列。</param>
+  /// <param name="suspect">前の接続を使えなくした操作。</param>
   public Connection(
       Wire wire,
       ClientOptions options,
       OperationQueue queue,
       ClientMonitor monitor,
       Action<Frame> onNotification,
-      byte[]? suspect = null)
+      OperationSignature? suspect = null)
   {
     _wire = wire;
     _options = options;
@@ -99,7 +100,7 @@ internal sealed class Connection
       {
         IncompleteData = _decoder.GetIncompleteData(),
         IsFaulty = _isFaulty,
-        FaultyData = _faultyData,
+        Culprit = _culprit,
         HasRecovered = _hasRecovered,
       };
     }
@@ -149,10 +150,9 @@ internal sealed class Connection
     var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
     if (!await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false))
     {
-      isExpired = Close(new CloseReason(
+      isExpired = Expire(exchange, new CloseReason(
           DenbunFailure.ResponseTimeout,
-          $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"),
-          exchange, isExpiration: true);
+          $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"));
     }
     else if (write.IsFaulted)
     {
@@ -205,6 +205,12 @@ internal sealed class Connection
     try
     {
       result = operation.Parse(response);
+      if (result is not null && TaskHelper.IsTask(result.GetType()))
+      {
+        // 戻り値の型を object などにしていると、要求を作る時点では見分けられない
+        (result as Task)?.Forget();
+        throw new InvalidOperationException($"{nameof(Request.Parse)} に非同期の処理は渡せません。");
+      }
     }
     catch (DeviceException ex)
     {
@@ -229,10 +235,16 @@ internal sealed class Connection
     operation.Succeed(result);
   }
 
-  /// <summary>前の接続を使えなくした操作が、今度は正しく応答を得たことを覚えておく。</summary>
+  /// <summary>
+  /// 前の接続を使えなくした操作が、今度は応答を得たことを覚えておく。
+  /// つないだ直後だけ成功する機器もあるので、再接続の待ち時間の 10 倍を過ぎても成功した場合に限る。
+  /// こうすると、失敗を繰り返しても、待ち時間は全体の 1 割ほどで済む。
+  /// </summary>
   private void MarkAnswered(Operation operation)
   {
-    if (_suspect is not null && operation.Data.AsSpan().SequenceEqual(_suspect))
+    if (_suspect is not null
+        && _age.Elapsed.TotalMilliseconds >= _options.ReconnectInitialDelay.TotalMilliseconds * 10
+        && operation.GetSignature().Matches(_suspect))
     {
       lock (_gate)
       {
@@ -310,9 +322,9 @@ internal sealed class Connection
     {
       Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex));
     }
-    catch (UserCallbackException ex)
+    catch (DispatchException ex)
     {
-      Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex.InnerException));
+      Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex.InnerException), ex.Cause);
     }
     catch (Exception ex)
     {
@@ -338,12 +350,12 @@ internal sealed class Connection
     var kind = _options.Classify is { } classify ? Invoke(classify, frame, nameof(ClientOptions.Classify)) : FrameKind.Response;
     if (kind is not (FrameKind.Response or FrameKind.Notification or FrameKind.Ignore))
     {
-      throw new FramingException($"{nameof(ClientOptions.Classify)} が未知の値を返しました: {kind}");
+      throw new DispatchException($"{nameof(ClientOptions.Classify)} が未知の値を返しました: {kind}");
     }
 
     var isResponse = kind == FrameKind.Response && exchange is { Operation.ExpectsResponse: true, IsAnswered: false };
     var isLast = isResponse
-        && (exchange!.Operation.IsComplete is not { } isComplete || Invoke(isComplete, frame, nameof(Request.Until)));
+        && (exchange!.Operation.IsComplete is not { } isComplete || Invoke(isComplete, frame, nameof(Request.Until), exchange));
     lock (_gate)
     {
       if (_reason is not null)
@@ -375,11 +387,12 @@ internal sealed class Connection
     }
     else if (!isLast && exchange!.Frames.Count >= _options.MaxResponseFrames)
     {
-      throw new FramingException($"応答が上限の {_options.MaxResponseFrames} 件に達しても、完了条件を満たしませんでした。");
+      throw new DispatchException(
+          $"応答が上限の {_options.MaxResponseFrames} 件に達しても、完了条件を満たしませんでした。", cause: exchange);
     }
   }
 
-  private static T Invoke<T>(Func<Frame, T> callback, Frame frame, string name)
+  private static T Invoke<T>(Func<Frame, T> callback, Frame frame, string name, Exchange? exchange = null)
   {
     try
     {
@@ -388,34 +401,43 @@ internal sealed class Connection
     catch (Exception ex)
     {
       // 応答かどうかを決められないまま続けると、以降の対応がずれる
-      throw new UserCallbackException($"{name} に渡された処理が例外を投げました。", ex);
+      throw new DispatchException($"{name} に渡された処理が例外を投げました。", ex, exchange);
     }
+  }
+
+  /// <summary>期限切れで接続を終える。</summary>
+  /// <returns>期限と同時に操作が完了していた場合は、接続を終えずに false。</returns>
+  private bool Expire(Exchange exchange, CloseReason reason)
+  {
+    lock (_gate)
+    {
+      if (exchange.IsFinished)
+      {
+        return false;
+      }
+    }
+
+    Close(reason, exchange);
+    return true;
   }
 
   /// <summary>接続を終える。理由は最初のものだけが残る。</summary>
   /// <param name="reason">終える理由。</param>
   /// <param name="cause">原因になった操作。操作のせいでなければ null。</param>
-  /// <param name="isExpiration">期限切れか。期限と同時に <paramref name="cause"/> が完了していた場合は、接続を終えない。</param>
-  /// <returns>この呼び出しで接続を終えたか。</returns>
-  private bool Close(CloseReason reason, Exchange? cause = null, bool isExpiration = false)
+  private void Close(CloseReason reason, Exchange? cause = null)
   {
     lock (_gate)
     {
-      if (isExpiration && (_reason is not null || cause!.IsFinished))
-      {
-        return false;
-      }
-
       if (reason.Failure is DenbunFailure.ResponseTimeout or DenbunFailure.ProtocolViolation)
       {
         // 相手の切断と重なって、先に別の理由で閉じていても残す
         _isFaulty = true;
-        _faultyData ??= cause?.Operation.Data;
+        _culprit ??= cause?.Operation.GetSignature();
       }
 
       if (_reason is not null)
       {
-        return false;
+        return;
       }
 
       _reason = reason;
@@ -424,10 +446,13 @@ internal sealed class Connection
     _wire.Dispose();
     _closing.Cancel();
     _closed.TrySetResult(true);
-    return true;
   }
 
-  private sealed class UserCallbackException(string message, Exception inner) : Exception(message, inner);
+  /// <summary>届いた電文の対応を決められない。操作のせいだと分かっている場合は、<see cref="Cause"/> に入れる。</summary>
+  private sealed class DispatchException(string message, Exception? inner = null, Exchange? cause = null) : Exception(message, inner)
+  {
+    public Exchange? Cause { get; } = cause;
+  }
 
   /// <summary>実行中の操作が、この接続でどこまで進んだか。</summary>
   private sealed class Exchange(Operation operation)

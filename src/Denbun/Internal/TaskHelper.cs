@@ -4,6 +4,12 @@ namespace Denbun;
 
 internal static class TaskHelper
 {
+  /// <summary><see cref="Task"/> か <see cref="ValueTask"/>(結果のあるものを含む)か。</summary>
+  public static bool IsTask(Type type)
+      => typeof(Task).IsAssignableFrom(type)
+          || type == typeof(ValueTask)
+          || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>));
+
   /// <summary>待つのをやめたタスクの例外を、未観測のまま残さない。</summary>
   public static void Forget(this Task task)
   {

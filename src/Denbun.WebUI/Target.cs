@@ -64,7 +64,8 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Truncated = recordMessages
           && (payload.Length > MaxHexBytes || e.Messages.Any(static m => m.Length > MaxTextLength) || e.Frame?.Text.Length > MaxTextLength),
       Text = recordMessages && e.Frame is { } frame ? Shorten(frame.Text) : null,
-      Terminator = e.Frame?.Terminator,
+      // 終端で応答の種類を表す機器もあるので、内容とみなす
+      Terminator = recordMessages ? e.Frame?.Terminator : null,
       // 送信の内容は Sending にだけ付ける。結果にも付けると、同じものが 2 回残る
       Hex = recordMessages && e.Kind is TraceKind.Sending or TraceKind.Received
           ? Convert.ToHexString(payload.Span[..Math.Min(payload.Length, MaxHexBytes)])

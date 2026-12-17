@@ -67,7 +67,7 @@ internal sealed class ConnectionSupervisor
   private async Task RunAsync(Task previous)
   {
     var failures = 0;
-    byte[]? suspect = null;
+    OperationSignature? suspect = null;
     try
     {
       // 停止を待たずに再開された場合、前の接続の後始末と状態の更新が混ざらないようにする
@@ -103,12 +103,12 @@ internal sealed class ConnectionSupervisor
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
         // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
         // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、長く使えていた場合に限る。
-        // ただし、前回失敗した操作が今回は成功していたなら、繰り返しではないので数え直す
+        // ただし、前回失敗した操作が今回はしばらく成功していたなら、繰り返しではないので数え直す
         var stable = result.IsFaulty ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
         failures = DateTime.UtcNow - connectedAt >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;
         if (result.IsFaulty)
         {
-          suspect = result.FaultyData;
+          suspect = result.Culprit;
         }
         else if (failures == 0 || result.HasRecovered)
         {
@@ -136,7 +136,7 @@ internal sealed class ConnectionSupervisor
     }
   }
 
-  private async Task<ConnectionResult> UseAsync(Wire wire, byte[]? suspect)
+  private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect)
   {
     var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, suspect);
     ChangeState(ConnectionState.Connected);
