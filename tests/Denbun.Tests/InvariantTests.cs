@@ -156,6 +156,9 @@ public class InvariantTests
     Assert.Equal("B", await fresh.ReadAsync());
     await fresh.WriteAsync("b\r");
     Assert.Equal("b", (await second).Last.Text);
+
+    // 次の操作を、古い接続にも送っていないこと
+    Assert.Equal("", await old.ReadToEndAsync());
   }
 
   [Fact]
@@ -180,20 +183,66 @@ public class InvariantTests
   {
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port);
-    using var first = await device.AcceptAsync();
-    var blocker = client.RequestAsync("A");
-    await first.ReadAsync();
 
+    // 先に並んだ操作を 1 件受け取るたびに切断し、後の操作が送られない状態のまま、つなぎ直しを繰り返す
+    var blockers = Enumerable.Range(0, 500).Select(_ => client.RequestAsync("A")).ToArray();
     var watch = System.Diagnostics.Stopwatch.StartNew();
-    var waiting = client.RequestAsync(Request.Create("B").WithQueueTimeout(TimeSpan.FromMilliseconds(500)));
-    device.Dispose();
-    first.Dispose();
+    var waiting = client.RequestAsync(Request.Create("B").WithQueueTimeout(TimeSpan.FromMilliseconds(1000)));
+    var links = 0;
+    while (!waiting.IsCompleted)
+    {
+      using var link = await device.AcceptAsync();
+      Assert.Equal("A", await link.ReadAsync());
+      links++;
+    }
 
     var failure = await Create.FailureAsync(waiting);
+    Assert.Equal(DeliveryState.NotSent, failure.Delivery);
+    Assert.Contains(failure.Reason, new[] { DenbunFailure.NotConnected, DenbunFailure.QueueTimeout });
+    Assert.InRange(watch.ElapsedMilliseconds, 900, 4000);
+    Assert.True(links >= 3, $"{links} 回しか接続していません。");
+    await client.StopAsync();
+    await Task.WhenAll(blockers.Select(Create.FailureAsync));
+  }
+
+  [Fact]
+  public async Task 接続できないまま期限が切れると_接続に失敗した理由が分かる()
+  {
+    var logger = new ListLogger<DenbunClient>();
+    var device = new FakeDevice();
+    device.Dispose();
+    await using var client = Create.Started(device.Port, logger: logger);
+    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("接続できません")), "接続の失敗");
+
+    var failure = await Create.FailureAsync(client.RequestAsync(Request.Create("B").WithQueueTimeout(Short)));
+
     Assert.Equal((DenbunFailure.NotConnected, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
-    Assert.InRange(watch.ElapsedMilliseconds, 400, 3000);
     Assert.NotNull(failure.InnerException);
-    await Create.FailureAsync(blocker);
+  }
+
+  [Fact]
+  public async Task 不変条件3_取り下げの処理が届く前でも_キャンセル済みや期限切れの操作は始めない()
+  {
+    var queue = new OperationQueue(10);
+    queue.Enqueue(new Operation(["CANCELLED"], Create.CrFraming)
+    {
+      QueueTimeout = Wait.Limit,
+      CancellationToken = new CancellationToken(canceled: true),
+    });
+    queue.Enqueue(new Operation(["EXPIRED"], Create.CrFraming) { QueueTimeout = TimeSpan.FromMilliseconds(1) });
+    queue.Enqueue(new Operation(["VALID"], Create.CrFraming) { QueueTimeout = Wait.Limit });
+    await Task.Delay(50);
+    var started = new List<string>();
+
+    Assert.True(await queue.StartNextAsync(
+        operation =>
+        {
+          started.AddRange(operation.Messages);
+          return StartResult.Started;
+        },
+        CancellationToken.None));
+
+    Assert.Equal(["VALID"], started);
   }
 
   [Fact]
@@ -283,26 +332,21 @@ public class InvariantTests
   public async Task 不変条件9_応答と一緒に届いた余分な電文は_次の操作の応答にならない()
   {
     using var device = new FakeDevice();
-    // 判定に時間がかかる間に、次の操作が始まるようにする
-    await using var client = Create.Started(device.Port, o => o.IsNotification = f =>
-    {
-      if (f.Text == "extra")
-      {
-        Thread.Sleep(100);
-      }
-
-      return false;
-    });
+    await using var client = Create.Started(device.Port);
+    client.OnNotification((_, _) => Task.CompletedTask);
     using var link = await device.AcceptAsync();
-    var first = client.RequestAsync("A");
-    var second = client.RequestAsync("B");
-    await link.ReadAsync();
 
-    await link.WriteAsync("a\rextra\r");
-
-    Assert.Equal("a", (await first).Text);
-    Assert.Equal("B", await link.ReadAsync());
-    await link.WriteAsync("b\r");
-    Assert.Equal("b", (await second).Text);
+    // 余分な電文を処理するのと次の操作が始まるのとを競合させるため、繰り返す
+    for (var i = 0; i < 1000; i++)
+    {
+      var first = client.RequestAsync("A");
+      var second = client.RequestAsync("B");
+      Assert.Equal("A", await link.ReadAsync());
+      await link.WriteAsync("a\rextra\r");
+      Assert.Equal("a", (await first.WaitAsync(Wait.Limit)).Text);
+      Assert.Equal("B", await link.ReadAsync());
+      await link.WriteAsync("b\r");
+      Assert.Equal("b", (await second.WaitAsync(Wait.Limit)).Text);
+    }
   }
 }

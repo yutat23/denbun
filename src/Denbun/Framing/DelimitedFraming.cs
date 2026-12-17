@@ -63,7 +63,7 @@ internal sealed class DelimitedFraming : Framing
 
     // 本文に終端が混ざると、1 件のつもりの送信が相手には複数件に見え、応答の対応が崩れる。
     // 本文の末尾と終端の先頭がつながって終端に見える場合もあるため、つなげた後で調べる
-    if (result.AsSpan().IndexOf(end.Bytes) != body.Length || body.AsSpan().IndexOf(_send.Bytes) >= 0)
+    if (result.AsSpan().IndexOf(end.Bytes) != body.Length || (uint)result.AsSpan().IndexOf(_send.Bytes) < (uint)body.Length)
     {
       throw new ArgumentException(
           "本文に終端が含まれています。終端は自動で付くので本文に含めないでください。" +
@@ -161,37 +161,42 @@ internal sealed class DelimitedFraming : Framing
     /// <returns>続きかどうかをまだ判断できない場合は false。</returns>
     private bool SkipRestOfLongerTerminator()
     {
-      if (_shortMatch is null)
+      while (_shortMatch is not null)
       {
-        return true;
-      }
-
-      var data = _buffer.AsSpan(_start, _end - _start);
-      var undecided = false;
-      foreach (var candidate in framing._receive)
-      {
-        if (candidate.Bytes.Length <= _shortMatch.Bytes.Length || !candidate.Bytes.AsSpan().StartsWith(_shortMatch.Bytes))
+        var data = _buffer.AsSpan(_start, _end - _start);
+        Terminator? longer = null;
+        var undecided = false;
+        foreach (var candidate in framing._receive)
         {
-          continue;
+          if (candidate.Bytes.Length <= _shortMatch.Bytes.Length || !candidate.Bytes.AsSpan().StartsWith(_shortMatch.Bytes))
+          {
+            continue;
+          }
+
+          var rest = candidate.Bytes.AsSpan(_shortMatch.Bytes.Length);
+          if (data.StartsWith(rest))
+          {
+            longer = candidate;
+            break;
+          }
+
+          undecided |= rest.StartsWith(data);
         }
 
-        var rest = candidate.Bytes.AsSpan(_shortMatch.Bytes.Length);
-        if (data.StartsWith(rest))
+        if (longer is null && undecided)
         {
-          Consume(rest.Length);
-          _shortMatch = null;
-          return true;
+          return false;
         }
 
-        undecided |= rest.StartsWith(data);
+        if (longer is not null)
+        {
+          Consume(longer.Bytes.Length - _shortMatch.Bytes.Length);
+        }
+
+        // 長い終端まで読み捨てた後も、さらに長い候補の途中かもしれない
+        _shortMatch = longer;
       }
 
-      if (undecided)
-      {
-        return false;
-      }
-
-      _shortMatch = null;
       return true;
     }
 

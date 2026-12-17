@@ -71,12 +71,18 @@ internal sealed class Poller<T>(
     try
     {
       var operation = _client.CreateOperation(request.Inner, token, connection, interval);
-      var response = await DenbunClient.ExecuteAsync(supervisor, operation).ConfigureAwait(false);
+      Response response;
+      try
+      {
+        response = await DenbunClient.ExecuteAsync(supervisor, operation).ConfigureAwait(false);
+      }
+      catch (DenbunException ex) when (ex is { Delivery: DeliveryState.NotSent, Reason: not DenbunFailure.QueueTimeout })
+      {
+        // 送る前に接続が切れた。つながったときに改めて照会する
+        return;
+      }
+
       await onResult(request.ParseResponse(response), token).ConfigureAwait(false);
-    }
-    catch (DenbunException ex) when (ex is { Delivery: DeliveryState.NotSent, Reason: not DenbunFailure.QueueTimeout })
-    {
-      // 送る前に接続が切れた。つながったときに改めて照会する
     }
     catch (Exception ex) when (!token.IsCancellationRequested)
     {

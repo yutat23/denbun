@@ -35,7 +35,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     }
 
     _options = options.ValidatedCopy();
-    _logger = logger ?? NullLogger<DenbunClient>.Instance;
+    _logger = new SafeLogger(logger ?? NullLogger<DenbunClient>.Instance);
     _monitor = new ClientMonitor(_options, _logger);
     _notifications = new CallbackPump<Frame>($"{Name}: 通知", CallbackCapacity, HandleNotificationAsync, _logger);
     _stateChanges = new CallbackPump<ConnectionStateChangedEventArgs>(

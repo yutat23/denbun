@@ -19,7 +19,10 @@ public sealed class ClientOptions
   /// <summary>電文の組み立て方と切り出し方。必須。</summary>
   public Framing? Framing { get; set; }
 
-  /// <summary>接続 1 回あたりの期限。</summary>
+  /// <summary>
+  /// 接続 1 回あたりの期限。名前解決も含む。
+  /// OS の名前解決は途中でやめられないため、期限を過ぎた照会は、次の接続を試みる間も裏で続くことがある。
+  /// </summary>
   public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
   /// <summary>
@@ -53,6 +56,7 @@ public sealed class ClientOptions
 
   /// <summary>
   /// 機器が自発的に送る通知なら true を返す。操作の途中に届いた通知を、応答と取り違えないために使う。
+  /// 設定しないと、応答を待っている間に届いた電文は、全てその操作の応答とみなす。
   /// 受信処理の中で呼ばれるため、すぐに返すこと。
   /// </summary>
   public Func<Frame, bool>? IsNotification { get; set; }

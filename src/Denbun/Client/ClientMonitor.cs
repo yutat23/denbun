@@ -84,7 +84,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
 
   public void Cancel(CancellationTokenSource source) => source.CancelSafely(logger);
 
-  public void Sent(IReadOnlyList<string> messages)
+  public void Sending(IReadOnlyList<string> messages)
   {
     lock (_gate)
     {

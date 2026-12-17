@@ -16,7 +16,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private readonly object _gate = new();
   private readonly Dictionary<long, (Session Session, Task Running)> _sessions = [];
 
-  // 受信処理の中から StopAsync を呼ばれたときに、自分自身の終了を待たないための目印
+  // 受信処理の中から StopAsync を呼ばれたことを知るための目印
   private readonly AsyncLocal<Session?> _current = new();
 
   private Func<Session, Frame, CancellationToken, Task<Reply>>? _handler;
@@ -35,7 +35,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     }
 
     _options = options.ValidatedCopy();
-    _logger = logger ?? NullLogger<DenbunServer>.Instance;
+    _logger = new SafeLogger(logger ?? NullLogger<DenbunServer>.Instance);
     Port = _options.Port;
   }
 
@@ -81,6 +81,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   /// <param name="handler">
   /// 同じ相手からの電文は、届いた順に 1 件ずつ渡される。相手が異なれば同時に呼ばれる。
   /// 例外を投げると記録して返信せず、接続は維持する。
+  /// 処理を待つ電文が 100 件たまると受信を止め、30 秒たっても 1 件も進まなければ切断する。
   /// </param>
   public void Handle(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
@@ -135,6 +136,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   }
 
   /// <summary>待ち受けをやめ、全ての相手を切断し、受信処理が終わるまで待つ。</summary>
+  /// <remarks>受信処理の中から呼んだ場合は、停止と切断だけを行い、受信処理の終了は待たない。</remarks>
   /// <param name="cancellationToken">受信処理の終了を待つのをやめる。待ち受けの停止と切断は必ず行う。</param>
   public async Task StopAsync(CancellationToken cancellationToken = default)
   {
@@ -143,21 +145,23 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     Task accepting;
     lock (_gate)
     {
+      // 同じポートですぐに再開できるよう、ポートの解放までをロックの中で行う
       listener = _listener;
       _listener = null;
+      listener?.Dispose();
       sessions = [.. _sessions.Values];
       accepting = _accepting;
     }
 
     // 切断すると利用者の処理が呼ばれることがあるため、ロックの外で行う
-    listener?.Dispose();
     foreach (var (session, _) in sessions)
     {
       session.Disconnect();
     }
 
-    // 前回の停止で待つのをやめていた場合も、残っている処理の終了を待つ
-    var running = sessions.Where(s => s.Session != _current.Value).Select(static s => s.Running);
+    // 前回の停止で待つのをやめていた場合も、残っている処理の終了を待つ。
+    // 受信処理の中から呼ばれた場合に待つと、自分自身や、同じく停止を呼んだ他の受信処理と待ち合って止まる
+    var running = _current.Value is null ? sessions.Select(static s => s.Running) : [];
     await WaitAsync(Task.WhenAll([accepting, .. running]), cancellationToken).ConfigureAwait(false);
     if (listener is not null)
     {

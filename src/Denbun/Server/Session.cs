@@ -13,7 +13,7 @@ public sealed class Session
   private readonly SemaphoreSlim _sending = new(1, 1);
 
   // 処理を待つ電文。あふれそうな間は受信を止め、相手の送信を待たせる
-  private readonly Channel<Frame> _received = Channel.CreateBounded<Frame>(100);
+  private readonly Channel<Frame> _received = Channel.CreateBounded<Frame>(ServerOptions.MaxPendingFrames);
   private readonly CancellationTokenSource _closing = new();
   private readonly LogLevel _messageLevel;
   private int _closed;
@@ -55,6 +55,9 @@ public sealed class Session
         throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "相手は既に切断しています。");
       }
 
+      // 書き込んだ後に記録すると、それを受けた相手の次の電文の方が先に記録されることがある
+      Log("送信", text);
+
       // 途中でやめると相手側で電文が壊れるため、書き込みは中断しない
       var write = _wire.WriteAsync(data);
       if (!await write.CompletesWithinAsync(_options.SendTimeout, CancellationToken.None).ConfigureAwait(false))
@@ -67,7 +70,6 @@ public sealed class Session
       }
 
       await write.ConfigureAwait(false);
-      Log("送信", text);
     }
     catch (Exception ex) when (ex is IOException or ObjectDisposedException)
     {
@@ -129,7 +131,7 @@ public sealed class Session
         while (decoder.TryRead(out var frame))
         {
           Log("受信", frame.ToString());
-          await _received.Writer.WriteAsync(frame, _closing.Token).ConfigureAwait(false);
+          await AddAsync(frame).ConfigureAwait(false);
         }
       }
     }
@@ -147,6 +149,19 @@ public sealed class Session
     {
       _received.Writer.TryComplete();
     }
+  }
+
+  private async Task AddAsync(Frame frame)
+  {
+    var write = _received.Writer.WriteAsync(frame, _closing.Token).AsTask();
+    if (!await write.CompletesWithinAsync(_options.BacklogTimeout, CancellationToken.None).ConfigureAwait(false))
+    {
+      // 受信を止めている間は相手の切断に気づけない。処理が切断を待っていると、いつまでも終わらない
+      _logger.LogWarning("{Name}: セッション {Id} を切断します: 受信した電文の処理が進みません", _options.Name, Id);
+      Disconnect();
+    }
+
+    await write.ConfigureAwait(false);
   }
 
   private async Task HandleAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler, Frame frame)

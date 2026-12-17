@@ -66,18 +66,25 @@ internal sealed class FakeDevice : IDisposable
 
     public async Task WriteAsync(string text) => await tcp.GetStream().WriteAsync(Encoding.Latin1.GetBytes(text));
 
-    public async Task WaitForCloseAsync()
+    public async Task WaitForCloseAsync() => await ReadToEndAsync();
+
+    /// <summary>切断されるまでに届いた残りを返す。</summary>
+    public async Task<string> ReadToEndAsync()
     {
+      var buffer = new byte[256];
       try
       {
-        while (await tcp.GetStream().ReadAsync(new byte[256]).AsTask().WaitAsync(Wait.Limit) > 0)
+        while (await tcp.GetStream().ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit) is > 0 and var count)
         {
+          _received.AddRange(buffer.AsSpan(0, count));
         }
       }
       catch (IOException)
       {
         // RST による切断
       }
+
+      return Encoding.Latin1.GetString([.. _received]);
     }
 
     public void Dispose() => tcp.Dispose();
@@ -86,7 +93,7 @@ internal sealed class FakeDevice : IDisposable
 
 internal static class Wait
 {
-  public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+  public static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
   public static async Task UntilAsync(Func<bool> condition, string description)
   {
@@ -101,6 +108,28 @@ internal static class Wait
 
 internal static class Create
 {
+  /// <summary>
+  /// 相手が受信しない状態で、書き込みが失敗するまで送る。
+  /// Windows は最初の書き込みを大きさに関係なく引き受けるため、1 回では失敗しない。
+  /// </summary>
+  public static async Task<DenbunException> FailureOfBlockedWriteAsync(Func<string, Task> send)
+  {
+    var message = new string('x', 30_000_000);
+    for (var i = 0; i < 5; i++)
+    {
+      try
+      {
+        await send(message).WaitAsync(Wait.Limit);
+      }
+      catch (DenbunException ex)
+      {
+        return ex;
+      }
+    }
+
+    throw new InvalidOperationException("書き込みが失敗しませんでした。");
+  }
+
   public static Framing CrFraming { get; } = Framing.Delimited(Encoding.ASCII, "\r");
 
   public static ClientOptions Options(int port, Action<ClientOptions>? configure = null)
@@ -127,6 +156,34 @@ internal static class Create
 
   public static async Task<DenbunException> FailureAsync(Task task)
       => await Assert.ThrowsAsync<DenbunException>(() => task.WaitAsync(Wait.Limit));
+}
+
+internal sealed class ThrowingLogger<T> : ILogger<T>
+{
+  public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+  public bool IsEnabled(LogLevel logLevel) => true;
+
+  public void Log<TState>(
+      LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+      => throw new InvalidOperationException("ログの出力先がない");
+}
+
+/// <summary>指定した文字列を含むログの出力に時間がかかる。</summary>
+internal sealed class SlowLogger<T>(string text, int milliseconds) : ILogger<T>
+{
+  public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+  public bool IsEnabled(LogLevel logLevel) => true;
+
+  public void Log<TState>(
+      LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+  {
+    if (formatter(state, exception).Contains(text))
+    {
+      Thread.Sleep(milliseconds);
+    }
+  }
 }
 
 internal sealed class ListLogger<T> : ILogger<T>

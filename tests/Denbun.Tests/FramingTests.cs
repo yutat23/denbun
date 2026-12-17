@@ -172,4 +172,33 @@ public class FramingTests
 
     Assert.Throws<FramingException>(() => Decode(framing, "ZZZZZ"));
   }
+
+  [Theory]
+  [InlineData("xABCyAzABwABCABAv", "A", "AB", "ABC")]
+  [InlineData("xABCyABCDzAw", "A", "AB", "ABCD")]
+  [InlineData("a\r\n\r\r\nb\n\rc\r", "\r", "\n", "\r\n")]
+  public void 終端が何段階に重なっていても_どこで分割されても結果は同じになる(string data, params string[] terminators)
+  {
+    var framing = Framing.Delimited(Encoding.ASCII, terminators[0], terminators);
+    var whole = Show(Decode(framing, data));
+
+    for (var i = 1; i < data.Length; i++)
+    {
+      for (var j = i; j < data.Length; j++)
+      {
+        Assert.Equal(whole, Show(Decode(framing, data[..i], data[i..j], data[j..])));
+      }
+    }
+
+    Assert.Equal(whole, Show(Decode(framing, data.Select(c => c.ToString()).ToArray())));
+  }
+
+  [Fact]
+  public void 変えた終端と本文がつながって既定の終端に見える場合も_例外になる()
+  {
+    var framing = Framing.Delimited(Encoding.ASCII, "ABA");
+
+    Assert.Throws<ArgumentException>(() => framing.Encode("AB", "A!"));
+    Assert.Equal("ABx\r\n"u8.ToArray(), Framing.Delimited(Encoding.ASCII, "\r").Encode("ABx", "\r\n"));
+  }
 }

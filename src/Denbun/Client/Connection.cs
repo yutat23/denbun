@@ -71,7 +71,9 @@ internal sealed class Connection
   }
 
   /// <summary>
-  /// 操作をこの接続に割り当てる。書き込みの完了より先に応答が届くことがあるため、書く前に受け付けを始める。
+  /// 操作をこの接続に割り当てて、書き込みを始める。接続を閉じるのと同じロックの中で行うので、
+  /// 閉じた接続に書き込むことも、書き込んでいない操作を「届いたかもしれない」と報告することもない。
+  /// 書き込みの完了より先に応答が届くことがあるため、書く前に受け付けを始める。
   /// </summary>
   private StartResult TryStart(Operation operation)
   {
@@ -88,6 +90,7 @@ internal sealed class Connection
       }
 
       _current = new Exchange(operation);
+      _current.Write = _wire.WriteAsync(operation.Data);
       return StartResult.Started;
     }
   }
@@ -95,20 +98,24 @@ internal sealed class Connection
   private async Task ExecuteAsync(Exchange exchange)
   {
     var operation = exchange.Operation;
-    var write = _wire.WriteAsync(operation.Data);
+    var write = exchange.Write;
+    _monitor.Sending(operation.Messages);
+    exchange.Logged.TrySetResult(true);
+
     var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
     if (!await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false))
     {
       Close(new CloseReason(
           DenbunFailure.ResponseTimeout,
-          $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"));
+          $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"),
+          expired: exchange);
     }
     else if (write.IsFaulted)
     {
       Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception!.InnerException));
     }
 
-    // ここで書き込みが終わっていないのは、接続を閉じた場合だけ。閉じたので、書き込みはすぐに終わる
+    // まだ書き込みが終わっていないのは、接続を閉じた場合だけ。閉じたので、書き込みはすぐに終わる
     var written = await SucceedsAsync(write).ConfigureAwait(false);
     transfer.Forget();
 
@@ -117,11 +124,6 @@ internal sealed class Connection
     {
       _current = null;
       reason = _reason;
-    }
-
-    if (written)
-    {
-      _monitor.Sent(operation.Messages);
     }
 
     // 応答を受け取った直後に切れた場合は、応答を優先する
@@ -174,6 +176,12 @@ internal sealed class Connection
         lock (_gate)
         {
           exchange = _current;
+        }
+
+        if (exchange is not null)
+        {
+          // ログに、送信より先に応答が現れないようにする
+          await exchange.Logged.Task.ConfigureAwait(false);
         }
 
         _decoder.Append(buffer, count);
@@ -249,11 +257,13 @@ internal sealed class Connection
   }
 
   /// <summary>接続を終える。理由は最初のものだけが残る。</summary>
-  private void Close(CloseReason reason)
+  /// <param name="reason">終える理由。</param>
+  /// <param name="expired">期限切れの場合に、その操作。期限と同時に完了していた場合は、接続を終えない。</param>
+  private void Close(CloseReason reason, Exchange? expired = null)
   {
     lock (_gate)
     {
-      if (_reason is not null)
+      if (_reason is not null || expired is { IsFinished: true })
       {
         return;
       }
@@ -273,11 +283,18 @@ internal sealed class Connection
   {
     public Operation Operation { get; } = operation;
 
+    public Task Write { get; set; } = Task.CompletedTask;
+
     public List<Frame> Frames { get; } = [];
+
+    public TaskCompletionSource<bool> Logged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public TaskCompletionSource<bool> Answered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>応答がそろったか。<see cref="Frames"/> は、これが true になった後は変わらない。</summary>
     public bool IsAnswered { get; set; }
+
+    /// <summary>書き込みも応答も、無事に終わったか。</summary>
+    public bool IsFinished => Write.Status == TaskStatus.RanToCompletion && (IsAnswered || !Operation.ExpectsResponse);
   }
 }

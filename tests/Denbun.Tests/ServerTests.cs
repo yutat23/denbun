@@ -138,7 +138,8 @@ public class ServerTests
     using var link = await ConnectAsync(server);
     await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
 
-    await Create.FailureAsync(server.Sessions[0].SendAsync(new string('x', 30_000_000)));
+    var session = server.Sessions[0];
+    await Create.FailureOfBlockedWriteAsync(message => session.SendAsync(message));
 
     await Wait.UntilAsync(() => server.Sessions.Count == 0, "切断");
   }
@@ -244,11 +245,13 @@ public class ServerTests
   {
     await using var server = CreateServer();
     var started = new CountdownEvent(2);
+    var couldRead = new System.Collections.Concurrent.ConcurrentQueue<bool>();
     server.Handle(async (_, _, token) =>
     {
       token.Register(() =>
       {
-        Assert.True(Task.Run(() => server.Sessions.Count).Wait(Wait.Limit));
+        // ここで失敗させても握りつぶされるので、結果を持ち帰って確かめる
+        couldRead.Enqueue(Task.Run(() => server.Sessions.Count).Wait(TimeSpan.FromSeconds(5)));
         throw new InvalidOperationException("bug");
       });
       started.Signal();
@@ -260,11 +263,97 @@ public class ServerTests
     using var second = await ConnectAsync(server);
     await first.WriteAsync("A\r");
     await second.WriteAsync("A\r");
-    await Task.Run(() => started.Wait(Wait.Limit));
+    Assert.True(await Task.Run(() => started.Wait(Wait.Limit)));
 
     await server.StopAsync().WaitAsync(Wait.Limit);
 
     Assert.Empty(server.Sessions);
+    Assert.Equal([true, true], couldRead);
+  }
+
+  [Fact]
+  public async Task 複数の受信処理が同時に停止を呼んでも_止まらない()
+  {
+    await using var server = CreateServer();
+    var both = new CountdownEvent(2);
+    var stopped = new CountdownEvent(2);
+    server.Handle(async (_, _, _) =>
+    {
+      both.Signal();
+      await Task.Run(() => both.Wait(Wait.Limit));
+      await server.StopAsync();
+      stopped.Signal();
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var first = await ConnectAsync(server);
+    using var second = await ConnectAsync(server);
+    await first.WriteAsync("A\r");
+    await second.WriteAsync("A\r");
+
+    Assert.True(await Task.Run(() => stopped.Wait(Wait.Limit)));
+    await server.StopAsync().WaitAsync(Wait.Limit);
+    Assert.Empty(server.Sessions);
+  }
+
+  [Fact]
+  public async Task 処理待ちがあふれたまま相手が切断しても_処理をキャンセルする()
+  {
+    await using var server = CreateServer(o => o.BacklogTimeout = TimeSpan.FromMilliseconds(200));
+    server.Handle(async (_, _, token) =>
+    {
+      await Task.Delay(Timeout.Infinite, token);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using (var link = await ConnectAsync(server))
+    {
+      await link.WriteAsync(string.Concat(Enumerable.Repeat("A\r", 500)));
+      await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    }
+
+    await Wait.UntilAsync(() => server.Sessions.Count == 0, "セッションの終了");
+  }
+
+  [Fact]
+  public async Task 処理が少しずつでも進んでいれば_処理待ちがあふれても切断しない()
+  {
+    await using var server = CreateServer(o => o.BacklogTimeout = TimeSpan.FromSeconds(1));
+    var handled = 0;
+    server.Handle(async (_, _, _) =>
+    {
+      await Task.Delay(5);
+      Interlocked.Increment(ref handled);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await link.WriteAsync(string.Concat(Enumerable.Repeat("A\r", 400)));
+
+    await Wait.UntilAsync(() => Volatile.Read(ref handled) == 400, "全ての処理");
+    Assert.Single(server.Sessions);
+  }
+
+  [Fact]
+  public async Task 停止と開始が重なっても_同じポートで待ち受けられる()
+  {
+    var port = 0;
+    using (var device = new FakeDevice())
+    {
+      port = device.Port;
+    }
+
+    await using var server = CreateServer(o => o.Port = port);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    for (var i = 0; i < 100; i++)
+    {
+      await server.StartAsync();
+      var stop = Task.Run(() => server.StopAsync());
+      await Wait.UntilAsync(() => !server.IsRunning, "停止");
+      await server.StartAsync();
+      await stop.WaitAsync(Wait.Limit);
+      await server.StopAsync();
+    }
   }
 
   [Fact]

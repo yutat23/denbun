@@ -161,4 +161,24 @@ public class PollTests
     await Wait.UntilAsync(() => events.Count == 4, "新しい結果の処理");
     Assert.Equal(["begin old", "end old", "begin new", "end new"], events);
   }
+
+  [Fact]
+  public async Task 結果の処理で起きた通信の失敗は_照会の取り下げと混同せずに伝わる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    await using var other = new DenbunClient(Create.Options(device.Port));
+    var error = new TaskCompletionSource<Exception>();
+    client.Poll(Status, TimeSpan.FromSeconds(30), (_, token) => other.SendAsync("X", token), (ex, _) =>
+    {
+      error.TrySetResult(ex);
+      return Task.CompletedTask;
+    });
+    using var link = await device.AcceptAsync();
+    await link.ReadAsync();
+    await link.WriteAsync("1\r");
+
+    var failure = Assert.IsType<DenbunException>(await error.Task.WaitAsync(Wait.Limit));
+    Assert.Equal(DenbunFailure.Stopped, failure.Reason);
+  }
 }

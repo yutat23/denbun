@@ -62,13 +62,19 @@ public class ClientTests
       o.ReconnectInitialDelay = o.ReconnectMaxDelay = TimeSpan.FromMilliseconds(100);
     }, logger);
 
-    for (var i = 0; i < 100; i++)
+    // 接続の拒否が分かるまでの時間は OS によって異なるので、回数ではなく間隔を確かめる
+    int Failures() => logger.Entries.Count(e => e.Message.Contains("接続できません"));
+    await Wait.UntilAsync(() => Failures() >= 1, "最初の接続失敗");
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    while (Failures() < 5)
     {
+      Assert.True(watch.Elapsed < Wait.Limit);
       _ = client.SendAsync("A").ContinueWith(t => t.Exception);
       await Task.Delay(5);
     }
 
-    Assert.InRange(logger.Entries.Count(e => e.Message.Contains("接続できません")), 2, 12);
+    // 1 回目と 5 回目の間には、待ち時間が 4 回ある
+    Assert.True(watch.ElapsedMilliseconds >= 350, $"{watch.ElapsedMilliseconds} ミリ秒で 4 回接続しました。");
   }
 
   [Fact]
@@ -251,13 +257,67 @@ public class ClientTests
   }
 
   [Fact]
+  public async Task ログには_送信_応答の順に残る()
+  {
+    await using var server = new DenbunServer(new ServerOptions { Address = IPAddress.Loopback, Framing = Create.CrFraming });
+    server.Handle((_, frame, _) => Task.FromResult(Reply.Text("re:" + frame.Text)));
+    await server.StartAsync();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create.Started(server.Port, logger: logger);
+
+    for (var i = 0; i < 300; i++)
+    {
+      await client.RequestAsync("A");
+    }
+
+    var messages = logger.Entries.Select(e => e.Message).Where(m => m.Contains("送信") || m.Contains("受信")).ToArray();
+    Assert.Equal(600, messages.Length);
+    Assert.All(messages.Chunk(2), pair => Assert.True(pair[0].Contains("送信 A") && pair[1].Contains("受信(応答) re:A")));
+    Assert.Equal((300L, 300L), (client.GetSnapshot().MessagesSent, client.GetSnapshot().MessagesReceived));
+  }
+
+  [Fact]
+  public async Task ログの出力が例外を投げても_通信は続く()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, logger: new ThrowingLogger<DenbunClient>());
+    using var link = await device.AcceptAsync();
+
+    await client.SendAsync("A").WaitAsync(Wait.Limit);
+    Assert.Equal("A", await link.ReadAsync());
+    var request = client.RequestAsync("B");
+    Assert.Equal("B", await link.ReadAsync());
+    await link.WriteAsync("b\r");
+    Assert.Equal("b", (await request.WaitAsync(Wait.Limit)).Text);
+  }
+
+  [Fact]
+  public async Task 応答と期限が重なっても_成功を返した接続は切らない()
+  {
+    // 応答のログに時間がかかり、処理が終わる前に期限が来る
+    using var device = new FakeDevice();
+    await using var client = Create.Started(
+        device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300), new SlowLogger<DenbunClient>("受信(応答)", 600));
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync("A");
+    await link.ReadAsync();
+    await link.WriteAsync("a\r");
+
+    Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
+    await client.SendAsync("B");
+    Assert.Equal("B", await link.ReadAsync());
+    Assert.Equal(1, client.GetSnapshot().ConnectionCount);
+  }
+
+  [Fact]
   public async Task 受信しない機器への送信は_期限で失敗する()
   {
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300));
     using var link = await device.AcceptAsync();
 
-    var failure = await Create.FailureAsync(client.SendAsync(new string('x', 30_000_000)));
+    var failure = await Create.FailureOfBlockedWriteAsync(message => client.SendAsync(message));
 
     Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
   }

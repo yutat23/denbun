@@ -35,6 +35,12 @@ public sealed class ServerOptions
   /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
   public bool LogMessages { get; set; }
 
+  /// <summary>セッションごとに、処理を待てる電文の数。達すると受信を止め、相手の送信を待たせる。</summary>
+  internal const int MaxPendingFrames = 100;
+
+  /// <summary>受信を止めたまま、処理が 1 件も進まない場合に切断するまでの時間。</summary>
+  internal TimeSpan BacklogTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
   /// <summary>設定ファイルから読み込む。不明な項目や値の誤りは例外にする。</summary>
   public static ServerOptions FromConfiguration(IConfigurationSection section)
       => ConfigurationReader.ReadServer(section);
