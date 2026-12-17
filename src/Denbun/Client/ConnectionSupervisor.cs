@@ -67,6 +67,7 @@ internal sealed class ConnectionSupervisor
   private async Task RunAsync(Task previous)
   {
     var failures = 0;
+    byte[]? suspect = null;
     try
     {
       // 停止を待たずに再開された場合、前の接続の後始末と状態の更新が混ざらないようにする
@@ -96,15 +97,24 @@ internal sealed class ConnectionSupervisor
         _lastConnectError = null;
         _monitor.Connected(failures);
         var connectedAt = DateTime.UtcNow;
-        var reason = await UseAsync(wire).ConfigureAwait(false);
-        _monitor.Disconnected(reason.Reason, reason.IncompleteData);
+        var result = await UseAsync(wire, suspect).ConfigureAwait(false);
+        _monitor.Disconnected(result.Reason, result.IncompleteData);
 
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
         // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
-        // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、長く使えていた場合に限る
-        var isClosedByUs = reason.Reason.Failure != DenbunFailure.ConnectionLost;
-        var stable = isClosedByUs ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
-        failures = DateTime.UtcNow - connectedAt >= stable ? 0 : failures + 1;
+        // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、長く使えていた場合に限る。
+        // ただし、前回失敗した操作が今回は成功していたなら、繰り返しではないので数え直す
+        var stable = result.IsFaulty ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
+        failures = DateTime.UtcNow - connectedAt >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;
+        if (result.IsFaulty)
+        {
+          suspect = result.FaultyData;
+        }
+        else if (failures == 0 || result.HasRecovered)
+        {
+          suspect = null;
+        }
+
         await DelayAsync(failures).ConfigureAwait(false);
       }
     }
@@ -126,13 +136,13 @@ internal sealed class ConnectionSupervisor
     }
   }
 
-  private async Task<(CloseReason Reason, string? IncompleteData)> UseAsync(Wire wire)
+  private async Task<ConnectionResult> UseAsync(Wire wire, byte[]? suspect)
   {
-    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification);
+    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, suspect);
     ChangeState(ConnectionState.Connected);
     _connected.TrySetResult(connection);
 
-    var reason = await connection.RunAsync(Stopping).ConfigureAwait(false);
+    var result = await connection.RunAsync(Stopping).ConfigureAwait(false);
 
     Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
     if (!Stopping.IsCancellationRequested)
@@ -140,7 +150,7 @@ internal sealed class ConnectionSupervisor
       ChangeState(ConnectionState.Connecting);
     }
 
-    return (reason, connection.IncompleteData);
+    return result;
   }
 
   private async Task DelayAsync(int failures)

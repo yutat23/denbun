@@ -329,7 +329,7 @@ function buildDetail(row) {
     if (!row.sent.length) requestsOf(row).forEach((e) => add('送ろうとした電文', messagesOf(e)));
     row.received.forEach(addMessage);
     if (row.result) {
-      add(`${formatMs(row.result.date)} 結果`, isFailed(row) ? row.result.error ?? '失敗' : `成功。送信から ${formatElapsed(row.result.ms)}`);
+      add(`${formatMs(row.result.date)} 結果`, isFailed(row) ? row.result.error ?? failureOf(row.result) : `成功。送信から ${formatElapsed(row.result.ms)}`);
       if (isFailed(row) && row.result.delivery === 'PossiblySent') add('', '機器に届いた可能性があります。送り直すと二重に実行されるおそれがあります。');
     }
   } else {
@@ -641,7 +641,7 @@ function exportLines(e) {
     return [`${e.kind === 'sending' ? '送信 →' : '受信 ←'}${who} ${text}${e.hex ? `  [${spaced(e.hex, e.size)}]` : ''}`];
   }
   if (e.kind === 'completed') return [`完了 ${formatElapsed(e.ms)}`];
-  if (e.kind === 'rejected') return [`機器が拒否 ${e.error ?? ''}`];
+  if (e.kind === 'rejected') return [`機器が拒否${e.error ? ` ${e.error}` : ''}`];
   if (e.kind === 'failed') return [`失敗 ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
   if (e.kind === 'connected') return [`接続${who}`];
   if (e.kind === 'connectFailed') return [`接続できません${e.count > 1 ? ` (${e.count}回)` : ''}: ${e.error ?? ''}`];

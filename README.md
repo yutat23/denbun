@@ -141,14 +141,15 @@ catch (DenbunException ex)
 | Sending could not start in time | `DenbunException` (`NotConnected` / `QueueTimeout`). Nothing is sent | Kept |
 | The response was not complete in time | `DenbunException` (`ResponseTimeout`) | Replaced |
 | Disconnected while waiting | `DenbunException` (`ConnectionLost`) | Reconnected |
-| The caller canceled | `DenbunCanceledException` (an `OperationCanceledException`) | Kept |
+| The caller canceled | `DenbunCanceledException` (an `OperationCanceledException`) | Not closed by the cancellation |
 | The device rejected the request | The `DeviceException` thrown in `Parse` | Kept |
 | The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Replaced |
 
 - Messages are never resent automatically.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
-- If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default).
-- Canceling after sending has started only stops the waiting. The response is still received in the background and discarded.
+- If the same request keeps timing out or getting uninterpretable responses after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). While a request is waiting, it reconnects after `ReconnectInitialDelay` (1 second by default).
+- Canceling after sending has started only stops the waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
+- `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
 
 Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) runs from acceptance until sending starts; `ResponseTimeout` (5 seconds by default) runs from there until the response is complete.
 `QueueTimeout` covers both waiting for the connection and waiting for earlier requests.

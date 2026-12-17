@@ -139,14 +139,15 @@ catch (DenbunException ex)
 | 期限内に送信を始められない | `DenbunException`(`NotConnected` / `QueueTimeout`)。電文は送らない | そのまま |
 | 期限内に応答がそろわない | `DenbunException`(`ResponseTimeout`) | 作り直す |
 | 応答を待つ間に切れた | `DenbunException`(`ConnectionLost`) | つなぎ直す |
-| 呼び出し側がキャンセルした | `DenbunCanceledException`(`OperationCanceledException` の派生) | そのまま |
+| 呼び出し側がキャンセルした | `DenbunCanceledException`(`OperationCanceledException` の派生) | キャンセルでは切れない |
 | 機器が断った | `Parse` の中で投げた `DeviceException` | そのまま |
 | 応答を解釈できない | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
 - 電文を自動で送り直すことはありません。
 - 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
-- つなぎ直しても期限切れや解釈できない応答が続く場合は、再接続の間隔を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。
-- 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って捨てます。
+- つなぎ直しても同じ要求が期限切れや解釈できない応答になる場合は、再接続の間隔を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。待っている要求があれば、`ReconnectInitialDelay`(既定 1 秒)でつなぎ直します。
+- 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
+- `DenbunException` の `Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
 
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
 `QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方を含みます。

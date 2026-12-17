@@ -75,7 +75,9 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Delivery = e.Delivery?.ToString(),
       Canceled = e.IsCanceled,
       Ignored = e.IsIgnored,
-      Error = e.Error,
+
+      // 拒否の説明は利用側が書くので、受信内容が入っていることがある
+      Error = recordMessages || e.Kind != TraceKind.Rejected ? e.Error : null,
       Incomplete = e.IncompleteData is null ? null : recordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,
       Remote = e.Session?.RemoteEndPoint.ToString(),

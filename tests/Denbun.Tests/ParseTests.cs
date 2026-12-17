@@ -297,6 +297,129 @@ public class ParseTests
   }
 
   [Fact]
+  public async Task 不変条件12_応答と一緒に不正な電文が届いたら_判定が終わるまで次を送らない()
+  {
+    using var device = new FakeDevice();
+    using var entered = new ManualResetEventSlim();
+    using var release = new ManualResetEventSlim();
+    await using var client = Create.Started(device.Port, o => o.Classify = f =>
+    {
+      if (f.Text != "bad")
+      {
+        return FrameKind.Response;
+      }
+
+      entered.Set();
+      release.Wait(Wait.Limit);
+      throw new FormatException();
+    });
+    using var old = await device.AcceptAsync();
+
+    var first = client.RequestAsync("A");
+    var second = client.RequestAsync("B");
+    Assert.Equal("A", await old.ReadAsync());
+    await old.WriteAsync("a\rbad\r");
+    Assert.True(await Task.Run(() => entered.Wait(Wait.Limit)));
+    await old.AssertSilentAsync();
+    release.Set();
+
+    Assert.Equal("a", (await first).Text);
+    using var fresh = await device.AcceptAsync();
+    Assert.Equal("B", await fresh.ReadAsync());
+    await fresh.WriteAsync("b\r");
+    Assert.Equal("b", (await second).Text);
+    Assert.Equal("", await old.ReadToEndAsync());
+  }
+
+  [Fact]
+  public async Task つなぎ直しても解釈できない応答が続くと_機器がすぐ切断しても間隔を延ばす()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
+      o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
+    });
+    using var closed = new SemaphoreSlim(0);
+    client.Poll(
+        Request.Create("BAD").Parse<int>(_ =>
+        {
+          // 相手の切断を、受信側が先に見つけた状態にする
+          closed.Wait(Wait.Limit);
+          Thread.Sleep(50);
+          throw new FormatException();
+        }),
+        TimeSpan.FromSeconds(30),
+        (_, _) => Task.CompletedTask,
+        (_, _) => Task.CompletedTask);
+
+    var gaps = await MeasureGapsAsync(device, 5, async link =>
+    {
+      await Task.Delay(100);
+      await link.ReadAsync();
+      await link.WriteAsync("x\r");
+      link.Dispose();
+      closed.Release();
+    });
+
+    // 50、100、200、400 ミリ秒と延びる。接続中の時間を含む
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(450), TimeSpan.FromSeconds(5));
+  }
+
+  [Fact]
+  public async Task 前回失敗した照会がつなぎ直した後に成功していれば_単発の失敗として数え直す()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
+      o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
+    });
+    client.Poll(Number, TimeSpan.FromMilliseconds(10), (_, _) => Task.CompletedTask, (_, _) => Task.CompletedTask);
+
+    var gaps = await MeasureGapsAsync(device, 9, async link =>
+    {
+      foreach (var reply in new[] { "1", "2", "???" })
+      {
+        await link.ReadAsync();
+        await link.WriteAsync(reply + "\r");
+      }
+    });
+
+    // 数え直さなければ、最後の間隔は 50 ミリ秒の 2 の 7 乗倍で 6.4 秒になる
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(40), TimeSpan.FromSeconds(3));
+  }
+
+  /// <summary>接続を受け付けるたびに <paramref name="use"/> を行い、受け付けた間隔を返す。</summary>
+  private static async Task<TimeSpan[]> MeasureGapsAsync(FakeDevice device, int count, Func<FakeDevice.Link, Task> use)
+  {
+    var accepted = new List<TimeSpan>();
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    for (var i = 0; i < count; i++)
+    {
+      using var link = await device.AcceptAsync();
+      accepted.Add(watch.Elapsed);
+      await use(link);
+    }
+
+    return [.. accepted.Skip(1).Zip(accepted, static (next, previous) => next - previous)];
+  }
+
+  [Fact]
+  public void 非同期の解釈は_要求を作る時点で断る()
+  {
+    var request = Request.Create("A");
+    Assert.Throws<ArgumentException>(() => request.Parse(async r =>
+    {
+      await Task.Yield();
+      return int.Parse(r.Last.Text);
+    }));
+    Assert.Throws<ArgumentException>(() => request.Parse(_ => Task.CompletedTask));
+    Assert.Throws<ArgumentException>(() => request.Parse(_ => default(ValueTask)));
+    Assert.Throws<ArgumentException>(() => request.Parse(_ => new ValueTask<int>(1)));
+  }
+
+  [Fact]
   public void 要求に渡す電文の誤りは_すぐに分かる()
   {
     Assert.Throws<ArgumentNullException>(() => Request.Create(null!));

@@ -71,7 +71,7 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>サーバーの場合に、相手。</summary>
   public Session? Session { get; internal set; }
 
-  /// <summary>送信を始めてから、結果が決まるまでの時間。</summary>
+  /// <summary>送信を始めてから、応答がそろうまでの時間。<see cref="Request.Parse"/> の時間は含めない。そろわなければ、失敗するまでの時間。</summary>
   public TimeSpan? Elapsed { get; internal set; }
 
   /// <summary>失敗または切断の理由。</summary>

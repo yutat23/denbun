@@ -14,6 +14,26 @@ internal sealed class CloseReason(DenbunFailure failure, string message, Excepti
   public DenbunException ToException() => new(Failure, DeliveryState.PossiblySent, Message, Exception);
 }
 
+/// <summary>接続がどう終わったか。</summary>
+internal sealed class ConnectionResult(CloseReason reason)
+{
+  public CloseReason Reason { get; } = reason;
+
+  /// <summary>終端が届かずに残ったデータ。</summary>
+  public string? IncompleteData { get; init; }
+
+  /// <summary>
+  /// 期限切れか、解釈できない受信データがあったか。相手の切断と重なると、<see cref="Reason"/> は切断になる。
+  /// </summary>
+  public bool IsFaulty { get; init; }
+
+  /// <summary>その原因になった操作が送ったバイト列。どの操作のせいでもなければ null。</summary>
+  public byte[]? FaultyData { get; init; }
+
+  /// <summary>前の接続でその原因になった操作と同じものが、この接続では成功したか。</summary>
+  public bool HasRecovered { get; init; }
+}
+
 /// <summary>
 /// 確立した TCP 接続 1 本。つながっている間は使い続け、切れたら捨てる。
 /// 受信途中のデータも応答待ちもここが所有するので、次の接続には何も残らない。
@@ -25,46 +45,64 @@ internal sealed class Connection
   private readonly OperationQueue _queue;
   private readonly ClientMonitor _monitor;
   private readonly Action<Frame> _onNotification;
+  private readonly byte[]? _suspect;
   private readonly FrameDecoder _decoder;
 
   private readonly CancellationTokenSource _closing = new();
   private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-  // _current と _reason を守る。応答の到着、期限切れ、切断のどれが先かは、ここだけで決まる
+  // 以下を守る。応答の到着、期限切れ、切断のどれが先かは、ここだけで決まる
   private readonly object _gate = new();
   private Exchange? _current;
   private CloseReason? _reason;
+  private bool _isFaulty;
+  private byte[]? _faultyData;
+  private bool _hasRecovered;
 
+  /// <param name="wire">つながったソケット。</param>
+  /// <param name="options">設定。</param>
+  /// <param name="queue">実行する操作の列。</param>
+  /// <param name="monitor">記録先。</param>
+  /// <param name="onNotification">応答ではない電文の渡し先。</param>
+  /// <param name="suspect">前の接続を使えなくした操作が送ったバイト列。</param>
   public Connection(
       Wire wire,
       ClientOptions options,
       OperationQueue queue,
       ClientMonitor monitor,
-      Action<Frame> onNotification)
+      Action<Frame> onNotification,
+      byte[]? suspect = null)
   {
     _wire = wire;
     _options = options;
     _queue = queue;
     _monitor = monitor;
     _onNotification = onNotification;
+    _suspect = suspect;
     _decoder = options.Framing!.CreateDecoder();
   }
-
-  /// <summary>終端が届かずに残ったデータ。<see cref="RunAsync"/> が終わってから読む。</summary>
-  public string? IncompleteData => _decoder.GetIncompleteData();
 
   /// <summary>接続が終わると完了する。失敗にはならない。</summary>
   public Task Closed => _closed.Task;
 
-  /// <summary>接続が終わるまで操作を実行し、終わった理由を返す。</summary>
-  public async Task<CloseReason> RunAsync(CancellationToken stoppingToken)
+  /// <summary>接続が終わるまで操作を実行し、どう終わったかを返す。</summary>
+  public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken)
   {
     using (stoppingToken.Register(() => Close(new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。"))))
     {
       await Task.WhenAll(Task.Run(ReceiveAsync, CancellationToken.None), ExecuteOperationsAsync()).ConfigureAwait(false);
     }
 
-    return _reason!;
+    lock (_gate)
+    {
+      return new ConnectionResult(_reason!)
+      {
+        IncompleteData = _decoder.GetIncompleteData(),
+        IsFaulty = _isFaulty,
+        FaultyData = _faultyData,
+        HasRecovered = _hasRecovered,
+      };
+    }
   }
 
   private async Task ExecuteOperationsAsync()
@@ -107,13 +145,14 @@ internal sealed class Connection
     _monitor.Sending(operation);
     exchange.Logged.TrySetResult(true);
 
+    var isExpired = false;
     var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
     if (!await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false))
     {
-      Close(new CloseReason(
+      isExpired = Close(new CloseReason(
           DenbunFailure.ResponseTimeout,
           $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"),
-          expired: exchange);
+          exchange, isExpiration: true);
     }
     else if (write.IsFaulted)
     {
@@ -136,16 +175,17 @@ internal sealed class Connection
       _monitor.Sent(operation.Messages);
     }
 
-    // 応答を受け取った直後に切れた場合は、応答を優先する
-    if (written && (exchange.IsAnswered || !operation.ExpectsResponse))
+    // 応答を受け取った直後に切れた場合は、応答を優先する。
+    // 期限切れで閉じた場合は、その後に書き込みが終わっても失敗のままにして、切断の記録とそろえる
+    if (!isExpired && written && (exchange.IsAnswered || !operation.ExpectsResponse))
     {
       if (exchange.IsAnswered)
       {
-        // 期限と同時に応答がそろった場合、受信の記録がまだ終わっていないことがある。記録の順序を守る
+        // 応答がそろった直後に期限切れや切断が起きても、一緒に届いた電文の処理が終わるまで待つ
         await exchange.Answered.Task.ConfigureAwait(false);
       }
 
-      Finish(operation, new Response(exchange.Frames), exchange.Elapsed);
+      Finish(exchange, new Response(exchange.Frames));
     }
     else
     {
@@ -157,8 +197,10 @@ internal sealed class Connection
   /// 応答を解釈して結果を決める。次の操作を始める前に行い、解釈できなければ接続を閉じる。
   /// 応答の対応がずれていた場合に、ずれたまま次へ進まないため。
   /// </summary>
-  private void Finish(Operation operation, Response response, TimeSpan elapsed)
+  private void Finish(Exchange exchange, Response response)
   {
+    var operation = exchange.Operation;
+    var elapsed = exchange.Elapsed;
     object? result;
     try
     {
@@ -166,6 +208,7 @@ internal sealed class Connection
     }
     catch (DeviceException ex)
     {
+      MarkAnswered(operation);
       _monitor.Rejected(operation, ex, elapsed);
       operation.Fail(ex);
       return;
@@ -176,13 +219,26 @@ internal sealed class Connection
       var reason = new CloseReason(
           DenbunFailure.ProtocolViolation, $"応答を解釈できませんでした({ex.GetType().Name})。", ex);
       _monitor.Uninterpretable(response);
-      Close(reason);
+      Close(reason, exchange);
       Fail(operation, reason, elapsed);
       return;
     }
 
+    MarkAnswered(operation);
     _monitor.Completed(operation, elapsed);
     operation.Succeed(result);
+  }
+
+  /// <summary>前の接続を使えなくした操作が、今度は正しく応答を得たことを覚えておく。</summary>
+  private void MarkAnswered(Operation operation)
+  {
+    if (_suspect is not null && operation.Data.AsSpan().SequenceEqual(_suspect))
+    {
+      lock (_gate)
+      {
+        _hasRecovered = true;
+      }
+    }
   }
 
   private void Fail(Operation operation, CloseReason reason, TimeSpan elapsed)
@@ -214,6 +270,7 @@ internal sealed class Connection
   private async Task ReceiveAsync()
   {
     var buffer = new byte[4096];
+    Exchange? exchange = null;
     try
     {
       while (true)
@@ -227,7 +284,6 @@ internal sealed class Connection
 
         // まとめて届いた電文は、届いた時点の操作だけに対応させる。
         // 処理している間に次の操作が始まっても、その応答にはしない
-        Exchange? exchange;
         lock (_gate)
         {
           exchange = _current;
@@ -244,6 +300,10 @@ internal sealed class Connection
         {
           Dispatch(frame, exchange);
         }
+
+        // 一緒に届いた電文をすべて確かめてから、次の操作を始めさせる。
+        // 先に始めると、続きに不正な電文があって捨てるはずの接続で、次の操作を送ってしまう
+        ReleaseIfAnswered(exchange);
       }
     }
     catch (FramingException ex)
@@ -258,6 +318,17 @@ internal sealed class Connection
     {
       // こちらから閉じた場合もここに来るが、その理由は既に記録されている
       Close(new CloseReason(DenbunFailure.ConnectionLost, "受信中に接続が切れました。", ex));
+    }
+
+    // 応答がそろった後で例外になった場合。接続を閉じてから、操作を終わらせる
+    ReleaseIfAnswered(exchange);
+  }
+
+  private static void ReleaseIfAnswered(Exchange? exchange)
+  {
+    if (exchange is { IsAnswered: true })
+    {
+      exchange.Answered.TrySetResult(true);
     }
   }
 
@@ -302,11 +373,7 @@ internal sealed class Connection
     {
       _onNotification(frame);
     }
-    else if (isLast)
-    {
-      exchange!.Answered.TrySetResult(true);
-    }
-    else if (exchange!.Frames.Count >= _options.MaxResponseFrames)
+    else if (!isLast && exchange!.Frames.Count >= _options.MaxResponseFrames)
     {
       throw new FramingException($"応答が上限の {_options.MaxResponseFrames} 件に達しても、完了条件を満たしませんでした。");
     }
@@ -327,14 +394,28 @@ internal sealed class Connection
 
   /// <summary>接続を終える。理由は最初のものだけが残る。</summary>
   /// <param name="reason">終える理由。</param>
-  /// <param name="expired">期限切れの場合に、その操作。期限と同時に完了していた場合は、接続を終えない。</param>
-  private void Close(CloseReason reason, Exchange? expired = null)
+  /// <param name="cause">原因になった操作。操作のせいでなければ null。</param>
+  /// <param name="isExpiration">期限切れか。期限と同時に <paramref name="cause"/> が完了していた場合は、接続を終えない。</param>
+  /// <returns>この呼び出しで接続を終えたか。</returns>
+  private bool Close(CloseReason reason, Exchange? cause = null, bool isExpiration = false)
   {
     lock (_gate)
     {
-      if (_reason is not null || expired is { IsFinished: true })
+      if (isExpiration && (_reason is not null || cause!.IsFinished))
       {
-        return;
+        return false;
+      }
+
+      if (reason.Failure is DenbunFailure.ResponseTimeout or DenbunFailure.ProtocolViolation)
+      {
+        // 相手の切断と重なって、先に別の理由で閉じていても残す
+        _isFaulty = true;
+        _faultyData ??= cause?.Operation.Data;
+      }
+
+      if (_reason is not null)
+      {
+        return false;
       }
 
       _reason = reason;
@@ -343,6 +424,7 @@ internal sealed class Connection
     _wire.Dispose();
     _closing.Cancel();
     _closed.TrySetResult(true);
+    return true;
   }
 
   private sealed class UserCallbackException(string message, Exception inner) : Exception(message, inner);
@@ -363,6 +445,7 @@ internal sealed class Connection
 
     public TaskCompletionSource<bool> Logged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>応答がそろい、一緒に届いた電文の処理も終わると完了する。</summary>
     public TaskCompletionSource<bool> Answered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>応答がそろったか。<see cref="Frames"/> は、これが true になった後は変わらない。</summary>

@@ -80,10 +80,28 @@ public sealed class Request
   /// </remarks>
   /// <param name="parse">
   /// 変換処理。通信の処理の中で呼ばれるため、すぐに返すこと。状態の保存などは、結果を受け取ってから行う。
+  /// 戻り値は変換し終えた値にする。遅延評価の LINQ は <c>ToArray</c> などで確定させること。
+  /// 確定させずに返すと、その中の例外は操作が成功した後に起き、接続を作り直せない。
   /// 呼び出し側がキャンセルしても呼ばれる。<see cref="CancellationToken"/> は使わないこと。
   /// </param>
+  /// <exception cref="ArgumentException">非同期の処理を渡した場合。</exception>
   public Request<T> Parse<T>(Func<Response, T> parse)
-      => new(this, parse ?? throw new ArgumentNullException(nameof(parse)));
+  {
+    if (parse is null)
+    {
+      throw new ArgumentNullException(nameof(parse));
+    }
+
+    // 待たずに成功とみなすことになるため、中で失敗しても気づけない
+    if (typeof(Task).IsAssignableFrom(typeof(T))
+        || typeof(T) == typeof(ValueTask)
+        || (typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(ValueTask<>)))
+    {
+      throw new ArgumentException("非同期の処理は渡せません。応答の変換だけを行い、残りは結果を受け取ってから行ってください。", nameof(parse));
+    }
+
+    return new Request<T>(this, parse);
+  }
 }
 
 /// <summary>応答を <typeparamref name="T"/> に変換する要求。不変なので、定義を使い回せる。</summary>

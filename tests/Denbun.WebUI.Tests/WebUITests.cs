@@ -111,6 +111,17 @@ public class WebUITests
     Assert.DoesNotContain("SECRET", update.GetRawText());
     Assert.DoesNotContain(Convert.ToHexString("SECRET"u8), update.GetRawText());
     Assert.Equal(7, update.GetProperty("entries")[1].GetProperty("size").GetInt32());
+
+    // 拒否の説明には、利用側が受信内容を書くことがある
+    await Assert.ThrowsAsync<DeviceException>(() => site.Client.RequestAsync(
+        Request.Create("HIDDEN").Parse<int>(r => throw new DeviceException("拒否: " + r.Last.Text))));
+    var texts = new List<string>();
+    while (!texts.Any(static t => t.Contains("rejected")))
+    {
+      texts.Add((await stream.ReadAsync()).Data.GetRawText());
+    }
+
+    Assert.DoesNotContain(texts, static t => t.Contains("HIDDEN"));
   }
 
   [Theory]

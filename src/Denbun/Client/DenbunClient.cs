@@ -140,7 +140,8 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>電文を 1 件送り、最初に届いた応答を返す。</summary>
   /// <param name="message">電文。終端は自動で付くため含めない。</param>
   /// <param name="cancellationToken">
-  /// 送信を始める前なら送らずにやめる。始めた後は待つのだけをやめ、届いた応答は捨てる。接続は切れない。
+  /// 送信を始める前なら送らずにやめる。始めた後は待つのだけをやめ、キャンセルを理由に接続を切ることはない。
+  /// 応答は裏で受け取って確かめ、届かないときや解釈できないときは接続を作り直す。
   /// </param>
   /// <exception cref="DenbunException">応答を得られなかった場合。</exception>
   /// <exception cref="DenbunCanceledException">キャンセルした場合。電文が届いた可能性があるかも分かる。</exception>

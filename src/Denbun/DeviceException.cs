@@ -11,14 +11,14 @@ namespace Denbun;
 public class DeviceException : Exception
 {
   /// <summary>例外を作る。</summary>
-  /// <param name="message">断られた内容。監視画面にも表示される。</param>
+  /// <param name="message">断られた内容。監視画面にも表示される(内容を記録しない設定では表示しない)。</param>
   public DeviceException(string message)
       : base(message)
   {
   }
 
   /// <summary>原因となった例外を付けて作る。</summary>
-  /// <param name="message">断られた内容。監視画面にも表示される。</param>
+  /// <param name="message">断られた内容。監視画面にも表示される(内容を記録しない設定では表示しない)。</param>
   /// <param name="innerException">原因となった例外。</param>
   public DeviceException(string message, Exception? innerException)
       : base(message, innerException)

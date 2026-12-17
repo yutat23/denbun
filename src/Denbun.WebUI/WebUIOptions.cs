@@ -23,7 +23,10 @@ public sealed class WebUIOptions
   /// </summary>
   public string Address { get; set; } = "127.0.0.1";
 
-  /// <summary>電文の内容を記録するか。false にすると、時刻と長さだけを残す。</summary>
+  /// <summary>
+  /// 電文の内容を記録するか。false にすると、時刻、長さ、結果の種類だけを残す。
+  /// <see cref="DeviceException"/> のメッセージも、受信内容を含むことがあるため残さない。
+  /// </summary>
   public bool RecordMessages { get; set; } = true;
 
   /// <summary>接続先ごとに残す記録の数。アプリのメモリに置き、終了すると消える。</summary>
