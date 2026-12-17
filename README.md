@@ -163,6 +163,7 @@ server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
 await server.StartAsync();
 ```
 
+`Reply.Text` adds the terminator. To return a string that already includes it, such as `"1;2;3#"`, or a broken response without one, use `Reply.Raw`.
 `session.SendAsync("ALARM 01")` sends a message that is not a reply.
 
 ### Dependency injection and configuration
@@ -193,6 +194,20 @@ builder.Services.AddDenbun(denbun =>
 
 The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
 Configuration mistakes throw at startup. The host starts even if the device is down.
+
+Use `AddClient` to register clients from a database or similar.
+
+```csharp
+foreach (var device in devices)
+{
+    denbun.AddClient(device.Name, new ClientOptions { Host = device.Host, Port = device.Port, Framing = framing });
+}
+```
+
+### Connection state
+
+`IsConnected`, `State`, `Host` and `Port` tell the current state and the target. Use `GetSnapshot()` for counters and the last error, and `StateChanged` for changes.
+Requests wait for the connection by themselves, so there is no need to check first. Look at `IsConnected` only when you want to refuse immediately while disconnected.
 
 ## Notes
 

@@ -48,8 +48,20 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>名前。</summary>
   public string Name => _options.Name!;
 
+  /// <summary>接続先のホスト名または IP アドレス。</summary>
+  public string Host => _options.Host;
+
+  /// <summary>接続先のポート。</summary>
+  public int Port => _options.Port;
+
   /// <summary>現在の接続の状態。</summary>
   public ConnectionState State => _monitor.State;
+
+  /// <summary>
+  /// 接続しているか。画面表示や、つながっていなければすぐに断りたい場合に使う。
+  /// 送信や要求は自分で接続を待つため、送る前に確かめる必要はない。
+  /// </summary>
+  public bool IsConnected => State == ConnectionState.Connected;
 
   /// <summary>
   /// 接続を始め、停止するまで保ち続ける。接続の完了は待たない。既に始めている場合は何もしない。

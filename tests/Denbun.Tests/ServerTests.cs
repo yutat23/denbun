@@ -381,4 +381,36 @@ public class ServerTests
     release.SetResult();
     await second.WaitAsync(Wait.Limit);
   }
+
+  [Fact]
+  public async Task Rawは_終端を付けずにそのまま返す()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, frame, _) => Task.FromResult(Reply.Raw(frame.Text == "P" ? "1;2;3#4;5?" : "broken")));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    await link.WriteAsync("P\r");
+    Assert.Equal("1;2;3", await link.ReadAsync("#"));
+    Assert.Equal("4;5", await link.ReadAsync("?"));
+    await link.WriteAsync("Q\r");
+    Assert.Equal("brok", await link.ReadAsync("en"));
+    await link.AssertSilentAsync();
+  }
+
+  [Fact]
+  public async Task 終端込みの返信は_直し方がログで分かる()
+  {
+    var logger = new ListLogger<DenbunServer>();
+    await using var server = new DenbunServer(
+        new ServerOptions { Address = IPAddress.Loopback, Framing = Create.CrFraming }, logger);
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text("OK\r")));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    await link.WriteAsync("P\r");
+
+    await Wait.UntilAsync(() => logger.Exceptions.Any(e => e.Message.Contains("Reply.Raw")), "直し方の記録");
+    await link.AssertSilentAsync();
+  }
 }

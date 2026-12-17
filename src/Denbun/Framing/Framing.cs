@@ -42,6 +42,9 @@ public abstract class Framing
   /// <param name="terminator">既定と異なる終端を使う場合に指定する。</param>
   internal abstract byte[] Encode(string text, string? terminator = null);
 
+  /// <summary>終端を付けず、文字コードの変換だけを行う。</summary>
+  internal abstract byte[] EncodeRaw(string data);
+
   /// <summary>接続 1 本分の受信状態を作る。</summary>
   internal abstract FrameDecoder CreateDecoder();
 }

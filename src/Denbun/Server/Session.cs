@@ -47,9 +47,11 @@ public sealed class Session
   /// </param>
   /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
   /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
-  public async Task SendAsync(string text, string? terminator = null, CancellationToken cancellationToken = default)
+  public Task SendAsync(string text, string? terminator = null, CancellationToken cancellationToken = default)
+      => SendAsync(_options.Framing!.Encode(text, terminator), text, cancellationToken);
+
+  private async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken)
   {
-    var data = _options.Framing!.Encode(text, terminator);
     await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
     try
     {
@@ -174,7 +176,7 @@ public sealed class Session
       var reply = await handler(this, frame, _closing.Token).ConfigureAwait(false);
       if (reply?.Content is { } content)
       {
-        await SendAsync(content, reply.Terminator, _closing.Token).ConfigureAwait(false);
+        await SendAsync(Encode(reply, content), content, _closing.Token).ConfigureAwait(false);
       }
     }
     catch (OperationCanceledException) when (!IsConnected)
@@ -189,6 +191,25 @@ public sealed class Session
     {
       // 1 件の処理の失敗で、他の電文やセッションを巻き込まない
       _logger.LogError(ex, "{Name}: セッション {Id} の電文の処理が例外を投げました", _options.Name, Id);
+    }
+  }
+
+  private byte[] Encode(Reply reply, string content)
+  {
+    if (reply.IsRaw)
+    {
+      return _options.Framing!.EncodeRaw(content);
+    }
+
+    try
+    {
+      return _options.Framing!.Encode(content, reply.Terminator);
+    }
+    catch (ArgumentException ex)
+    {
+      // 相手からは無応答に見えて原因が分かりにくいので、直し方まで伝える
+      throw new ArgumentException(
+          $"返信 \"{ControlText.Escape(content)}\" を送れません。{ex.Message} 終端込みの文字列をそのまま返すには Reply.Raw を使います。", ex);
     }
   }
 

@@ -74,6 +74,8 @@ internal sealed class DelimitedFraming : Framing
     return result;
   }
 
+  internal override byte[] EncodeRaw(string data) => _encoding.GetBytes(data);
+
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 
   private Terminator CreateTerminator(string text, string parameterName)

@@ -161,6 +161,7 @@ server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
 await server.StartAsync();
 ```
 
+`Reply.Text` は終端を自動で付けます。`"1;2;3#"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
 `session.SendAsync("ALARM 01")` で、要求と関係なく電文を送れます。
 
 ### DI と設定ファイル
@@ -191,6 +192,20 @@ builder.Services.AddDenbun(denbun =>
 
 `Clients` のキーが名前になり、`IDenbunClientRegistry.GetRequired("switcher")` で取得できます。開始と停止はホストに連動します。
 設定の誤りは起動時に例外になります。機器が止まっていても、ホストは起動します。
+
+データベースの内容などから登録するときは `AddClient` を使います。
+
+```csharp
+foreach (var device in devices)
+{
+    denbun.AddClient(device.Name, new ClientOptions { Host = device.Host, Port = device.Port, Framing = framing });
+}
+```
+
+### 接続の状態
+
+`IsConnected`、`State`、`Host`、`Port` で今の状態と接続先が分かります。件数や最後のエラーは `GetSnapshot()`、変化は `StateChanged` で受け取れます。
+要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに断りたい場合にだけ `IsConnected` を見てください。
 
 ## 注意
 

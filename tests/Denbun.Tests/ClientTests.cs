@@ -496,4 +496,18 @@ public class ClientTests
     Assert.Equal(["B", "A"], request.PrecededBy("B").Messages);
     Assert.Equal(["A"], request.Messages);
   }
+
+  [Fact]
+  public async Task 接続先と接続しているかが分かる()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    Assert.Equal(("127.0.0.1", device.Port, false), (client.Host, client.Port, client.IsConnected));
+
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await Wait.UntilAsync(() => client.IsConnected, "接続");
+    await client.StopAsync();
+    Assert.False(client.IsConnected);
+  }
 }
