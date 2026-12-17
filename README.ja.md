@@ -296,7 +296,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): .NET Framework 4.8 のコンソールアプリ。
 
-設計の考え方は [docs/design.md](./docs/design.md) にあります。
+設計の考え方は [docs/design.md](./docs/design.md)、これからの方針と順番は [docs/roadmap.md](./docs/roadmap.md) にあります。
 
 ## ライセンス
 
