@@ -80,6 +80,8 @@ static readonly Request<int[]> GetRouting = Request
         : response.Last.Text.Split(';').Select(int.Parse).ToArray());
 ```
 
+`response.Frames` には、条件を満たした最後の電文も含めて、届いた順に全て入ります。複数行の応答も同じように `Until` で受け取ります。
+
 異常のときに応答し得る電文を `SendAsync` で送らないでください。遅れて届いた応答が、次の要求の応答に見えるおそれがあります。
 
 ### 失敗したとき
@@ -112,6 +114,7 @@ catch (DenbunException ex)
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って捨てます。
 
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
+`QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方を含みます。
 要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変えられます。
 
 ### 定期照会
@@ -141,6 +144,7 @@ client.Start();
 ```
 
 機器が自発的に電文を送る場合は、必ず `IsNotification` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
+通知と判別した電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。
 
 通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。
 
@@ -162,16 +166,41 @@ await server.StartAsync();
 ```
 
 `Reply.Text` は終端を自動で付けます。`"1;2;3#"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
-`session.SendAsync("ALARM 01")` で、要求と関係なく電文を送れます。
+
+複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。接続している全員に送るには `server.Sessions` を使います。
+
+```csharp
+server.Handle(async (session, frame, token) =>
+{
+    foreach (var line in lines)
+    {
+        await session.SendAsync(line, token);
+    }
+
+    return Reply.Text("END");
+});
+
+foreach (var session in server.Sessions)
+{
+    await session.SendAsync("ALARM 01");
+}
+```
 
 ### DI と設定ファイル
 
 ```csharp
+using Denbun;
+using Microsoft.Extensions.DependencyInjection;
+
 builder.Services.AddDenbun(denbun =>
 {
     denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
-    denbun.Client("switcher").Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
-        services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
+    denbun.Client("switcher")
+        .ConfigureOptions(options => options.IsNotification = frame => frame.Text.StartsWith("ALARM"))
+        .OnNotification((services, frame, token) =>
+            services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token))
+        .Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
+            services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
 });
 ```
 
@@ -193,18 +222,32 @@ builder.Services.AddDenbun(denbun =>
 `Clients` のキーが名前になり、`IDenbunClientRegistry.GetRequired("switcher")` で取得できます。開始と停止はホストに連動します。
 設定の誤りは起動時に例外になります。機器が止まっていても、ホストは起動します。
 
-データベースの内容などから登録するときは `AddClient` を使います。
+データベースの内容などから登録するときは `AddClient` を使います。全台に共通の設定は、`ClientOptions.FromConfiguration` で設定ファイルから読めます。
+
+```json
+{
+  "DeviceDefaults": {
+    "Framing": { "Encoding": "shift_jis", "Send": "\r" },
+    "ResponseTimeout": "00:00:02"
+  }
+}
+```
 
 ```csharp
 foreach (var device in devices)
 {
-    denbun.AddClient(device.Name, new ClientOptions { Host = device.Host, Port = device.Port, Framing = framing });
+    var options = ClientOptions.FromConfiguration(builder.Configuration.GetSection("DeviceDefaults"));
+    options.Host = device.Host;
+    options.Port = device.Port;
+    denbun.AddClient(device.Name, options)
+        .Poll(GetRouting, TimeSpan.FromSeconds(30), OnRoutingAsync);
 }
 ```
 
 ### 接続の状態
 
-`IsConnected`、`State`、`Host`、`Port` で今の状態と接続先が分かります。件数や最後のエラーは `GetSnapshot()`、変化は `StateChanged` で受け取れます。
+`IsConnected`、`State`、`Host`、`Port` で今の状態と接続先が分かります。`GetSnapshot()` では、送受信の件数や最後のエラー(`LastError`、文字列)が分かります。変化は `StateChanged` で受け取れます。
+全てのクライアントは `IDenbunClientRegistry.Clients` で取得できます。
 要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに断りたい場合にだけ `IsConnected` を見てください。
 
 ## 注意

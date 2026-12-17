@@ -39,16 +39,24 @@ public sealed class Session
   /// <summary>接続しているか。</summary>
   public bool IsConnected => Volatile.Read(ref _closed) == 0;
 
-  /// <summary>相手の要求とは関係なく電文を送る。</summary>
+  /// <summary>相手の要求とは関係なく電文を送る。複数行の返信で、最後の 1 件より前を送るときにも使う。</summary>
+  /// <param name="text">本文。終端は自動で付くため含めない。</param>
+  /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
+  /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
+  public Task SendAsync(string text, CancellationToken cancellationToken = default)
+      => SendAsync(_options.Framing!.Encode(text), text, cancellationToken);
+
+  /// <summary>既定と異なる終端で、電文を送る。</summary>
   /// <param name="text">本文。終端は自動で付くため含めない。</param>
   /// <param name="terminator">
-  /// 既定と異なる終端を使う場合に指定する。
-  /// 本文に含まれていないかを調べるのは、既定の終端とこの終端だけ。相手が他の終端も認識する場合は、本文に含めないこと。
+  /// 終端。本文に含まれていないかを調べるのは、既定の終端とこの終端だけ。
+  /// 相手が他の終端も認識する場合は、本文に含めないこと。
   /// </param>
   /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
   /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
-  public Task SendAsync(string text, string? terminator = null, CancellationToken cancellationToken = default)
-      => SendAsync(_options.Framing!.Encode(text, terminator), text, cancellationToken);
+  public Task SendAsync(string text, string terminator, CancellationToken cancellationToken = default)
+      => SendAsync(
+          _options.Framing!.Encode(text, terminator ?? throw new ArgumentNullException(nameof(terminator))), text, cancellationToken);
 
   private async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken)
   {

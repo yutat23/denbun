@@ -82,6 +82,8 @@ static readonly Request<int[]> GetRouting = Request
         : response.Last.Text.Split(';').Select(int.Parse).ToArray());
 ```
 
+`response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
+
 Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
 
 ### When something fails
@@ -114,6 +116,7 @@ catch (DenbunException ex)
 - Canceling after sending has started only stops the waiting. The response is still received in the background and discarded.
 
 Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) runs from acceptance until sending starts; `ResponseTimeout` (5 seconds by default) runs from there until the response is complete.
+`QueueTimeout` covers both waiting for the connection and waiting for earlier requests.
 Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
 
 ### Polling
@@ -143,6 +146,7 @@ client.Start();
 ```
 
 Always set `IsNotification` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
+Messages identified as notifications go only to `OnNotification`, not to `response.Frames`.
 
 If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` tells how many.
 
@@ -164,16 +168,41 @@ await server.StartAsync();
 ```
 
 `Reply.Text` adds the terminator. To return a string that already includes it, such as `"1;2;3#"`, or a broken response without one, use `Reply.Raw`.
-`session.SendAsync("ALARM 01")` sends a message that is not a reply.
+
+To return several lines, send all but the last with `session.SendAsync`. Use `server.Sessions` to send to everyone connected.
+
+```csharp
+server.Handle(async (session, frame, token) =>
+{
+    foreach (var line in lines)
+    {
+        await session.SendAsync(line, token);
+    }
+
+    return Reply.Text("END");
+});
+
+foreach (var session in server.Sessions)
+{
+    await session.SendAsync("ALARM 01");
+}
+```
 
 ### Dependency injection and configuration
 
 ```csharp
+using Denbun;
+using Microsoft.Extensions.DependencyInjection;
+
 builder.Services.AddDenbun(denbun =>
 {
     denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
-    denbun.Client("switcher").Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
-        services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
+    denbun.Client("switcher")
+        .ConfigureOptions(options => options.IsNotification = frame => frame.Text.StartsWith("ALARM"))
+        .OnNotification((services, frame, token) =>
+            services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token))
+        .Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
+            services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
 });
 ```
 
@@ -195,18 +224,32 @@ builder.Services.AddDenbun(denbun =>
 The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
 Configuration mistakes throw at startup. The host starts even if the device is down.
 
-Use `AddClient` to register clients from a database or similar.
+Use `AddClient` to register clients from a database or similar. Read the settings shared by all devices from the configuration file with `ClientOptions.FromConfiguration`.
+
+```json
+{
+  "DeviceDefaults": {
+    "Framing": { "Encoding": "shift_jis", "Send": "\r" },
+    "ResponseTimeout": "00:00:02"
+  }
+}
+```
 
 ```csharp
 foreach (var device in devices)
 {
-    denbun.AddClient(device.Name, new ClientOptions { Host = device.Host, Port = device.Port, Framing = framing });
+    var options = ClientOptions.FromConfiguration(builder.Configuration.GetSection("DeviceDefaults"));
+    options.Host = device.Host;
+    options.Port = device.Port;
+    denbun.AddClient(device.Name, options)
+        .Poll(GetRouting, TimeSpan.FromSeconds(30), OnRoutingAsync);
 }
 ```
 
 ### Connection state
 
-`IsConnected`, `State`, `Host` and `Port` tell the current state and the target. Use `GetSnapshot()` for counters and the last error, and `StateChanged` for changes.
+`IsConnected`, `State`, `Host` and `Port` tell the current state and the target. `GetSnapshot()` gives counters and the last error (`LastError`, a string); `StateChanged` reports changes.
+`IDenbunClientRegistry.Clients` lists all clients.
 Requests wait for the connection by themselves, so there is no need to check first. Look at `IsConnected` only when you want to refuse immediately while disconnected.
 
 ## Notes

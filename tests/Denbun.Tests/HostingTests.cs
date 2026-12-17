@@ -156,4 +156,53 @@ public class HostingTests
   {
     public volatile string? Value;
   }
+
+  [Fact]
+  public async Task 設定ファイルから登録したクライアントに_通知の判別を加えられる()
+  {
+    using var device = new FakeDevice();
+    var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+      ["Denbun:Clients:a:Host"] = "127.0.0.1",
+      ["Denbun:Clients:a:Port"] = device.Port.ToString(),
+      ["Denbun:Clients:a:Framing:Send"] = "\r",
+    }).Build();
+    var services = new ServiceCollection();
+    var notified = new TaskCompletionSource<string>();
+    services.AddDenbun(denbun => denbun
+        .AddFromConfiguration(configuration.GetSection("Denbun"))
+        .Client("a")
+        .ConfigureOptions(o =>
+        {
+          o.IsNotification = f => f.Text.StartsWith("ALARM");
+          o.Name = "別名は使われない";
+        })
+        .OnNotification((_, frame, _) =>
+        {
+          notified.TrySetResult(frame.Text);
+          return Task.CompletedTask;
+        }));
+    await using var provider = services.BuildServiceProvider();
+    var client = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a");
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync("P");
+    await link.ReadAsync();
+    await link.WriteAsync("ALARM 1\rp\r");
+
+    Assert.Equal("p", (await request.WaitAsync(Wait.Limit)).Text);
+    Assert.Equal("ALARM 1", await notified.Task.WaitAsync(Wait.Limit));
+    Assert.Equal("a", client.Name);
+  }
+
+  [Fact]
+  public void 設定を変えて誤りになった場合も_登録した時点で例外になる()
+  {
+    var error = Assert.Throws<ArgumentException>(() => new ServiceCollection().AddDenbun(denbun => denbun
+        .AddClient("a", Create.Options(1))
+        .ConfigureOptions(o => o.Port = 0)));
+
+    Assert.Contains("クライアント a", error.Message);
+  }
 }

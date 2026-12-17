@@ -47,18 +47,7 @@ public sealed class DenbunBuilder
       throw new ArgumentException($"クライアント {name} は既に登録されています。", nameof(name));
     }
 
-    options.Name = name;
-    ClientOptions copy;
-    try
-    {
-      copy = options.ValidatedCopy();
-    }
-    catch (ArgumentException ex)
-    {
-      throw new ArgumentException($"クライアント {name} の設定に誤りがあります: {ex.Message}", nameof(options), ex);
-    }
-
-    var registration = new ClientRegistration(name, copy);
+    var registration = new ClientRegistration(name, options);
     _registrations.Clients.Add(registration);
     return new DenbunClientBuilder(registration);
   }
@@ -96,6 +85,22 @@ public sealed class DenbunClientBuilder
   internal DenbunClientBuilder(ClientRegistration registration)
   {
     _registration = registration;
+  }
+
+  /// <summary>
+  /// 設定を変える。<see cref="ClientOptions.IsNotification"/> など、設定ファイルに書けないものを加えるときに使う。
+  /// </summary>
+  public DenbunClientBuilder ConfigureOptions(Action<ClientOptions> configure)
+  {
+    if (configure is null)
+    {
+      throw new ArgumentNullException(nameof(configure));
+    }
+
+    var options = _registration.Options.ValidatedCopy();
+    configure(options);
+    _registration.Options = options;
+    return this;
   }
 
   /// <summary>クライアントを作った直後、開始する前に行う処理を追加する。</summary>
@@ -138,11 +143,35 @@ internal sealed class DenbunRegistrations
   public List<ClientRegistration> Clients { get; } = [];
 }
 
-internal sealed class ClientRegistration(string name, ClientOptions options)
+internal sealed class ClientRegistration
 {
-  public string Name { get; } = name;
+  private ClientOptions _options = null!;
 
-  public ClientOptions Options { get; } = options;
+  public ClientRegistration(string name, ClientOptions options)
+  {
+    Name = name;
+    Options = options;
+  }
+
+  public string Name { get; }
+
+  /// <summary>設定。誤りは、ホストの起動を待たずに登録した時点で例外にする。</summary>
+  public ClientOptions Options
+  {
+    get => _options;
+    set
+    {
+      try
+      {
+        _options = value.ValidatedCopy();
+        _options.Name = Name;
+      }
+      catch (ArgumentException ex)
+      {
+        throw new ArgumentException($"クライアント {Name} の設定に誤りがあります: {ex.Message}", ex);
+      }
+    }
+  }
 
   public List<Action<IServiceProvider, DenbunClient>> Configure { get; } = [];
 }
