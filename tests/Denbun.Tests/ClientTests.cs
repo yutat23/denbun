@@ -257,6 +257,23 @@ public class ClientTests
   }
 
   [Fact]
+  public async Task 追いつかずに捨てた通知の数が分かる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    var release = new TaskCompletionSource();
+    client.OnNotification((_, _) => release.Task);
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync(string.Concat(Enumerable.Repeat("N\r", 1100)));
+
+    // 1 件は処理中、1000 件は待っている
+    await Wait.UntilAsync(() => client.GetSnapshot().MessagesReceived == 1100, "全ての受信");
+    await Wait.UntilAsync(() => client.GetSnapshot().DroppedNotifications is 99 or 100, "破棄");
+    release.SetResult();
+  }
+
+  [Fact]
   public async Task ログには_送信_応答の順に残る()
   {
     await using var server = new DenbunServer(new ServerOptions { Address = IPAddress.Loopback, Framing = Create.CrFraming });

@@ -126,6 +126,11 @@ internal sealed class Connection
       reason = _reason;
     }
 
+    if (written)
+    {
+      _monitor.Sent(operation.Messages);
+    }
+
     // 応答を受け取った直後に切れた場合は、応答を優先する
     if (written && (exchange.IsAnswered || !operation.ExpectsResponse))
     {

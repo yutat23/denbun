@@ -128,16 +128,21 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 ### 機器からの通知
 
 ```csharp
-var options = new ClientOptions
+// 通知の判別はクライアントを作る前に、処理は Start の前に設定する
+await using var client = new DenbunClient(new ClientOptions
 {
-    // ...
+    Host = "192.0.2.10",
+    Port = 5000,
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\r"),
     IsNotification = frame => frame.Text.StartsWith("ALARM"),
-};
-
+});
 client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
+client.Start();
 ```
 
 機器が自発的に電文を送る場合は、必ず `IsNotification` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
+
+通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。
 
 ### サーバー(機器のスタブ)
 

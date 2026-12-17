@@ -86,17 +86,20 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
 
   public void Sending(IReadOnlyList<string> messages)
   {
-    lock (_gate)
-    {
-      _sent += messages.Count;
-    }
-
     if (logger.IsEnabled(MessageLevel))
     {
       foreach (var message in messages)
       {
         logger.Log(MessageLevel, "{Name}: 送信 {Message}", options.Name, ControlText.Escape(message));
       }
+    }
+  }
+
+  public void Sent(IReadOnlyList<string> messages)
+  {
+    lock (_gate)
+    {
+      _sent += messages.Count;
     }
   }
 
@@ -115,7 +118,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
     }
   }
 
-  public ConnectionSnapshot GetSnapshot(int queuedOperations)
+  public ConnectionSnapshot GetSnapshot(int queuedOperations, long droppedNotifications)
   {
     lock (_gate)
     {
@@ -128,6 +131,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger)
         MessagesSent = _sent,
         MessagesReceived = _received,
         QueuedOperations = queuedOperations,
+        DroppedNotifications = droppedNotifications,
         LastError = _lastError,
         LastErrorAt = _lastErrorAt,
       };

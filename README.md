@@ -130,16 +130,21 @@ Queries right after connecting and then at the given interval. Ordinary requests
 ### Notifications from the device
 
 ```csharp
-var options = new ClientOptions
+// Set the filter before creating the client, and the handler before Start
+await using var client = new DenbunClient(new ClientOptions
 {
-    // ...
+    Host = "192.0.2.10",
+    Port = 5000,
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\r"),
     IsNotification = frame => frame.Text.StartsWith("ALARM"),
-};
-
+});
 client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
+client.Start();
 ```
 
 Always set `IsNotification` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
+
+If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` tells how many.
 
 ### Server (device stubs)
 

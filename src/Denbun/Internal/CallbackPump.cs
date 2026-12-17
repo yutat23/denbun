@@ -24,6 +24,8 @@ internal sealed class CallbackPump<T>
     _ = Task.Run(RunAsync);
   }
 
+  public long Dropped => Interlocked.Read(ref _dropped);
+
   public void Post(T item)
   {
     if (!_channel.Writer.TryWrite(item) && !_stopping.IsCancellationRequested)

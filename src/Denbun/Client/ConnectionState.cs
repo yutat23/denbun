@@ -48,8 +48,13 @@ public sealed class ConnectionSnapshot
   /// <summary>接続に成功した回数。</summary>
   public long ConnectionCount { get; internal set; }
 
-  /// <summary>送信した電文の数。</summary>
+  /// <summary>書き込みを終えた電文の数。</summary>
   public long MessagesSent { get; internal set; }
+
+  /// <summary>
+  /// 処理が追いつかずに捨てた通知の数。0 でなければ、<see cref="DenbunClient.OnNotification"/> の処理を速くする必要がある。
+  /// </summary>
+  public long DroppedNotifications { get; internal set; }
 
   /// <summary>受信した電文の数。</summary>
   public long MessagesReceived { get; internal set; }
