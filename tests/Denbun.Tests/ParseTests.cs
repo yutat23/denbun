@@ -402,17 +402,21 @@ public class ParseTests
     Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(390), TimeSpan.FromSeconds(5));
   }
 
-  [Fact]
-  public async Task 同じ電文でも_応答を確かめない照会の成功では数え直さない()
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 同じ電文でも_期限や確かめ方が違う照会の成功では数え直さない(bool differsInTimeout)
   {
     using var device = new FakeDevice();
     await using var client = StartedWithBackoff(device);
     var gaps = await MeasureGapsAsync(device, 5, async link =>
     {
-      var loose = client.RequestAsync("P");
+      Task loose = differsInTimeout
+          ? client.RequestAsync(Number.WithResponseTimeout(TimeSpan.FromSeconds(8)))
+          : client.RequestAsync("P");
       await link.ReadAsync();
       await Task.Delay(600);
-      await link.WriteAsync("???\r");
+      await link.WriteAsync("1\r");
       await loose;
       var strict = client.RequestAsync(Number);
       await link.ReadAsync();
@@ -422,6 +426,31 @@ public class ParseTests
 
     // 接続中の 600 ミリ秒に、待ち時間の 400 ミリ秒が加わる
     Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(980), TimeSpan.FromSeconds(5));
+  }
+
+  [Fact]
+  public async Task 期限切れと機器の切断が重なっても_間隔を延ばす()
+  {
+    using var device = new FakeDevice();
+    await using var client = StartedWithBackoff(device);
+    client.Traced += (_, e) =>
+    {
+      // 待ち始めた時点で、期限は過ぎ、切断も見つかっている状態にする
+      if (e.Kind == TraceKind.Sending)
+      {
+        Thread.Sleep(200);
+      }
+    };
+    client.Poll(
+        Number.WithResponseTimeout(TimeSpan.FromMilliseconds(100)),
+        TimeSpan.FromSeconds(30),
+        (_, _) => Task.CompletedTask,
+        (_, _) => Task.CompletedTask);
+
+    var gaps = await MeasureGapsAsync(device, 5, async link => await link.ReadAsync());
+
+    // 接続中の 200 ミリ秒に、待ち時間の 400 ミリ秒が加わる
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(580), TimeSpan.FromSeconds(5));
   }
 
   private static DenbunClient StartedWithBackoff(FakeDevice device) => Create.Started(device.Port, o =>

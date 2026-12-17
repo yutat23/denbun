@@ -4,17 +4,22 @@ using System.Reflection;
 namespace Denbun;
 
 /// <summary>
-/// 同じ電文を送り、応答を同じ処理で確かめる操作かどうかを見分ける。定義を毎回作り直しても同じとみなせるよう、処理はメソッドで比べる。
+/// 同じ電文を送り、同じ期限と処理で応答を確かめる操作かどうかを見分ける。
+/// 要求を呼び出しのたびに組み立てても同じとみなせるよう、処理はメソッドで比べ、ラムダ式が捕捉した値は比べない。
 /// 次の接続まで残すので、操作そのものは参照しない。操作は接続を参照することがあり、失敗が続く間、古い接続が解放されなくなる。
 /// </summary>
-internal sealed class OperationSignature(byte[] data, MethodInfo? isComplete, MethodInfo? parser)
+internal sealed class OperationSignature(byte[] data, TimeSpan responseTimeout, MethodInfo? isComplete, MethodInfo? parser)
 {
   private readonly byte[] _data = data;
+  private readonly TimeSpan _responseTimeout = responseTimeout;
   private readonly MethodInfo? _isComplete = isComplete;
   private readonly MethodInfo? _parser = parser;
 
   public bool Matches(OperationSignature other)
-      => _data.AsSpan().SequenceEqual(other._data) && _isComplete == other._isComplete && _parser == other._parser;
+      => _data.AsSpan().SequenceEqual(other._data)
+          && _responseTimeout == other._responseTimeout
+          && _isComplete == other._isComplete
+          && _parser == other._parser;
 }
 
 /// <summary>
@@ -82,7 +87,7 @@ internal sealed class Operation
   /// <summary><see cref="Parse"/> の戻り値で完了する。</summary>
   public Task<object?> Completion => _completion.Task;
 
-  public OperationSignature GetSignature() => new(Data, IsComplete?.Method, Parser?.Method);
+  public OperationSignature GetSignature() => new(Data, ResponseTimeout, IsComplete?.Method, Parser?.Method);
 
   public void Succeed(object? result) => _completion.TrySetResult(result);
 

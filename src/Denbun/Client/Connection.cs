@@ -148,13 +148,17 @@ internal sealed class Connection
 
     var isExpired = false;
     var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
-    if (!await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false))
+    var isEnded = await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false);
+
+    // 期限の直後に相手が切断すると、切断の方が先に見つかることがある。期限切れを見落とさないよう、経過時間でも確かめる
+    if (!isEnded || exchange.Elapsed >= operation.ResponseTimeout)
     {
       isExpired = Expire(exchange, new CloseReason(
           DenbunFailure.ResponseTimeout,
           $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"));
     }
-    else if (write.IsFaulted)
+
+    if (write.IsFaulted)
     {
       Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception!.InnerException));
     }
@@ -409,15 +413,23 @@ internal sealed class Connection
   /// <returns>期限と同時に操作が完了していた場合は、接続を終えずに false。</returns>
   private bool Expire(Exchange exchange, CloseReason reason)
   {
+    bool isClosing;
     lock (_gate)
     {
       if (exchange.IsFinished)
       {
         return false;
       }
+
+      // 完了していないと確かめた後に応答を受け付けないよう、同じロックの中で決める
+      isClosing = TryEnd(reason, exchange);
     }
 
-    Close(reason, exchange);
+    if (isClosing)
+    {
+      Shutdown();
+    }
+
     return true;
   }
 
@@ -426,23 +438,40 @@ internal sealed class Connection
   /// <param name="cause">原因になった操作。操作のせいでなければ null。</param>
   private void Close(CloseReason reason, Exchange? cause = null)
   {
+    bool isClosing;
     lock (_gate)
     {
-      if (reason.Failure is DenbunFailure.ResponseTimeout or DenbunFailure.ProtocolViolation)
-      {
-        // 相手の切断と重なって、先に別の理由で閉じていても残す
-        _isFaulty = true;
-        _culprit ??= cause?.Operation.GetSignature();
-      }
-
-      if (_reason is not null)
-      {
-        return;
-      }
-
-      _reason = reason;
+      isClosing = TryEnd(reason, cause);
     }
 
+    if (isClosing)
+    {
+      Shutdown();
+    }
+  }
+
+  /// <summary>終える理由を決める。ロックの中で呼ぶ。</summary>
+  /// <returns>まだ終わっていなかったか。true なら、ロックの外で <see cref="Shutdown"/> を呼ぶ。</returns>
+  private bool TryEnd(CloseReason reason, Exchange? cause)
+  {
+    if (reason.Failure is DenbunFailure.ResponseTimeout or DenbunFailure.ProtocolViolation)
+    {
+      // 相手の切断と重なって、先に別の理由で閉じていても残す
+      _isFaulty = true;
+      _culprit ??= cause?.Operation.GetSignature();
+    }
+
+    if (_reason is not null)
+    {
+      return false;
+    }
+
+    _reason = reason;
+    return true;
+  }
+
+  private void Shutdown()
+  {
     _wire.Dispose();
     _closing.Cancel();
     _closed.TrySetResult(true);
