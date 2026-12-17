@@ -20,6 +20,9 @@ internal sealed record Entry
 
   public string[]? Messages { get; init; }
 
+  /// <summary>長いため、文字列または 16 進の一部を省いたか。</summary>
+  public bool Truncated { get; init; }
+
   public string? Text { get; init; }
 
   public string? Terminator { get; init; }
@@ -62,6 +65,7 @@ internal sealed class History(int capacity)
   private readonly object _gate = new();
   private readonly Dictionary<string, Log> _logs = [];
   private long _lastSeq;
+  private long _lastDiscardedSeq;
 
   public void Add(Entry entry)
   {
@@ -87,16 +91,28 @@ internal sealed class History(int capacity)
 
       while (log.Entries.Count > capacity)
       {
-        log.Entries.RemoveFirst();
+        // 定期照会の索引からも外し、捨てた記録がメモリに残らないようにする
+        var oldest = log.Entries.First!;
+        if (log.Polls.First is { } poll && poll.Value.Remove(oldest) && poll.Value.Count == 0 && poll.Next is not null)
+        {
+          log.Polls.RemoveFirst();
+        }
+
+        Discard(log, oldest);
       }
     }
   }
 
-  /// <summary>指定した番号より後の記録を、古い順に返す。</summary>
-  public (Entry[] Entries, long LastSeq) GetAfter(long seq)
+  /// <summary>
+  /// 指定した番号より後の記録を、古い順に返す。
+  /// その中に既に捨てた記録があれば、続きとしてはつながらないので、残っている全てを返して HasGap を true にする。
+  /// </summary>
+  public (Entry[] Entries, long LastSeq, bool HasGap) GetAfter(long seq)
   {
     lock (_gate)
     {
+      var hasGap = seq < _lastDiscardedSeq;
+      seq = hasGap ? 0 : seq;
       var entries = new List<Entry>();
       foreach (var log in _logs.Values)
       {
@@ -107,44 +123,52 @@ internal sealed class History(int capacity)
       }
 
       entries.Sort(static (x, y) => x.Seq.CompareTo(y.Seq));
-      return ([.. entries], _lastSeq);
+      return ([.. entries], _lastSeq, hasGap);
     }
   }
 
-  private static void ThinOutPolls(Log log, long op, LinkedListNode<Entry> node)
+  private void ThinOutPolls(Log log, long op, LinkedListNode<Entry> node)
   {
-    if (log.RunningPoll.Op != op)
+    // 失敗した定期照会は間引かない。次の照会が始まったら、索引から外すだけにする
+    if (log.PollOp != op)
     {
-      log.RunningPoll = (op, []);
-    }
-
-    log.RunningPoll.Nodes.Add(node);
-    if (node.Value.Kind != TraceKind.Completed)
-    {
-      return;
-    }
-
-    log.FinishedPolls.Enqueue(log.RunningPoll.Nodes);
-    log.RunningPoll = (0, []);
-    if (log.FinishedPolls.Count > PollCapacity)
-    {
-      foreach (var old in log.FinishedPolls.Dequeue())
+      if (log.PollOp is not null && !log.IsPollCompleted)
       {
-        // 件数の上限で、既に消えていることがある
-        if (old.List is not null)
-        {
-          log.Entries.Remove(old);
-        }
+        log.Polls.RemoveLast();
       }
+
+      log.Polls.AddLast([]);
+      (log.PollOp, log.IsPollCompleted) = (op, false);
     }
+
+    log.Polls.Last!.Value.Add(node);
+    log.IsPollCompleted |= node.Value.Kind == TraceKind.Completed;
+    if (log.IsPollCompleted && log.Polls.Count > PollCapacity)
+    {
+      foreach (var old in log.Polls.First!.Value)
+      {
+        Discard(log, old);
+      }
+
+      log.Polls.RemoveFirst();
+    }
+  }
+
+  private void Discard(Log log, LinkedListNode<Entry> node)
+  {
+    _lastDiscardedSeq = Math.Max(_lastDiscardedSeq, node.Value.Seq);
+    log.Entries.Remove(node);
   }
 
   private sealed class Log
   {
     public LinkedList<Entry> Entries { get; } = new();
 
-    public (long Op, List<LinkedListNode<Entry>> Nodes) RunningPoll { get; set; } = (0, []);
+    /// <summary>成功した定期照会ごとの記録。最後の 1 つは、まだ終わっていないことがある。</summary>
+    public LinkedList<List<LinkedListNode<Entry>>> Polls { get; } = new();
 
-    public Queue<List<LinkedListNode<Entry>>> FinishedPolls { get; } = new();
+    public long? PollOp { get; set; }
+
+    public bool IsPollCompleted { get; set; }
   }
 }

@@ -50,7 +50,10 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>
   /// 接続、送受信、操作の結果が、起きた順に伝わる。監視画面や独自の記録に使う。
   /// </summary>
-  /// <remarks>通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。</remarks>
+  /// <remarks>
+  /// 通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。
+  /// この中で、送信、要求、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
+  /// </remarks>
   public event EventHandler<TraceEventArgs>? Traced
   {
     add => _trace.Traced += value;
@@ -266,7 +269,16 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     }
 
     var queue = supervisor.Queue;
-    queue.Enqueue(operation);
+    try
+    {
+      queue.Enqueue(operation);
+    }
+    catch (DenbunException ex) when (ex.Reason == DenbunFailure.QueueFull)
+    {
+      supervisor.Monitor.Failed(operation, ex);
+      throw;
+    }
+
     if (!operation.IsPoll)
     {
       supervisor.Wake();

@@ -24,6 +24,7 @@ const ui = Object.fromEntries(
     .map((id) => [id.replace(/-(.)/g, (_, c) => c.toUpperCase()), $(id)]));
 
 let title = '';
+let instance = ''; // アプリの起動ごとに変わる値
 let sendMode = 'off';
 let targets = [];
 let logs = new Map(); // 接続先 → 1 行ずつの記録
@@ -34,7 +35,6 @@ let limit = PAGE;
 let rowCount = 0;
 let following = true;
 let unseen = 0;
-const openKeys = new Set();
 const nodes = new Map();
 
 function h(tag, props, ...children) {
@@ -60,7 +60,7 @@ function addEntry(entry) {
   if (entry.op) {
     let item = log.ops.get(entry.op);
     if (!item) {
-      item = { type: 'op', key: `${entry.target}/${entry.op}`, seq: entry.seq, target: entry.target, date: entry.date, poll: !!entry.poll, sent: [], received: [] };
+      item = { type: 'op', op: entry.op, key: `${entry.target}/${entry.op}`, seq: entry.seq, target: entry.target, date: entry.date, poll: !!entry.poll, sent: [], received: [] };
       log.ops.set(entry.op, item);
       log.items.push(item);
     }
@@ -69,12 +69,11 @@ function addEntry(entry) {
     else if (entry.kind === 'received') item.received.push(entry);
     else {
       item.result = entry;
-      log.ops.delete(entry.op);
       if (item.poll && entry.kind === 'completed') {
         log.polls.push(item);
         if (log.polls.length > MAX_POLLS) {
           const index = log.items.indexOf(log.polls.shift());
-          if (index >= 0) log.items.splice(index, 1);
+          if (index >= 0) forget(log, log.items.splice(index, 1));
         }
       }
     }
@@ -88,7 +87,15 @@ function addEntry(entry) {
       type: 'event', key: repeated ? last.key : `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry,
     });
   }
-  if (log.items.length > MAX_ENTRIES) log.items.splice(0, log.items.length - MAX_ENTRIES);
+  if (log.items.length > MAX_ENTRIES) forget(log, log.items.splice(0, log.items.length - MAX_ENTRIES));
+}
+
+function forget(log, items) {
+  for (const item of items) {
+    if (item.op) log.ops.delete(item.op);
+    const index = item.poll ? log.polls.indexOf(item) : -1;
+    if (index >= 0) log.polls.splice(index, 1);
+  }
 }
 
 const isFailed = (item) => item.result?.kind === 'failed';
@@ -110,35 +117,45 @@ function visibleItems() {
   items = items.filter((item) =>
     // 件数の上限で、結果だけが残った操作は出さない
     (item.type !== 'op' || requestsOf(item).length || item.received.length || isFailed(item))
+    // 終わっていない定期照会は、すぐに結果が出るので、出てから見せる
+    && !(item.poll && !item.result)
     && !(ui.hidePolls.checked && item.poll && !isFailed(item))
     && !(ui.onlyProblems.checked && !isProblem(item))
     && (!query || searchText(item).includes(query)));
   return items;
 }
 
-/** 成功した定期照会が続くところを 1 行にする。同じ照会への応答が変わったところでは分ける。 */
+/** 成功した定期照会が続くところを、接続先ごとに 1 行にする。同じ照会への応答が変わったところでは分ける。 */
 function groupPolls(items) {
   const rows = [];
   const answers = new Map();
-  let group = null;
+  const keys = new Set();
+  const groups = new Map(); // 接続先 → 続いているまとまり
   for (const item of items) {
     if (!item.poll || isFailed(item)) {
-      group = null;
+      groups.clear();
       rows.push(item);
       continue;
     }
     const question = `${item.target}\n${item.sent.flatMap((e) => e.messages ?? []).join('\n')}`;
     const answer = item.received.map((e) => e.text).join('\n');
     const previous = answers.get(question);
-    const changed = !!item.result && previous !== undefined && previous !== answer;
-    if (item.result) answers.set(question, answer);
+    const changed = previous !== undefined && previous !== answer;
+    answers.set(question, answer);
+    let group = groups.get(item.target);
     if (!group || changed) {
-      group = { type: 'group', key: `polls after ${rows.at(-1)?.key ?? ''}`, target: item.target, items: [], changed };
+      // 先頭の照会が間引かれても同じ行とみなし、開いた状態を保つ
+      const key = item.groupKey && !keys.has(item.groupKey) ? item.groupKey : `polls ${item.key}`;
+      keys.add(key);
+      group = { type: 'group', key, target: item.target, items: [], changed };
+      groups.set(item.target, group);
       rows.push(group);
     }
+    item.groupKey = group.key;
     group.items.push(item);
     group.date = item.date;
-    group.version = `${group.items.length} ${group.items[0].key} ${item.version}`;
+    group.latest = Math.max(group.latest ?? 0, item.version);
+    group.version = `${group.items.length} ${group.items[0].key} ${group.latest}`;
   }
   return rows;
 }
@@ -290,7 +307,7 @@ function buildDetail(row) {
     add(`${formatMs(entry.date)} ${sent ? '→ 送信' : '← 受信'}`,
       text !== undefined && h('span', { class: 'msg' }, visible2(entry)),
       entry.hex ? h('span', { class: 'msg' }, spaced(entry.hex, entry.size)) : null,
-      h('span', { class: 'note' }, `${entry.size ?? 0} バイト${sent ? '(終端を含む)' : '(終端を除く)'}`));
+      h('span', { class: 'note' }, `${entry.size ?? 0} バイト${sent ? '(終端を含む)' : '(終端を除く)'}${entry.truncated ? '。長いため、一部を省いています' : ''}`));
   };
   if (row.type === 'op') {
     row.sent.forEach(addMessage);
@@ -309,7 +326,7 @@ function buildDetail(row) {
   }
   const content = [h('table', null, h('tbody', null, rows))];
   const messages = row.type === 'op' ? requestsOf(row).flatMap((e) => e.messages ?? []) : [];
-  if (messages.length && canSendTo(row.target)) {
+  if (messages.length && !requestsOf(row).some((e) => e.truncated) && canSendTo(row.target)) {
     content.push(h('button', {
       type: 'button', class: 'quiet',
       onclick: () => { select(row.target); ui.sendText.value = messages.join('\n'); ui.sendText.focus(); },
@@ -339,7 +356,7 @@ function renderLog() {
   for (const row of rows) {
     used.add(row.key);
     let node = nodes.get(row.key);
-    if (!node) nodes.set(row.key, (node = createNode(row.key)));
+    if (!node) nodes.set(row.key, (node = createNode()));
     node.row = row;
     const version = `${format} ${row.version}`;
     if (node.version !== version) {
@@ -369,21 +386,14 @@ function renderLog() {
   ui.latest.textContent = unseen ? `新しい記録 ${unseen}件 ↓` : '最新へ ↓';
 }
 
-function createNode(key) {
+function createNode() {
   const summary = h('summary');
   const detail = h('div', { class: 'detail' });
   const node = { summary, detail };
-  node.element = h('details', { open: openKeys.has(key) }, summary, detail);
-  if (node.element.open) queueMicrotask(() => detail.replaceChildren(...buildDetail(node.row)));
+  node.element = h('details', null, summary, detail);
   node.element.addEventListener('toggle', (e) => {
     if (e.target !== node.element) return;
-    if (node.element.open) {
-      openKeys.add(key);
-      detail.replaceChildren(...buildDetail(node.row));
-    } else {
-      openKeys.delete(key);
-      detail.replaceChildren();
-    }
+    detail.replaceChildren(...(node.element.open ? buildDetail(node.row) : []));
   });
   // 電文を選択してコピーするときに、開閉させない
   summary.addEventListener('click', (e) => {
@@ -528,7 +538,8 @@ function renderSend() {
 
 async function send(event) {
   event.preventDefault();
-  const target = selected;
+  // 途中でアプリが再起動しても、残りの行を別の機器に送らない
+  const destination = { instance, target: selected };
   const messages = ui.sendText.value.replace(/\n+$/, '').split('\n');
   if (ui.sendButton.disabled) return;
   if (messages.length === 1 && !messages[0]) {
@@ -540,7 +551,7 @@ async function send(event) {
   following = true;
   // 1 行ずつ、前の結果を待ってから送る。まとめて送ると、どの応答がどの電文のものか分からなくなる
   for (const [index, message] of messages.entries()) {
-    const error = await sendOne(target, message, !ui.sendWait.checked);
+    const error = await sendOne(destination, message, !ui.sendWait.checked);
     if (error) {
       showResult(messages.length > 1 ? `${index + 1}行目: ${error}${index + 1 < messages.length ? ' 残りの行は送っていません。' : ''}` : error);
       break;
@@ -549,12 +560,12 @@ async function send(event) {
   ui.sendButton.disabled = false;
 }
 
-async function sendOne(target, message, noResponse) {
+async function sendOne(destination, message, noResponse) {
   try {
     const response = await fetch('api/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': encodeURIComponent(ui.sendToken.value) || '1' },
-      body: JSON.stringify({ target, message, noResponse }),
+      body: JSON.stringify({ ...destination, message, noResponse }),
     });
     return (await response.json()).error;
   } catch {
@@ -648,6 +659,7 @@ function connect() {
     const update = JSON.parse(event.data);
     clockOffset = new Date(update.now) - Date.now();
     lastMessageAt = update.now;
+    instance = event.lastEventId.split(':')[0];
     if (update.reset) {
       logs = new Map();
       nodes.clear();

@@ -48,7 +48,10 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   public event EventHandler<Session>? SessionDisconnected;
 
   /// <summary>接続と送受信が、起きた順に伝わる。監視画面や独自の記録に使う。</summary>
-  /// <remarks>通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。</remarks>
+  /// <remarks>
+  /// 通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。
+  /// この中で、送信、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
+  /// </remarks>
   public event EventHandler<TraceEventArgs>? Traced
   {
     add => _trace.Traced += value;
@@ -263,6 +266,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   {
     _current.Value = session;
     _logger.LogInformation("{Name}: セッション {Id} が {RemoteEndPoint} から接続しました", Name, session.Id, session.RemoteEndPoint);
+    session.TraceConnected();
     Raise(SessionConnected, session);
     try
     {

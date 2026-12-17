@@ -61,6 +61,8 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Op = e.OperationId,
       Poll = e.IsPoll,
       Messages = recordMessages && e.Messages.Count > 0 ? [.. e.Messages.Select(Shorten)] : null,
+      Truncated = recordMessages
+          && (payload.Length > MaxHexBytes || e.Messages.Any(static m => m.Length > MaxTextLength) || e.Frame?.Text.Length > MaxTextLength),
       Text = recordMessages && e.Frame is { } frame ? Shorten(frame.Text) : null,
       Terminator = e.Frame?.Terminator,
       // 送信の内容は Sending にだけ付ける。結果にも付けると、同じものが 2 回残る

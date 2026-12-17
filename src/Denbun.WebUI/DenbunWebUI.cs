@@ -22,7 +22,10 @@ public sealed class DenbunWebUI : IAsyncDisposable
   private readonly ILoggerFactory _loggerFactory;
   private readonly object _gate = new();
   private readonly List<Target> _targets = [];
+  // 開始、停止、破棄を 1 つずつ行う。開始の途中で停止しても、待ち受けが残らないようにする
+  private readonly SemaphoreSlim _lifecycle = new(1, 1);
   private WebApplication? _app;
+  private bool _isDisposed;
 
   /// <summary>画面を作る。<see cref="WebUIOptions.Port"/> での待ち受けは <see cref="StartAsync"/> まで始めない。</summary>
   /// <exception cref="ArgumentException">設定に誤りがある場合。</exception>
@@ -68,11 +71,23 @@ public sealed class DenbunWebUI : IAsyncDisposable
   /// <exception cref="IOException">ポートを使えない場合。</exception>
   public async Task StartAsync(CancellationToken cancellationToken = default)
   {
-    if (!Options.Enabled || Options.Port is not { } port || _app is not null)
+    await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+    try
     {
-      return;
+      ObjectDisposedException.ThrowIf(_isDisposed, this);
+      if (Options is { Enabled: true, Port: { } port } && _app is null)
+      {
+        await ListenAsync(port, cancellationToken).ConfigureAwait(false);
+      }
     }
+    finally
+    {
+      _lifecycle.Release();
+    }
+  }
 
+  private async Task ListenAsync(int port, CancellationToken cancellationToken)
+  {
     // アプリ本体の設定(ASPNETCORE_URLS や appsettings.json)に影響されないよう、空の状態から組み立てる
     var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
     var address = IPAddress.Parse(Options.Address);
@@ -112,18 +127,32 @@ public sealed class DenbunWebUI : IAsyncDisposable
   /// <summary>待ち受けをやめる。記録は残る。</summary>
   public async Task StopAsync(CancellationToken cancellationToken = default)
   {
-    if (Interlocked.Exchange(ref _app, null) is { } app)
+    // 開始の途中なら、その完了を待ってから止める。待つのをやめると待ち受けが残るため、キャンセルは停止の猶予にだけ使う
+    await _lifecycle.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+    try
     {
-      Url = null;
-      await app.StopAsync(cancellationToken).ConfigureAwait(false);
-      await app.DisposeAsync().ConfigureAwait(false);
+      await CloseAsync(cancellationToken).ConfigureAwait(false);
+    }
+    finally
+    {
+      _lifecycle.Release();
     }
   }
 
   /// <summary>待ち受けと記録をやめる。</summary>
   public async ValueTask DisposeAsync()
   {
-    await StopAsync().ConfigureAwait(false);
+    await _lifecycle.WaitAsync().ConfigureAwait(false);
+    try
+    {
+      _isDisposed = true;
+      await CloseAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+    finally
+    {
+      _lifecycle.Release();
+    }
+
     Target[] targets;
     lock (_gate)
     {
@@ -134,6 +163,24 @@ public sealed class DenbunWebUI : IAsyncDisposable
     foreach (var target in targets)
     {
       target.Dispose();
+    }
+  }
+
+  private async Task CloseAsync(CancellationToken cancellationToken)
+  {
+    if (_app is not { } app)
+    {
+      return;
+    }
+
+    (_app, Url) = (null, null);
+    try
+    {
+      await app.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
+    finally
+    {
+      await app.DisposeAsync().ConfigureAwait(false);
     }
   }
 
@@ -162,6 +209,7 @@ public sealed class DenbunWebUI : IAsyncDisposable
 
     lock (_gate)
     {
+      ObjectDisposedException.ThrowIf(_isDisposed, this);
       _targets.Add(create(_targets.Count));
     }
   }

@@ -113,11 +113,12 @@ public sealed class Session
     }
   }
 
+  /// <summary>接続を記録する。接続のイベントの中で送信されても、記録の順序が逆にならないよう、その前に呼ぶ。</summary>
+  internal void TraceConnected() => Trace(TraceKind.Connected);
+
   /// <summary>切断するまで受信する。電文は届いた順に、前の処理が終わってから次を処理する。</summary>
   internal async Task RunAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
-    Trace(TraceKind.Connected);
-
     // 処理が長引いている間も相手の切断に気づけるよう、受信は処理と分ける
     var processing = ProcessAsync(handler);
     await ReceiveAsync().ConfigureAwait(false);

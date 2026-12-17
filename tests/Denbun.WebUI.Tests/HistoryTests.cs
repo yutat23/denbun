@@ -53,11 +53,58 @@ public class HistoryTests
       AddOperation(history, op, poll: true, TraceKind.Completed);
     }
 
-    var (entries, lastSeq) = history.GetAfter(0);
+    var (entries, lastSeq, _) = history.GetAfter(0);
 
     Assert.Equal([1, 198, 199, 200, 201], entries.Select(e => e.Seq));
     Assert.Equal(201, lastSeq);
     Assert.Equal([200, 201], history.GetAfter(199).Entries.Select(e => e.Seq));
+  }
+
+  [Fact]
+  public void 受け取っていない記録が捨てられていたら_続きではなく全体を返す()
+  {
+    var history = new History(4);
+    AddOperation(history, 1, poll: false, TraceKind.Completed);
+    var seen = history.GetAfter(0).LastSeq;
+    AddOperation(history, 2, poll: false, TraceKind.Completed);
+    AddOperation(history, 3, poll: false, TraceKind.Completed);
+
+    // 捨てたのは、受け取り済みの 1 と 2 だけ
+    Assert.False(history.GetAfter(seen).HasGap);
+    AddOperation(history, 4, poll: false, TraceKind.Completed);
+
+    var (entries, _, hasGap) = history.GetAfter(seen);
+    Assert.True(hasGap);
+    Assert.Equal([5, 6, 7, 8], entries.Select(e => e.Seq));
+  }
+
+  [Fact]
+  public void 応答の多い定期照会でも_捨てた記録をメモリに残さない()
+  {
+    var history = new History(5);
+    var entries = new List<WeakReference>();
+    AddPolls(history, entries);
+
+    GC.Collect();
+    GC.WaitForPendingFinalizers();
+    GC.Collect();
+
+    Assert.Equal(5, entries.Count(e => e.IsAlive));
+    GC.KeepAlive(history);
+  }
+
+  [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+  private static void AddPolls(History history, List<WeakReference> entries)
+  {
+    for (var op = 1; op <= 20; op++)
+    {
+      foreach (var kind in new[] { TraceKind.Sending, TraceKind.Received, TraceKind.Received, TraceKind.Received, op % 3 == 0 ? TraceKind.Failed : TraceKind.Completed })
+      {
+        var entry = Entry(kind) with { Op = op, Poll = true };
+        entries.Add(new WeakReference(entry));
+        history.Add(entry);
+      }
+    }
   }
 
   private static void AddOperation(History history, long op, bool poll, TraceKind result)

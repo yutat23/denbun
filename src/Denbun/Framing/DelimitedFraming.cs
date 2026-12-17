@@ -157,7 +157,18 @@ internal sealed class DelimitedFraming : Framing
 
     public override string? GetIncompleteData()
     {
-      _ = SkipRestOfLongerTerminator();
+      try
+      {
+        // 途中で読むのをやめた場合は、終端まで届いている電文も残っている。それは除く
+        while (TryRead(out _))
+        {
+        }
+      }
+      catch (FramingException)
+      {
+        // 終端のないまま上限を超えたデータ
+      }
+
       var length = Math.Min(_end - _start, 200);
       return length == 0 ? null : framing._encoding.GetString(_buffer, _start, length);
     }

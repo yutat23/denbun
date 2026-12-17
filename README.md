@@ -281,7 +281,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
 
-To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly.
+To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait there for a send or a stop to complete.
 
 ## Notes
 

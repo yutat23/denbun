@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -88,7 +89,7 @@ internal static class Endpoints
     {
       do
       {
-        var (entries, lastSeq) = ui.History.GetAfter(seq ?? 0);
+        var (entries, lastSeq, hasGap) = ui.History.GetAfter(seq ?? 0);
         var targets = ui.GetStatuses();
         var targetsJson = JsonSerializer.SerializeToUtf8Bytes(targets, Json);
         var targetsChanged = !targetsJson.AsSpan().SequenceEqual(lastTargets);
@@ -98,7 +99,8 @@ internal static class Endpoints
               new Update
               {
                 Now = DateTimeOffset.UtcNow,
-                Reset = isFirst && seq is null,
+                // 受け取っていない記録が既に捨てられていたら、続きではなく全体を送り直す
+                Reset = seq is null || hasGap,
                 Title = isFirst ? ui.Title : null,
                 Send = isFirst ? GetSendMode(context, ui, isLocal) : null,
                 Targets = targetsChanged ? targets : null,
@@ -135,8 +137,34 @@ internal static class Endpoints
   private static SendMode GetSendMode(HttpContext context, DenbunWebUI ui, bool isLocal)
       => !ui.Options.AllowSend ? SendMode.Off
           : ui.Options.SendToken is not null ? SendMode.Token
-          : isLocal || context.User.Identity?.IsAuthenticated == true ? SendMode.On
+          : (isLocal && !IsForwarded(context.Request)) || context.User.Identity?.IsAuthenticated == true ? SendMode.On
           : SendMode.Off;
+
+  /// <summary>中継サーバーを通っているか。通っていれば、この PC だけで待ち受けていても、相手はこの PC とは限らない。</summary>
+  private static bool IsForwarded(HttpRequest request)
+      => request.Headers.Keys.Any(static name =>
+          name.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)
+          || name.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
+          || name.Equals("X-Real-IP", StringComparison.OrdinalIgnoreCase)
+          || name.Equals("Via", StringComparison.OrdinalIgnoreCase));
+
+  /// <summary>
+  /// この画面自身から送られた要求か。アプリが緩い CORS を設定していても、他のサイトからの送信を拒む。
+  /// ブラウザは、安全な接続では Sec-Fetch-Site を、それ以外でも Origin を必ず付ける。ブラウザ以外は、どちらも付けない。
+  /// </summary>
+  private static bool IsSameOrigin(HttpRequest request)
+  {
+    if (request.Headers["Sec-Fetch-Site"].ToString() is { Length: > 0 } site)
+    {
+      return site == "same-origin";
+    }
+
+    return request.Headers.Origin.ToString() is not { Length: > 0 } origin
+        || (Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+            && HostString.FromUriComponent(uri) is var expected
+            && string.Equals(expected.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase)
+            && uri.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80)));
+  }
 
   private static async Task SendAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
   {
@@ -148,18 +176,28 @@ internal static class Endpoints
       return;
     }
 
+    if (!IsSameOrigin(context.Request))
+    {
+      await WriteAsync(StatusCodes.Status403Forbidden, "別のサイトからの送信は受け付けません。中継サーバーを使っている場合は、HTTPS で公開してください。")
+          .ConfigureAwait(false);
+      return;
+    }
+
     if (mode == SendMode.Token && !IsSameToken(header, ui.Options.SendToken!))
     {
       await WriteAsync(StatusCodes.Status403Forbidden, "合言葉が違います。").ConfigureAwait(false);
       return;
     }
 
+    if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+    {
+      bodySize.MaxRequestBodySize = MaxSendBytes;
+    }
+
     SendRequest? request;
     try
     {
-      request = context.Request.ContentLength is > MaxSendBytes
-          ? null
-          : await context.Request.ReadFromJsonAsync<SendRequest>(Json, context.RequestAborted).ConfigureAwait(false);
+      request = await context.Request.ReadFromJsonAsync<SendRequest>(Json, context.RequestAborted).ConfigureAwait(false);
     }
     catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
     {
@@ -169,6 +207,13 @@ internal static class Endpoints
     if (request is not { Target: { } target, Message: { } message })
     {
       await WriteAsync(StatusCodes.Status400BadRequest, "送信する電文を指定してください。").ConfigureAwait(false);
+      return;
+    }
+
+    if (request.Instance != ui.Instance)
+    {
+      // 接続先の番号は起動ごとに付け直すので、以前の番号では別の機器に送るおそれがある
+      await WriteAsync(StatusCodes.Status409Conflict, "アプリが再起動しました。送信先を確かめてから、もう一度送信してください。").ConfigureAwait(false);
       return;
     }
 
@@ -241,7 +286,7 @@ internal static class Endpoints
     public Entry[]? Entries { get; init; }
   }
 
-  private sealed record SendRequest(string? Target, string? Message, bool NoResponse);
+  private sealed record SendRequest(string? Instance, string? Target, string? Message, bool NoResponse);
 
   private sealed record SendResult(string? Error);
 }

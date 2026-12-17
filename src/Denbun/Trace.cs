@@ -23,7 +23,7 @@ public enum TraceKind
   /// <summary>クライアントの操作が成功した。</summary>
   Completed,
 
-  /// <summary>クライアントの操作が失敗した。送信する前の失敗も含む。</summary>
+  /// <summary>クライアントの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>
   Failed,
 }
 

@@ -279,7 +279,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 `AddDenbun` で登録したクライアントと、DI に登録した `DenbunServer` が自動で並びます。要求と応答は 1 行にまとまり、かかった時間、失敗の理由、機器に届いた可能性があるかが分かります。
 使い方の詳細と、画面から送信できるようにする設定は [Denbun.WebUI の README](./src/Denbun.WebUI/README.md) にあります。
 
-独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、すぐに返してください。
+独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、すぐに返し、その中で送信や停止の完了を待たないでください。
 
 ## 注意
 

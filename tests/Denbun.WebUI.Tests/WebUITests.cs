@@ -123,10 +123,73 @@ public class WebUITests
   {
     await using var site = await Site.StartAsync(o => (o.AllowSend, o.SendToken) = (allow, token));
     using var http = site.CreateHttp();
-    using var response = await SendAsync(http, header, new { target = "c0", message = "X1=2" });
+    using var response = await SendAsync(http, header, new { instance = site.UI.Instance, target = "c0", message = "X1=2" });
 
     Assert.Equal(expected, response.StatusCode);
     Assert.Equal(expected == HttpStatusCode.OK ? ["X1=2"] : [], site.ReceivedByDevice);
+  }
+
+  [Theory]
+  [InlineData("Sec-Fetch-Site", "same-origin", HttpStatusCode.OK)]
+  [InlineData("Sec-Fetch-Site", "cross-site", HttpStatusCode.Forbidden)]
+  [InlineData("Sec-Fetch-Site", "same-site", HttpStatusCode.Forbidden)]
+  [InlineData("Origin", "http://127.0.0.1:{port}", HttpStatusCode.OK)]
+  [InlineData("Origin", "http://127.0.0.1:1", HttpStatusCode.Forbidden)]
+  [InlineData("Origin", "https://evil.example", HttpStatusCode.Forbidden)]
+  [InlineData("Origin", "null", HttpStatusCode.Forbidden)]
+  [InlineData("X-Forwarded-For", "192.0.2.1", HttpStatusCode.Forbidden)]
+  public async Task 他のサイトや中継サーバーからは_合言葉なしで送信できない(string name, string value, HttpStatusCode expected)
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    using var http = site.CreateHttp();
+    http.DefaultRequestHeaders.Add(name, value.Replace("{port}", site.UI.Url!.Port.ToString()));
+    using var response = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "A" });
+
+    Assert.Equal(expected, response.StatusCode);
+    Assert.Equal(expected == HttpStatusCode.OK ? ["A"] : [], site.ReceivedByDevice);
+  }
+
+  [Fact]
+  public async Task アプリが再起動する前の画面からは_送信できない()
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    using var http = site.CreateHttp();
+    using var response = await SendAsync(http, "1", new { instance = "以前の起動", target = "c0", message = "A" });
+
+    Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    Assert.Empty(site.ReceivedByDevice);
+  }
+
+  [Fact]
+  public async Task 大きすぎる要求は_長さを示さなくても拒む()
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    using var http = site.CreateHttp();
+    using var request = new HttpRequestMessage(HttpMethod.Post, "api/send")
+    {
+      Content = JsonContent.Create(new { instance = site.UI.Instance, target = "c0", message = new string('A', 70_000) }),
+    };
+    request.Headers.TransferEncodingChunked = true;
+    request.Headers.Add("X-Denbun-Send", "1");
+    using var response = await http.SendAsync(request);
+
+    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    Assert.Empty(site.ReceivedByDevice);
+  }
+
+  [Fact]
+  public async Task 開始と停止が重なっても_待ち受けが残らない()
+  {
+    for (var i = 0; i < 20; i++)
+    {
+      var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
+      var starting = Task.WhenAll(ui.StartAsync(), ui.StartAsync());
+      var stopping = ui.StopAsync();
+      await Task.WhenAll(starting, stopping);
+      await ui.DisposeAsync();
+      Assert.Null(ui.Url);
+      await Assert.ThrowsAsync<ObjectDisposedException>(() => ui.StartAsync());
+    }
   }
 
   [Fact]
@@ -135,16 +198,16 @@ public class WebUITests
     await using var site = await Site.StartAsync(o => o.AllowSend = true);
     using var http = site.CreateHttp();
 
-    using var failed = await SendAsync(http, "1", new { target = "c0", message = "SILENT" });
+    using var failed = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT" });
     Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
     Assert.Contains("応答", (await failed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
 
-    using var noResponse = await SendAsync(http, "1", new { target = "c0", message = "SILENT", noResponse = true });
+    using var noResponse = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT", noResponse = true });
     Assert.False((await noResponse.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("error", out _));
 
-    using var unknown = await SendAsync(http, "1", new { target = "c9", message = "A" });
+    using var unknown = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c9", message = "A" });
     Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-    using var empty = await SendAsync(http, "1", new { target = "c0" });
+    using var empty = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0" });
     Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
     using var notJson = new HttpRequestMessage(HttpMethod.Post, "api/send") { Content = new StringContent("A", Encoding.UTF8, "text/plain") };
     notJson.Headers.Add("X-Denbun-Send", "1");
@@ -174,7 +237,7 @@ public class WebUITests
     Assert.Equal("/tools/denbun/", redirected.RequestMessage!.RequestUri!.AbsolutePath);
     using var stream = await Updates.OpenAsync(http);
     Assert.Equal(expected, (await stream.ReadAsync()).Data.GetProperty("send").GetString());
-    using var response = await SendAsync(http, "1", new { target = "c0", message = "A" });
+    using var response = await SendAsync(http, "1", new { instance = app.Services.GetRequiredService<DenbunWebUI>().Instance, target = "c0", message = "A" });
     Assert.Equal(isAuthenticated ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden, response.StatusCode);
   }
 

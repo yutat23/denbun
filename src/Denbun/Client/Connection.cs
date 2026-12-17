@@ -139,6 +139,12 @@ internal sealed class Connection
     // 応答を受け取った直後に切れた場合は、応答を優先する
     if (written && (exchange.IsAnswered || !operation.ExpectsResponse))
     {
+      if (exchange.IsAnswered)
+      {
+        // 期限と同時に応答がそろった場合、受信の記録がまだ終わっていないことがある。記録の順序を守る
+        await exchange.Answered.Task.ConfigureAwait(false);
+      }
+
       _monitor.Completed(operation, exchange.Elapsed);
       operation.Succeed(new Response(exchange.Frames));
     }

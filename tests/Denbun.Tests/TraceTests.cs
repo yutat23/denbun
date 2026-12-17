@@ -119,6 +119,82 @@ public class TraceTests
     Assert.Equal("half", traces.Last().IncompleteData);
   }
 
+  [Fact]
+  public async Task 期限と同時に応答がそろっても_結果より先に受信が伝わる()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(
+        Create.Options(device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(200)));
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Received)
+      {
+        // 受信を記録している間に期限が過ぎる
+        Thread.Sleep(600);
+      }
+    };
+    var traces = Collect(client);
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync("P");
+    await link.ReadAsync();
+    await link.WriteAsync("1\r");
+    await request.WaitAsync(Wait.Limit);
+
+    Assert.Equal([TraceKind.Connected, TraceKind.Sending, TraceKind.Received, TraceKind.Completed], traces.Select(e => e.Kind));
+  }
+
+  [Fact]
+  public async Task 待ちが上限に達して断った要求も_失敗として伝わる()
+  {
+    await using var client = new DenbunClient(Create.Options(1, o => o.MaxQueuedOperations = 1));
+    var traces = Collect(client);
+    client.Start();
+    var queued = client.SendAsync("A");
+
+    await Create.FailureAsync(client.SendAsync("B"));
+
+    var failed = Assert.Single(traces, e => e.Kind == TraceKind.Failed);
+    Assert.Equal(("B", DenbunFailure.QueueFull, DeliveryState.NotSent), (failed.Messages[0], failed.Reason, failed.Delivery));
+    await client.StopAsync();
+    await Create.FailureAsync(queued);
+  }
+
+  [Fact]
+  public async Task 処理を中断したために残った電文は_終端のないデータに含めない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var traces = Collect(client);
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").Until(_ => throw new InvalidOperationException("bug")));
+    await link.ReadAsync();
+    await link.WriteAsync("ERROR\rNEXT\rhalf");
+    await Create.FailureAsync(request);
+
+    await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
+    Assert.Equal("half", traces.First(e => e.Kind == TraceKind.Disconnected).IncompleteData);
+  }
+
+  [Fact]
+  public async Task 接続のイベントの中で送信しても_接続が先に伝わる()
+  {
+    await using var server = new DenbunServer(new ServerOptions { Address = IPAddress.Loopback, Framing = Create.CrFraming });
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    server.SessionConnected += (_, session) => session.SendAsync("HELLO").Wait(Wait.Limit);
+    await server.StartAsync();
+    using var tcp = new System.Net.Sockets.TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+
+    await Wait.UntilAsync(() => traces.Count >= 2, "送信");
+    Assert.Equal([TraceKind.Connected, TraceKind.Sending], traces.Take(2).Select(e => e.Kind));
+  }
+
   private static ConcurrentQueue<TraceEventArgs> Collect(DenbunClient client)
   {
     var traces = new ConcurrentQueue<TraceEventArgs>();
