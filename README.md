@@ -1,1 +1,207 @@
 # denbun
+
+English | [日本語](./README.ja.md)
+
+A .NET library for keeping a persistent connection to a device and controlling it safely with short TCP messages.
+
+It is made for devices such as video switchers, power controllers and measuring instruments, where you send `P` + CR and get back something like `1;2;3#`.
+It takes care of terminators, matching responses to requests, reconnection and timeouts.
+
+```csharp
+// Switch, then receive the resulting state. No other request gets in between the two messages.
+int[] routing = await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
+```
+
+Exception messages, logs and XML documentation are in Japanese.
+
+## Supported frameworks
+
+| Target | Runtime |
+|---|---|
+| `net10.0` | .NET 10 or later |
+| `netstandard2.0` | .NET Framework (verified on 4.8) and others |
+
+## Installation
+
+```bash
+dotnet add package Denbun
+```
+
+## Usage
+
+```csharp
+using System.Text;
+using Denbun;
+
+await using var client = new DenbunClient(new ClientOptions
+{
+    Host = "192.0.2.10",
+    Port = 5000,
+    // Append CR when sending. When receiving, a message ends with #, ? or !
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+});
+client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
+
+Frame frame = await client.RequestAsync("P");
+Console.WriteLine(frame.Text);       // "1;2;3" (without the terminator)
+Console.WriteLine(frame.Terminator); // "#"
+```
+
+Create one client per device and reuse it. The connection stays open; it is not reopened for each message.
+All members can be called from multiple threads at once. Requests are sent one at a time, in order.
+
+### Defining requests
+
+Put the message and the way to read its response into a reusable `Request`.
+
+```csharp
+static readonly Request<int[]> GetRouting = Request
+    .Create("P")
+    .Parse(response => response.Last.Terminator == "#"
+        ? response.Last.Text.Split(';').Select(int.Parse).ToArray()
+        : throw new InvalidOperationException("The device returned an error: " + response.Last.Terminator));
+```
+
+### Messages without a response
+
+Choose according to how the device behaves.
+
+| Device behavior | How to write it |
+|---|---|
+| Never responds | `SendAsync("X1=9")`. Completes when the write finishes |
+| Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=9")`. Check the result with the query response |
+| Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
+
+```csharp
+// A device that sends "!" before the query response when switching fails
+static readonly Request<int[]> GetRouting = Request
+    .Create("P")
+    .Until(frame => frame.Terminator == "#")
+    .Parse(response => response.Frames.Count > 1
+        ? throw new InvalidOperationException("The device rejected the switch")
+        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+```
+
+Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
+
+### When something fails
+
+```csharp
+try
+{
+    await client.RequestAsync(GetRouting.PrecededBy("X1=9"), cancellationToken);
+}
+catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
+{
+    // The message was not sent. Sending it again cannot execute it twice.
+}
+catch (DenbunException ex)
+{
+    // It may have arrived. Check the state first instead of resending (see ex.Reason).
+}
+```
+
+| What happened | What the caller gets | Connection |
+|---|---|---|
+| Sending could not start in time | `DenbunException` (`NotConnected` / `QueueTimeout`). Nothing is sent | Kept |
+| The response was not complete in time | `DenbunException` (`ResponseTimeout`) | Replaced |
+| Disconnected while waiting | `DenbunException` (`ConnectionLost`) | Reconnected |
+| The caller canceled | `DenbunCanceledException` (an `OperationCanceledException`) | Kept |
+| The device returned an error | The exception thrown in `Parse` | Kept |
+
+- Messages are never resent automatically.
+- After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
+- Canceling after sending has started only stops the waiting. The response is still received in the background and discarded.
+
+Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) runs from acceptance until sending starts; `ResponseTimeout` (5 seconds by default) runs from there until the response is complete.
+Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
+
+### Polling
+
+```csharp
+client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) =>
+{
+    await UpdateScreenAsync(routing, token);
+});
+```
+
+Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
+
+### Notifications from the device
+
+```csharp
+var options = new ClientOptions
+{
+    // ...
+    IsNotification = frame => frame.Text.StartsWith("ALARM"),
+};
+
+client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
+```
+
+Always set `IsNotification` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
+
+### Server (device stubs)
+
+```csharp
+await using var server = new DenbunServer(new ServerOptions
+{
+    Port = 5000,
+    Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+});
+server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
+{
+    "P" => Reply.Text("1;2;3"),
+    "Q" => Reply.None,            // No response
+    _ => Reply.Text("", "!"),     // Reply with a different terminator
+}));
+await server.StartAsync();
+```
+
+`session.SendAsync("ALARM 01")` sends a message that is not a reply.
+
+### Dependency injection and configuration
+
+```csharp
+builder.Services.AddDenbun(denbun =>
+{
+    denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
+    denbun.Client("switcher").Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
+        services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
+});
+```
+
+```json
+{
+  "Denbun": {
+    "Clients": {
+      "switcher": {
+        "Host": "192.0.2.10",
+        "Port": 5000,
+        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "ResponseTimeout": "00:00:02"
+      }
+    }
+  }
+}
+```
+
+The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
+Configuration mistakes throw at startup. The host starts even if the device is down.
+
+## Notes
+
+- **Encodings**: Get Shift_JIS and others with `DenbunEncoding.Get("shift_jis")`. Encodings that are not ASCII-compatible, such as UTF-16, are not supported.
+- **Terminators in Shift_JIS**: The second byte of a double-byte character can equal a letter or `|`. Use control characters or symbols such as `#`, `?` and `!` as terminators.
+- **CR and CRLF**: `receive: ["\r", "\r\n"]` accepts both. `Frame.Terminator` is always the shorter one, CR.
+- **Threads**: Notification, state change and polling callbacks do not run on the UI thread.
+- **Security**: Traffic is not encrypted and the server does not authenticate peers. Use it inside a trusted network.
+
+## Samples
+
+- `samples/Denbun.Sample`: Generic Host, configuration file, device stub, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
+- `samples/Denbun.Sample.NetFramework`: A .NET Framework 4.8 console application.
+
+## License
+
+MIT

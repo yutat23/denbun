@@ -22,5 +22,8 @@ jobs:
         run: dotnet build --configuration Release --no-restore
       - name: Test
         run: dotnet test --configuration Release --no-build
+      - name: Run on .NET Framework
+        if: runner.os == 'Windows'
+        run: dotnet run --project samples/Denbun.Sample.NetFramework --configuration Release --no-build
       - name: Pack
         run: dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts

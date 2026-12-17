@@ -1,6 +1,8 @@
-# denbun 設計案
+# denbun 設計
 
-状態: 提案(未実装)/ 2026-12-17
+状態: v0.1 を実装済み / 2026-12-17
+
+使い方は [README](../README.ja.md) に書く。ここには、なぜこの形にしたかを残す。
 
 ## 1. 目的
 
@@ -14,6 +16,9 @@ var status = await client.RequestAsync(GetStatus.PrecededBy("1,2"), ct);
 
 この 1 文で、終端の付与、他の要求の割り込み防止、応答待ち、型変換、timeout 時の接続の作り直しまでを引き受ける。
 制御電文の自動再送はしない。
+
+「機器制御に絞る」とは、使えるプロトコルを限ることではなく、設計で何を優先するかを決めることである。
+速さや汎用性より、電文の取り違えと二重実行を防ぐことを優先する。
 
 対象外: 高スループット転送、任意のトランスポート、ミドルウェア、1 接続での並行要求。
 
@@ -32,7 +37,7 @@ var status = await client.RequestAsync(GetStatus.PrecededBy("1,2"), ct);
 | 寿命 | 担当 | 終わるとき |
 |---|---|---|
 | クライアント | `DenbunClient`。接続し続ける意図を持つ監督ループ 1 本 | `StopAsync` / Dispose |
-| 接続 | 内部の `Connection`。ソケット、受信バッファ、CTS を所有する使い捨て | 切断、期限切れ、相関不能 |
+| 接続 | 内部の `Connection`。ソケットと受信バッファを所有する。つながっている間は使い続け、切れたら新しく作る | 切断、期限切れ、相関不能 |
 | 操作 | 送信電文 1..n と完了条件 | 完了条件の成立、期限切れ、接続の終了 |
 | 呼び出し側の待機 | `RequestAsync` の戻り値 | 結果、例外、cancel |
 
@@ -47,13 +52,15 @@ DenbunClient  接続 → 使う → 終了理由を受け取る → 待つ → �
 - 直列なので、アクターや巨大な状態機械は使わず、素直な async メソッドで書く。
 - 共有状態は「今どの操作が応答を受け付けているか」だけ。ここだけ短い lock で守り、応答到着と期限切れの勝敗も同じ場所で決める。
 - 接続ごとに受信バッファと応答待ちの状態を分ける。接続を作り直した後に古い接続から届いた応答は、新しい要求には渡さない。
+- 書き込みの開始と接続の終了は、同じ lock の中で順序を決める。「届いたかもしれない」と報告するのは、実際に書き込みを始めた操作だけになる。
+- netstandard2.0 のソケット API はキャンセルを受け付けない。期限は外側で管理し、超えたらソケットを閉じて終わらせる。この方式を全ターゲットで使う。
 
 ### 失敗時の契約
 
 | 起きたこと | 呼び出し側 | 接続 |
 |---|---|---|
-| 書き込み前の cancel / 待ち期限切れ | `OperationCanceledException` / `DenbunException` | 維持。電文は送らない |
-| 書き込み後の cancel | すぐに `OperationCanceledException` | 維持。内部では応答を待って読み捨てる |
+| 書き込み前の cancel / 待ち期限切れ | `DenbunCanceledException` / `DenbunException` | 維持。電文は送らない |
+| 書き込み後の cancel | すぐに `DenbunCanceledException` | 維持。内部では応答を待って読み捨てる |
 | 応答の期限切れ | `DenbunException`(ResponseTimeout) | 破棄して再接続 |
 | 操作中の切断 | `DenbunException`(ConnectionLost) | 再接続 |
 | 機器の異常応答 | 利用側の `Parse` が決める | 維持 |
@@ -61,15 +68,17 @@ DenbunClient  接続 → 使う → 終了理由を受け取る → 待つ → �
 書き込み後の cancel で切断しないのは、Web API の `CancellationToken` が要求にそのまま渡されるため。
 切断すると、ブラウザを閉じただけで機器との接続が落ちる。
 
+`DenbunCanceledException` は `OperationCanceledException` の派生なので、通常のキャンセルとして扱える。
+
 `DenbunException` は `Reason` と `Delivery`(`NotSent` / `PossiblySent`)を持つ。
-利用側は「再送してよいか」を `Delivery` で判断できる。
+利用側は「再送してよいか」を `Delivery` で判断できる。`DenbunCanceledException` も `Delivery` を持つ。
 
 期限は 2 つにする。
 
 - `QueueTimeout`: 受付から書き込み開始まで。接続待ちを含み、再接続では延長しない。
 - `ResponseTimeout`: 書き込み開始から完了条件の成立まで。受信のたびに延長しない。
 
-## 4. 公開 API(スケッチ)
+## 4. 公開 API
 
 ### フレーミング
 
@@ -83,7 +92,10 @@ frame.Payload;     // 本文のバイト列
 
 - 受信サイズには既定の上限を設ける。
 - 変換できない文字は例外にする。既定の ASCII 変換は `あ` を `?` にするため、`?` が異常終端の機器では誤動作になる。
-- Shift_JIS は、.NET 10 では追加パッケージもグローバル登録もなしで使える。
+- Shift_JIS などは `DenbunEncoding.Get` で取得する。アプリ全体への登録は要らない。
+- UTF-16 のように ASCII と互換のない文字コードは拒否する。終端のバイト列が文字の途中にも現れるため。
+- CR と CRLF のように候補が重なる場合、CR で電文を確定し、続く LF は読み捨てる。次のバイトを待つと、CR だけを返す機器の応答が必ず期限切れになる。
+  受信の切れ目で結果が変わらないよう、`Terminator` は常に短い方にする。
 - 固定長、長さフィールド、STX…ETX+BCC は `Framing` の生成メソッドとして追加する。独自実装の公開は、内部実装が 2 種類以上そろってから決める。
 
 ### クライアント
@@ -95,9 +107,9 @@ await using var client = new DenbunClient(new ClientOptions
     Port = 5000,
     Framing = framing,
 });
-client.Start();                                  // 接続を維持し始める。接続完了は待たない
+client.Start();                                   // 接続を維持し始める。接続完了は待たない
 
-await client.SendAsync("X1=2", ct);              // 片道。書き込み完了まで
+await client.SendAsync("X1=2", ct);               // 片道。書き込み完了まで
 Frame frame = await client.RequestAsync("P", ct); // 応答 1 件
 ```
 
@@ -117,7 +129,23 @@ Request.Create("X1=2", "P").Until(f => f.Text.Contains(';'));
 ```
 
 - 完了条件の既定は「最初の 1 件」。操作中に届いた電文は `Response.Frames` にすべて残る。
-- 通知は `ClientOptions.IsNotification` で判別し、`OnNotification` に渡す。
+- 通知は `ClientOptions.IsNotification` で判別し、`OnNotification` で設定した処理に渡す。
+- 状態は `Stopped` / `Connecting` / `Connected` の 3 つ。「再接続中」は `Connecting` に含め、失敗の詳細は `GetSnapshot` で見る。
+
+### 応答のない電文
+
+応答の有無は機器の仕様で決まる。ライブラリは推測しない。
+
+| 機器の動き | 使うもの |
+|---|---|
+| 何があっても応答しない | `SendAsync` |
+| 応答しないが、状態を照会できる | 照会の `Request` に `PrecededBy` |
+| 異常のときだけ応答し、状態を照会できる | 上に `Until` を加える |
+| 異常のときだけ応答し、照会もできない | 今は対応しない(下記) |
+
+最後の型の機器を使う予定は、今のところない。出てきた場合は、「一定時間、何も届かなければ成功」とみなす完了条件を `Request` に追加する。
+操作の完了は `Connection` の 1 か所で決めているので、既存の契約を変えずに足せる。
+ただし、その時間を過ぎてから異常応答が届くと、成功と報告した後になり、次の操作の応答に見えるおそれも残る。待ち時間は機器の仕様書か実測で決める。
 
 ### 定期照会
 
@@ -131,16 +159,22 @@ client.Poll(GetStatus, every: TimeSpan.FromSeconds(30), (status, ct) => state.Up
 ### サーバー
 
 ```csharp
-server.Handle(async (session, frame, ct) => frame.Text switch
+server.Handle((session, frame, ct) => Task.FromResult(frame.Text switch
 {
-    "P"                          => Reply.Text(CurrentRouting(), "#"),
-    var t when t.StartsWith('X') => await SwitchAsync(t, ct) ? Reply.Text("", "#") : Reply.Text("", "!"),
-    _                            => Reply.Text("", "?"),
-});
+    "P" => Reply.Text("1;2;3"),
+    "Q" => Reply.None,
+    _   => Reply.Text("", "!"),
+}));
 await session.SendAsync("ALARM 01", ct);   // 自発的な通知
 ```
 
 `Reply.None` は無応答。終端は既定値を自動で付け、応答ごとに変えられる。セッション内の処理順は受信順とする。
+
+- 受信と処理は分ける。処理が長引いている間も、相手の切断に気づける。
+- 相手が切断した後も、届いている電文は `DisconnectGracePeriod` の間だけ処理を続ける。電文を送ってすぐに切断する相手がいるため。
+- 処理待ちが 100 件たまると受信を止める。30 秒たっても 1 件も進まなければ切断する。受信を止めている間は、切断に気づけないため。
+- 受信処理の中から `StopAsync` を呼んだ場合、処理の終了は待たない。複数の処理が同時に呼ぶと、待ち合って止まるため。
+- DI への登録は用意しない。直接作り、`IHostedService` から開始する(サンプルを参照)。
 
 ### DI とホスト
 
@@ -156,9 +190,10 @@ builder.Services.AddDenbun(denbun =>
 
 - `IDenbunClientRegistry` から名前で取得する。起動と停止はホストに連動する。
 - 設定不備は起動時に失敗させる。機器が止まっていてもホストは起動する。
-- 設定ファイルでは `"Framing": { "Send": "\r", "Receive": ["#", "?", "!"] }` の形で書ける。
+- 設定ファイルの `Clients` は、名前をキーにしたオブジェクトにする。配列にすると、環境ごとの設定ファイルで番号を合わせて上書きすることになる。
+- 不明な項目名は例外にする。時間にはコロンを必須にする。`"5"` は 5 秒ではなく 5 日と解釈されるため。
 
-### テストとスタブ(Denbun.Testing)
+### テストとスタブ(Denbun.Testing、v0.2 の予定)
 
 ```csharp
 var faults = new FaultInjector();
@@ -185,6 +220,9 @@ faults.Mode = FaultMode.NoResponse;   // 画面のトグルから実行中に切
 **9 の限界:** 片道送信に対して機器が遅れて異常応答を返し、それが次の操作の実行中に届いた場合、相関 ID がなければ区別できない。
 異常時に応答し得る電文は、`SendAsync` ではなく `Until` つきの要求で送る。
 
+電文がどの操作に対応するかは、最後の部分が届いた時点で決める。
+自発的な電文が 2 回に分かれて届き、その間に操作が始まると、応答とみなす。操作の途中に届く自発的な電文は、もともと `IsNotification` なしでは応答と区別できないので、自発的に送る機器では必ず設定する。
+
 テストでは、要求と応答の対応、再接続後に古い接続が干渉しないこと、接続直後の切断、ソケットの解放、終端の最長一致、分割受信を確かめる。
 
 ## 6. 構成と範囲
@@ -195,11 +233,11 @@ faults.Mode = FaultMode.NoResponse;   // 画面のトグルから実行中に切
 | `Denbun.Testing` | 故障注入 | v0.2 |
 | `Denbun.WebUI` | 監視画面 | v0.3 |
 
-- 対象は `net10.0` のみ。.NET 8 と 9 は 2026-11-10 にサポートが終了している。
+- 対象は `net10.0` と `netstandard2.0`。後者は .NET Framework の既存アプリから使うため。.NET 8 と 9 は 2026-11-10 にサポートが終了しているので、専用のターゲットは設けない。
 - 依存は `Microsoft.Extensions.*` の抽象パッケージを中心に絞る。
 - 固定長、長さフィールド、STX/ETX は v0.1 の後、必要な機器が出た順に追加する。
 - v0.1 の完成条件は、**機器を操作するクライアントとスタブを作り、要求と応答をやり取りできること**。
-- 送受信と状態変化の診断情報は v0.1 から内部で発行する。後付けすると送受信処理の全体に手が入るため。
+- 送受信、状態変化、統計は、v0.1 から内部の `ClientMonitor` だけを通す。監視画面を後付けしても、送受信処理に手を入れずに済ませるため。
 
 ## 7. 採らなかった案
 
@@ -214,4 +252,5 @@ faults.Mode = FaultMode.NoResponse;   // 画面のトグルから実行中に切
 
 - **汎用化の誘惑。** 相関 ID や並行要求を先回りして入れると、単純な機器にも複雑な設定が必要になる。
 - **再接続で相関が直るという前提。** 旧接続の応答を新接続へ送り直す機器では成り立たない。
+- **名前解決の重複。** OS の名前解決は途中でやめられない。DNS が応答しない間、期限を過ぎた照会が裏に残ることがある。機器は IP アドレスで指定することが多いため、共有の仕組みは設けていない。
 - **接続の作り直しに弱い機器。** 同時接続数や再接続間隔に制限がある場合、待ち時間の設定が要る。実機で確認する。
