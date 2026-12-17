@@ -1,0 +1,295 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Denbun.Tests;
+
+public class ServerTests
+{
+  private static DenbunServer CreateServer(Action<ServerOptions>? configure = null)
+  {
+    var options = new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "#", ["\r"]),
+    };
+    configure?.Invoke(options);
+    return new DenbunServer(options);
+  }
+
+  private static async Task<FakeDevice.Link> ConnectAsync(DenbunServer server)
+  {
+    var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+    return new FakeDevice.Link(tcp);
+  }
+
+  [Fact]
+  public async Task 終端を補って返信し_応答ごとに終端を変えられる()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, frame, _) => Task.FromResult(frame.Text switch
+    {
+      "P" => Reply.Text("1;2"),
+      "SILENT" => Reply.None,
+      _ => Reply.Text("", "?"),
+    }));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    await link.WriteAsync("P\rSILENT\rX\rP\r");
+
+    Assert.Equal("1;2", await link.ReadAsync("#"));
+    Assert.Equal("", await link.ReadAsync("?"));
+    Assert.Equal("1;2", await link.ReadAsync("#"));
+  }
+
+  [Fact]
+  public async Task 同じ相手の電文は順に処理し_他の相手は待たせない()
+  {
+    await using var server = CreateServer();
+    var release = new TaskCompletionSource();
+    server.Handle(async (_, frame, _) =>
+    {
+      if (frame.Text == "SLOW")
+      {
+        await release.Task;
+      }
+
+      return Reply.Text(frame.Text);
+    });
+    await server.StartAsync();
+    using var slow = await ConnectAsync(server);
+    using var other = await ConnectAsync(server);
+
+    await slow.WriteAsync("SLOW\rNEXT\r");
+    await other.WriteAsync("OTHER\r");
+
+    Assert.Equal("OTHER", await other.ReadAsync("#"));
+    await slow.AssertSilentAsync();
+    release.SetResult();
+    Assert.Equal("SLOW", await slow.ReadAsync("#"));
+    Assert.Equal("NEXT", await slow.ReadAsync("#"));
+  }
+
+  [Fact]
+  public async Task 処理が例外を投げても_セッションを維持する()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, frame, _) => frame.Text == "BAD" ? throw new InvalidOperationException("bug") : Task.FromResult(Reply.Text("ok")));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    await link.WriteAsync("BAD\rGOOD\r");
+
+    Assert.Equal("ok", await link.ReadAsync("#"));
+  }
+
+  [Fact]
+  public async Task 自発的に送れて_接続と切断を一覧とイベントで追える()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var disconnected = new TaskCompletionSource<Session>();
+    server.SessionConnected += (_, _) => throw new InvalidOperationException("bug");
+    server.SessionDisconnected += (_, session) => disconnected.TrySetResult(session);
+    await server.StartAsync();
+
+    using (var link = await ConnectAsync(server))
+    {
+      await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+      await server.Sessions[0].SendAsync("ALARM", "!");
+      Assert.Equal("ALARM", await link.ReadAsync("!"));
+    }
+
+    var session = await disconnected.Task.WaitAsync(Wait.Limit);
+    Assert.Empty(server.Sessions);
+    var failure = await Create.FailureAsync(session.SendAsync("X"));
+    Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+  }
+
+  [Fact]
+  public async Task 並行して送っても_電文が混ざらない()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    var session = server.Sessions[0];
+
+    var sends = Enumerable.Range(0, 100).Select(i => Task.Run(() => session.SendAsync(new string((char)('a' + (i % 26)), 2000)))).ToArray();
+    for (var i = 0; i < sends.Length; i++)
+    {
+      var message = await link.ReadAsync("#");
+      Assert.Equal(2000, message.Length);
+      Assert.Single(message.Distinct());
+    }
+
+    await Task.WhenAll(sends);
+  }
+
+  [Fact]
+  public async Task 受信しない相手は_期限で切断する()
+  {
+    await using var server = CreateServer(o => o.SendTimeout = TimeSpan.FromMilliseconds(200));
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+
+    await Create.FailureAsync(server.Sessions[0].SendAsync(new string('x', 30_000_000)));
+
+    await Wait.UntilAsync(() => server.Sessions.Count == 0, "切断");
+  }
+
+  [Fact]
+  public async Task 処理の中から停止しても_止まらない()
+  {
+    await using var server = CreateServer();
+    var stopped = new TaskCompletionSource();
+    server.Handle(async (_, _, _) =>
+    {
+      await server.StopAsync();
+      stopped.SetResult();
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await link.WriteAsync("STOP\r");
+
+    await stopped.Task.WaitAsync(Wait.Limit);
+    Assert.False(server.IsRunning);
+  }
+
+  [Fact]
+  public async Task 停止すると全員を切断し_同じポートで再開できる()
+  {
+    await using var server = CreateServer();
+    server.Handle(async (_, _, token) =>
+    {
+      await Task.Delay(Timeout.Infinite, token);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using (var link = await ConnectAsync(server))
+    {
+      await link.WriteAsync("A\r");
+      await Task.Delay(50);
+      await server.StopAsync().WaitAsync(Wait.Limit);
+      await link.WaitForCloseAsync();
+    }
+
+    Assert.Empty(server.Sessions);
+    await server.StartAsync();
+    using var next = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "再開後の接続");
+  }
+
+  [Fact]
+  public async Task 使用中のポートでは_開始時に例外になる()
+  {
+    using var device = new FakeDevice();
+    await using var server = CreateServer(o => o.Port = device.Port);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+
+    await Assert.ThrowsAsync<SocketException>(() => server.StartAsync());
+    Assert.False(server.IsRunning);
+  }
+
+  [Fact]
+  public async Task 相手が切断すると_猶予の後に処理をキャンセルする()
+  {
+    await using var server = CreateServer(o => o.DisconnectGracePeriod = TimeSpan.FromMilliseconds(100));
+    var started = new TaskCompletionSource();
+    server.Handle(async (_, _, token) =>
+    {
+      started.SetResult();
+      await Task.Delay(Timeout.Infinite, token);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using (var link = await ConnectAsync(server))
+    {
+      await link.WriteAsync("A\r");
+      await started.Task.WaitAsync(Wait.Limit);
+    }
+
+    await Wait.UntilAsync(() => server.Sessions.Count == 0, "セッションの終了");
+  }
+
+  [Fact]
+  public async Task 送ってすぐに切断されても_届いた電文は全て処理する()
+  {
+    await using var server = CreateServer();
+    var handled = new System.Collections.Concurrent.ConcurrentQueue<string>();
+    server.Handle(async (_, frame, token) =>
+    {
+      await Task.Delay(20, token);
+      handled.Enqueue(frame.Text);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using (var link = await ConnectAsync(server))
+    {
+      await link.WriteAsync("A\rB\rC\r");
+    }
+
+    await Wait.UntilAsync(() => handled.Count == 3, "全ての処理");
+    Assert.Equal(["A", "B", "C"], handled);
+  }
+
+  [Fact]
+  public async Task 停止時のキャンセル処理がサーバーを参照しても例外を投げても_全員を切断する()
+  {
+    await using var server = CreateServer();
+    var started = new CountdownEvent(2);
+    server.Handle(async (_, _, token) =>
+    {
+      token.Register(() =>
+      {
+        Assert.True(Task.Run(() => server.Sessions.Count).Wait(Wait.Limit));
+        throw new InvalidOperationException("bug");
+      });
+      started.Signal();
+      await Task.Delay(Timeout.Infinite, token);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var first = await ConnectAsync(server);
+    using var second = await ConnectAsync(server);
+    await first.WriteAsync("A\r");
+    await second.WriteAsync("A\r");
+    await Task.Run(() => started.Wait(Wait.Limit));
+
+    await server.StopAsync().WaitAsync(Wait.Limit);
+
+    Assert.Empty(server.Sessions);
+  }
+
+  [Fact]
+  public async Task 停止の待機をやめても_次の停止で終了を待てる()
+  {
+    await using var server = CreateServer();
+    var started = new TaskCompletionSource();
+    var release = new TaskCompletionSource();
+    server.Handle(async (_, _, _) =>
+    {
+      started.SetResult();
+      await release.Task;
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await link.WriteAsync("A\r");
+    await started.Task.WaitAsync(Wait.Limit);
+    using var cts = new CancellationTokenSource(50);
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => server.StopAsync(cts.Token));
+
+    var second = server.StopAsync();
+    await Task.Delay(50);
+    Assert.False(second.IsCompleted);
+    release.SetResult();
+    await second.WaitAsync(Wait.Limit);
+  }
+}

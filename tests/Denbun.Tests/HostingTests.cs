@@ -1,0 +1,159 @@
+using System.Text;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Denbun.Tests;
+
+public class HostingTests
+{
+  private static IConfigurationSection Section(string json)
+      => new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build().GetSection("Denbun");
+
+  [Fact]
+  public async Task ホストに連動して接続し_照会の処理でDIのサービスを使える()
+  {
+    using var device = new FakeDevice();
+    var builder = Host.CreateApplicationBuilder();
+    builder.Services.AddSingleton<StateStore>();
+    builder.Services.AddDenbun(denbun => denbun
+        .AddClient("switcher", Create.Options(device.Port))
+        .Poll(
+            Request.Create("P").Parse(r => r.Last.Text),
+            TimeSpan.FromSeconds(30),
+            (services, status, _) =>
+            {
+              services.GetRequiredService<StateStore>().Value = status;
+              return Task.CompletedTask;
+            }));
+    using var host = builder.Build();
+
+    await host.StartAsync().WaitAsync(Wait.Limit);
+    using var link = await device.AcceptAsync();
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("1;2\r");
+    await Wait.UntilAsync(() => host.Services.GetRequiredService<StateStore>().Value == "1;2", "照会の結果");
+
+    var registry = host.Services.GetRequiredService<IDenbunClientRegistry>();
+    Assert.Same(registry.GetRequired("switcher"), registry.Clients.Single());
+    Assert.Equal("switcher", registry.Clients[0].Name);
+    Assert.Null(registry.Find("none"));
+    Assert.Throws<KeyNotFoundException>(() => registry.GetRequired("none"));
+
+    await host.StopAsync().WaitAsync(Wait.Limit);
+    Assert.Equal(ConnectionState.Stopped, registry.Clients[0].State);
+    await link.WaitForCloseAsync();
+  }
+
+  [Fact]
+  public async Task 機器が止まっていても_ホストは起動と停止ができる()
+  {
+    int port;
+    using (var device = new FakeDevice())
+    {
+      port = device.Port;
+    }
+
+    var builder = Host.CreateApplicationBuilder();
+    builder.Services.AddDenbun(denbun => denbun.AddClient("a", Create.Options(port)));
+    using var host = builder.Build();
+
+    await host.StartAsync().WaitAsync(Wait.Limit);
+    await host.StopAsync().WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
+  public async Task 自動で開始しない設定にできる()
+  {
+    var builder = Host.CreateApplicationBuilder();
+    builder.Services.AddDenbun(denbun =>
+    {
+      denbun.StartWithHost = false;
+      denbun.AddClient("a", Create.Options(1));
+    });
+    using var host = builder.Build();
+
+    await host.StartAsync().WaitAsync(Wait.Limit);
+
+    Assert.Equal(ConnectionState.Stopped, host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("a").State);
+  }
+
+  [Fact]
+  public void 同期のDisposeでも例外にならない()
+  {
+    var services = new ServiceCollection();
+    services.AddDenbun(denbun => denbun.AddClient("a", Create.Options(1)));
+    var provider = services.BuildServiceProvider();
+    provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a").Start();
+
+    provider.Dispose();
+  }
+
+  [Fact]
+  public void 設定ファイルから読み込める()
+  {
+    var section = Section("""
+        {
+          "Denbun": {
+            "Clients": {
+              "switcher": {
+                "Host": "192.0.2.10",
+                "Port": 10159,
+                "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+                "ResponseTimeout": "00:00:03",
+                "TcpKeepAlive": false
+              },
+              "selector": { "Host": "192.0.2.11", "Port": 1302, "Framing": { "Encoding": "Shift_JIS", "Send": "\r" } }
+            }
+          }
+        }
+        """);
+    var services = new ServiceCollection();
+    services.AddDenbun(denbun =>
+    {
+      denbun.AddFromConfiguration(section);
+      denbun.Client("switcher").OnNotification((_, _, _) => Task.CompletedTask);
+    });
+    using var provider = services.BuildServiceProvider();
+
+    var names = provider.GetRequiredService<IDenbunClientRegistry>().Clients.Select(c => c.Name);
+
+    Assert.Equal(["selector", "switcher"], names.Order());
+    var options = ClientOptions.FromConfiguration(section.GetSection("Clients:switcher"));
+    Assert.Equal(TimeSpan.FromSeconds(3), options.ResponseTimeout);
+    Assert.Null(options.TcpKeepAlive);
+    Assert.Equal(10159, options.Port);
+  }
+
+  [Theory]
+  [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r" }, "ResponseTimeOuts": "00:00:03" }""", "ResponseTimeOuts")]
+  [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r" }, "ResponseTimeout": "5" }""", "ResponseTimeout")]
+  [InlineData("""{ "Host": "a", "Port": "x", "Framing": { "Send": "\r" } }""", "Port")]
+  [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Receive": ["\r"] } }""", "Framing:Send")]
+  [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r", "Encoding": "Shift_JISS" } }""", "Framing")]
+  public void 設定の誤りは_場所つきの例外になる(string client, string expected)
+  {
+    var section = Section($$"""{ "Denbun": { "Clients": { "a": {{client}} } } }""").GetSection("Clients:a");
+
+    var exception = Assert.Throws<FormatException>(() => ClientOptions.FromConfiguration(section));
+
+    Assert.Contains(expected, exception.Message);
+  }
+
+  [Fact]
+  public void 名前の重複と設定の誤りは_登録時に分かる()
+  {
+    new ServiceCollection().AddDenbun(denbun =>
+    {
+      denbun.AddClient("a", Create.Options(1));
+      Assert.Throws<ArgumentException>(() => denbun.AddClient("a", Create.Options(1)));
+      Assert.Throws<ArgumentException>(() => denbun.AddClient("b", Create.Options(0)));
+      Assert.Throws<ArgumentException>(() => denbun.Client("c"));
+    });
+  }
+
+  private sealed class StateStore
+  {
+    public volatile string? Value;
+  }
+}

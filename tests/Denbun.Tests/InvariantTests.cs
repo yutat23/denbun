@@ -1,0 +1,308 @@
+using System.Text;
+
+namespace Denbun.Tests;
+
+/// <summary>docs/design.md の「不変条件」。番号は設計書と対応する。</summary>
+public class InvariantTests
+{
+  private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(200);
+
+  [Fact]
+  public async Task 不変条件1_応答を待つ間は_要求も片道送信も定期照会も送られない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+
+    var first = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    var second = client.SendAsync("B");
+    var third = client.RequestAsync("C");
+    using var poll = client.Poll(Request.Create("P").Parse(r => r.Last.Text), TimeSpan.FromSeconds(30), (_, _) => Task.CompletedTask);
+    await link.AssertSilentAsync();
+
+    await link.WriteAsync("a\r");
+    Assert.Equal("a", (await first).Text);
+    Assert.Equal("B", await link.ReadAsync());
+    Assert.Equal("C", await link.ReadAsync());
+    await link.AssertSilentAsync();
+    await link.WriteAsync("c\r");
+    Assert.Equal("c", (await third).Text);
+    await second;
+    Assert.Equal("P", await link.ReadAsync());
+  }
+
+  [Fact]
+  public async Task 不変条件2_複数電文の操作には_他の操作が割り込まない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var request = Request.Create("STATUS");
+
+    var all = Enumerable.Range(0, 50)
+        .SelectMany(i => new Task[] { client.RequestAsync(request.PrecededBy($"SET{i}")), client.SendAsync("X") })
+        .ToArray();
+
+    for (var done = 0; done < all.Length; done++)
+    {
+      var message = await link.ReadAsync();
+      if (message != "X")
+      {
+        Assert.StartsWith("SET", message);
+        Assert.Equal("STATUS", await link.ReadAsync());
+        await link.WriteAsync("ok\r");
+      }
+    }
+
+    await Task.WhenAll(all).WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
+  public async Task 不変条件3_送信前にcancelや期限切れになった操作は_送られない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var first = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+
+    using var cts = new CancellationTokenSource();
+    var cancelled = client.RequestAsync("CANCELLED", cts.Token);
+    var expired = client.RequestAsync(Request.Create("EXPIRED").WithQueueTimeout(Short));
+    cts.Cancel();
+
+    Assert.Equal(DeliveryState.NotSent, (await Assert.ThrowsAsync<DenbunCanceledException>(() => cancelled)).Delivery);
+    Assert.True(cancelled.IsCanceled);
+    var failure = await Create.FailureAsync(expired);
+    Assert.Equal((DenbunFailure.QueueTimeout, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+
+    var last = client.SendAsync("LAST");
+    await link.WriteAsync("a\r");
+    Assert.Equal("a", (await first).Text);
+    Assert.Equal("LAST", await link.ReadAsync());
+    await last;
+  }
+
+  [Fact]
+  public async Task 不変条件4_送信後のcancelは_待機だけを終え_接続と次の操作に影響しない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    using var cts = new CancellationTokenSource();
+
+    var abandoned = client.RequestAsync("A", cts.Token);
+    Assert.Equal("A", await link.ReadAsync());
+    cts.Cancel();
+    var cancellation = await Assert.ThrowsAsync<DenbunCanceledException>(() => abandoned);
+    Assert.Equal((DeliveryState.PossiblySent, cts.Token), (cancellation.Delivery, cancellation.CancellationToken));
+
+    var next = client.RequestAsync("B");
+    await link.AssertSilentAsync();
+    await link.WriteAsync("a\r");
+    Assert.Equal("B", await link.ReadAsync());
+    await link.WriteAsync("b\r");
+
+    Assert.Equal("b", (await next).Text);
+    Assert.Equal(1, client.GetSnapshot().ConnectionCount);
+  }
+
+  [Fact]
+  public async Task 不変条件5_完了条件を満たすまで_次の操作を始めない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("SET", "STATUS").Until(f => f.Text.Contains(';')));
+    var next = client.SendAsync("NEXT");
+    await link.ReadAsync();
+    await link.ReadAsync();
+    await link.WriteAsync("ERROR\r");
+    await link.AssertSilentAsync();
+    await link.WriteAsync("1;2\r");
+
+    var response = await request;
+    Assert.Equal(["ERROR", "1;2"], response.Frames.Select(f => f.Text));
+    Assert.Equal("1;2", response.Last.Text);
+    Assert.Equal("NEXT", await link.ReadAsync());
+    await next;
+  }
+
+  [Fact]
+  public async Task 不変条件6と9_期限切れの後は接続を作り直し_遅れた応答を次に渡さない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o => o.ResponseTimeout = Short);
+    using var old = await device.AcceptAsync();
+
+    var first = client.RequestAsync("A");
+    Assert.Equal("A", await old.ReadAsync());
+    var second = client.RequestAsync(Request.Create("B").WithResponseTimeout(Wait.Limit));
+
+    var failure = await Create.FailureAsync(first);
+    Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
+    try
+    {
+      await old.WriteAsync("late-a\r");
+    }
+    catch (IOException)
+    {
+      // 既に切断されている
+    }
+
+    using var fresh = await device.AcceptAsync();
+    Assert.Equal("B", await fresh.ReadAsync());
+    await fresh.WriteAsync("b\r");
+    Assert.Equal("b", (await second).Last.Text);
+  }
+
+  [Fact]
+  public async Task 不変条件7_送信を始めた操作は_再接続しても送り直さない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    var request = client.RequestAsync("SWITCH");
+    using (var link = await device.AcceptAsync())
+    {
+      Assert.Equal("SWITCH", await link.ReadAsync());
+    }
+
+    var failure = await Create.FailureAsync(request);
+    Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
+    using var next = await device.AcceptAsync();
+    await next.AssertSilentAsync();
+  }
+
+  [Fact]
+  public async Task 不変条件8_待ち期限は_再接続を繰り返しても延びない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var first = await device.AcceptAsync();
+    var blocker = client.RequestAsync("A");
+    await first.ReadAsync();
+
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var waiting = client.RequestAsync(Request.Create("B").WithQueueTimeout(TimeSpan.FromMilliseconds(500)));
+    device.Dispose();
+    first.Dispose();
+
+    var failure = await Create.FailureAsync(waiting);
+    Assert.Equal((DenbunFailure.NotConnected, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+    Assert.InRange(watch.ElapsedMilliseconds, 400, 3000);
+    Assert.NotNull(failure.InnerException);
+    await Create.FailureAsync(blocker);
+  }
+
+  [Fact]
+  public async Task 不変条件9_アイドル中の電文と通知は_応答にならない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(
+        Create.Options(device.Port, o => o.IsNotification = f => f.Text.StartsWith("ALARM")));
+    var notified = System.Threading.Channels.Channel.CreateUnbounded<string>();
+    client.OnNotification((frame, _) => notified.Writer.WriteAsync(frame.Text).AsTask());
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("idle\r");
+    Assert.Equal("idle", await notified.Reader.ReadAsync().AsTask().WaitAsync(Wait.Limit));
+
+    var request = client.RequestAsync("A");
+    await link.ReadAsync();
+    await link.WriteAsync("ALARM 1\ra\rextra\r");
+
+    Assert.Equal("a", (await request).Text);
+    Assert.Equal("ALARM 1", await notified.Reader.ReadAsync().AsTask().WaitAsync(Wait.Limit));
+    Assert.Equal("extra", await notified.Reader.ReadAsync().AsTask().WaitAsync(Wait.Limit));
+  }
+
+  [Fact]
+  public async Task 不変条件10_停止_切断_期限切れ_cancelを区別できる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var running = client.RequestAsync("A");
+    await link.ReadAsync();
+    var queued = client.RequestAsync("B");
+
+    await client.StopAsync().WaitAsync(Wait.Limit);
+
+    var runningFailure = await Create.FailureAsync(running);
+    Assert.Equal((DenbunFailure.Stopped, DeliveryState.PossiblySent), (runningFailure.Reason, runningFailure.Delivery));
+    var queuedFailure = await Create.FailureAsync(queued);
+    Assert.Equal((DenbunFailure.Stopped, DeliveryState.NotSent), (queuedFailure.Reason, queuedFailure.Delivery));
+    var lateFailure = await Create.FailureAsync(client.RequestAsync("C"));
+    Assert.Equal(DenbunFailure.Stopped, lateFailure.Reason);
+  }
+
+  [Fact]
+  public async Task 不変条件3_開始とcancelが競合しても_未送信と報告した操作は送られない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var notSent = new HashSet<string>();
+    var random = new Random(1);
+
+    for (var i = 0; i < 500; i++)
+    {
+      using var cts = new CancellationTokenSource();
+      var send = client.SendAsync($"C{i}", cts.Token);
+      var cancel = Task.Run(() =>
+      {
+        Thread.SpinWait(random.Next(300));
+        cts.Cancel();
+      });
+      try
+      {
+        await send;
+      }
+      catch (DenbunCanceledException ex) when (ex.Delivery == DeliveryState.NotSent)
+      {
+        notSent.Add($"C{i}");
+      }
+      catch (DenbunCanceledException)
+      {
+      }
+
+      await cancel;
+    }
+
+    await client.SendAsync("END");
+    while (await link.ReadAsync() is var message && message != "END")
+    {
+      Assert.DoesNotContain(message, notSent);
+    }
+  }
+
+  [Fact]
+  public async Task 不変条件9_応答と一緒に届いた余分な電文は_次の操作の応答にならない()
+  {
+    using var device = new FakeDevice();
+    // 判定に時間がかかる間に、次の操作が始まるようにする
+    await using var client = Create.Started(device.Port, o => o.IsNotification = f =>
+    {
+      if (f.Text == "extra")
+      {
+        Thread.Sleep(100);
+      }
+
+      return false;
+    });
+    using var link = await device.AcceptAsync();
+    var first = client.RequestAsync("A");
+    var second = client.RequestAsync("B");
+    await link.ReadAsync();
+
+    await link.WriteAsync("a\rextra\r");
+
+    Assert.Equal("a", (await first).Text);
+    Assert.Equal("B", await link.ReadAsync());
+    await link.WriteAsync("b\r");
+    Assert.Equal("b", (await second).Text);
+  }
+}
