@@ -41,6 +41,9 @@ internal sealed record Entry
 
   public bool Ignored { get; init; }
 
+  /// <summary>機器からの要求。</summary>
+  public bool Request { get; init; }
+
   public string? Error { get; init; }
 
   public string? Incomplete { get; init; }

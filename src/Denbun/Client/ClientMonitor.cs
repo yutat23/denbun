@@ -171,16 +171,46 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  public void Sent(IReadOnlyList<string> messages)
+  public void Sent(IReadOnlyList<string> messages) => Sent(messages.Count);
+
+  public void Sent(int count)
   {
     lock (_gate)
     {
-      _sent += messages.Count;
+      _sent += count;
     }
   }
 
-  public void Received(Frame frame, Operation? operation, bool isIgnored)
+  /// <param name="text">ログに書く形。</param>
+  /// <param name="data">送るバイト列。</param>
+  public void SendingReply(string text, byte[] data)
   {
+    if (logger.IsEnabled(MessageLevel))
+    {
+      logger.Log(MessageLevel, "{Name}: 送信(要求への返信) {Message}", options.Name, ControlText.Escape(text));
+    }
+
+    if (trace.IsEnabled)
+    {
+      trace.Publish(new TraceEventArgs(TraceKind.Sending) { Messages = [text], Data = data });
+    }
+  }
+
+  public void RequestNotHandled(Frame frame)
+      => logger.LogWarning(
+          "{Name}: 機器からの要求に返信できません。OnRequest で処理を設定してください: {Message}",
+          options.Name, ControlText.Escape(frame.ToString()));
+
+  public void RequestFailed(Frame frame, Exception exception)
+      => logger.LogError(
+          exception, "{Name}: 機器からの要求の処理が失敗しました: {Message}", options.Name, ControlText.Escape(frame.ToString()));
+
+  /// <param name="frame">受信した電文。</param>
+  /// <param name="operation">応答とした操作。応答でなければ null。</param>
+  /// <param name="kind">分類。</param>
+  public void Received(Frame frame, Operation? operation, FrameKind kind)
+  {
+    var isIgnored = kind == FrameKind.Ignore;
     lock (_gate)
     {
       _received++;
@@ -193,7 +223,9 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       logger.Log(
           level,
           "{Name}: 受信({Kind}) {Message}",
-          options.Name, isIgnored ? "無視" : operation is null ? "通知" : "応答", ControlText.Escape(frame.ToString()));
+          options.Name,
+          kind switch { FrameKind.Ignore => "無視", FrameKind.Request => "要求", _ => operation is null ? "通知" : "応答" },
+          ControlText.Escape(frame.ToString()));
     }
 
     if (trace.IsEnabled)
@@ -202,6 +234,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       {
         Frame = frame,
         IsIgnored = isIgnored,
+        IsRequest = kind == FrameKind.Request,
         OperationId = operation?.Id,
         IsPoll = operation?.IsPoll ?? false,
       });

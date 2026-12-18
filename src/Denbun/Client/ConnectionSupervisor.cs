@@ -9,6 +9,7 @@ internal sealed class ConnectionSupervisor
   private readonly ClientMonitor _monitor;
   private readonly Action<ConnectionStateChangedEventArgs> _onStateChanged;
   private readonly Action<Frame> _onNotification;
+  private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly CancellationTokenSource _stopping = new();
 
   private TaskCompletionSource<Connection> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -20,12 +21,14 @@ internal sealed class ConnectionSupervisor
       ClientMonitor monitor,
       Action<ConnectionStateChangedEventArgs> onStateChanged,
       Action<Frame> onNotification,
+      Func<Func<Frame, CancellationToken, Task<Reply>>?> getRequestHandler,
       Task previous)
   {
     _options = options;
     _monitor = monitor;
     _onStateChanged = onStateChanged;
     _onNotification = onNotification;
+    _getRequestHandler = getRequestHandler;
     Queue = new OperationQueue(options.MaxQueuedOperations, operation => _monitor.Failed(operation, OperationQueue.Stopped()));
     Stopping = _stopping.Token;
     if (previous.IsCompleted)
@@ -138,7 +141,7 @@ internal sealed class ConnectionSupervisor
 
   private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect)
   {
-    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, suspect);
+    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, _getRequestHandler, suspect);
     ChangeState(ConnectionState.Connected);
     _connected.TrySetResult(connection);
 

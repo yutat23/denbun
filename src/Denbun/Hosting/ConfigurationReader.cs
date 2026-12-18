@@ -23,6 +23,7 @@ internal static class ConfigurationReader
         case "CONNECTTIMEOUT": options.ConnectTimeout = ReadTime(item); break;
         case "QUEUETIMEOUT": options.QueueTimeout = ReadTime(item); break;
         case "RESPONSETIMEOUT": options.ResponseTimeout = ReadTime(item); break;
+        case "SENDINTERVAL": options.SendInterval = ReadTime(item); break;
         case "RECONNECTINITIALDELAY": options.ReconnectInitialDelay = ReadTime(item); break;
         case "RECONNECTMAXDELAY": options.ReconnectMaxDelay = ReadTime(item); break;
         case "MAXQUEUEDOPERATIONS": options.MaxQueuedOperations = ReadInt(item); break;

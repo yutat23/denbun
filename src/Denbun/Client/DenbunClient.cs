@@ -24,6 +24,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   private readonly object _gate = new();
   private volatile ConnectionSupervisor? _supervisor;
   private volatile Func<Frame, CancellationToken, Task>? _notificationHandler;
+  private volatile Func<Frame, CancellationToken, Task<Reply>>? _requestHandler;
   private Task? _disposing;
 
   /// <summary>クライアントを作る。接続は <see cref="Start"/> を呼ぶまで始めない。</summary>
@@ -96,7 +97,12 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       }
 
       _supervisor = new ConnectionSupervisor(
-          _options, _monitor, _stateChanges.Post, _notifications.Post, _supervisor?.Running ?? Task.CompletedTask);
+          _options,
+          _monitor,
+          _stateChanges.Post,
+          _notifications.Post,
+          () => _requestHandler,
+          _supervisor?.Running ?? Task.CompletedTask);
       foreach (var poller in _pollers)
       {
         Run(poller, _supervisor);
@@ -241,6 +247,25 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// </remarks>
   public void OnNotification(Func<Frame, CancellationToken, Task> handler)
       => _notificationHandler = handler ?? throw new ArgumentNullException(nameof(handler));
+
+  /// <summary>
+  /// 機器からの要求に返信する処理を設定する。<see cref="ClientOptions.Classify"/> が <see cref="FrameKind.Request"/> とした電文が渡される。
+  /// 設定できるのは 1 つで、後から設定したものに置き換わる。
+  /// </summary>
+  /// <remarks>
+  /// <para>
+  /// 返信は、要求が届いた接続にだけ送る。処理の間に接続が切れていれば捨て、新しい接続には送らない。
+  /// 操作の列には並ばず、応答を待っている操作があっても送る。機器が返信を待つ間に、こちらが応答を待って止まらないようにするため。
+  /// </para>
+  /// <para>
+  /// 要求は、接続ごとに届いた順に 1 件ずつ渡す。処理を待つ要求が 100 件たまると、接続を作り直す。
+  /// この中で、他の操作の完了を待たないこと。その操作が、この返信を待つ機器の応答を待っていることがある。
+  /// <see cref="CancellationToken"/> は、接続が終わるとキャンセルされる。
+  /// </para>
+  /// </remarks>
+  /// <param name="handler">返信を返す。返信しない場合は <see cref="Reply.None"/>。</param>
+  public void OnRequest(Func<Frame, CancellationToken, Task<Reply>> handler)
+      => _requestHandler = handler ?? throw new ArgumentNullException(nameof(handler));
 
   /// <summary>接続状態と統計を取得する。</summary>
   public ConnectionSnapshot GetSnapshot() => _monitor.GetSnapshot(_supervisor?.Queue.Count ?? 0, _notifications.Dropped);

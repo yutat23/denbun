@@ -48,6 +48,17 @@ public sealed class ClientOptions
   /// <summary>1 つの操作で受け取れる電文の数。<see cref="Request.Until"/> の条件が成立しない場合の歯止め。</summary>
   public int MaxResponseFrames { get; set; } = 1000;
 
+  /// <summary>
+  /// 同じ接続で、最後に書き込みを終えた時刻か応答を受け取った時刻の遅い方から、次の電文を書き始めるまでの最小の間隔。
+  /// 続けて送ると取りこぼす機器で使う。既定は 0 で、間隔を空けない。
+  /// </summary>
+  /// <remarks>
+  /// 操作の電文、<see cref="Request.PrecededBy"/> で先に送る電文、機器の要求への返信の、全ての書き込みに適用する。
+  /// 新しい接続の最初の電文と、通知の受信には適用しない。
+  /// 操作を始める前の待ち時間は <see cref="QueueTimeout"/> に含み、操作の途中で待った時間は <see cref="ResponseTimeout"/> に含めない。
+  /// </remarks>
+  public TimeSpan SendInterval { get; set; }
+
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
@@ -100,6 +111,11 @@ public sealed class ClientOptions
     if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)
     {
       throw new ArgumentException($"{nameof(MaxQueuedOperations)} と {nameof(MaxResponseFrames)} は 1 以上にしてください。");
+    }
+
+    if (SendInterval < TimeSpan.Zero || SendInterval > TimeSpan.FromMilliseconds(int.MaxValue))
+    {
+      throw new ArgumentException($"{nameof(SendInterval)} は 0 以上にしてください。");
     }
 
     TcpKeepAlive?.Validate();

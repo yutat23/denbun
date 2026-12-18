@@ -1,0 +1,189 @@
+using System.Collections.Concurrent;
+
+namespace Denbun.Tests;
+
+/// <summary>機器の側から届く要求への返信。型 E(指令システム)を想定する。</summary>
+public class DeviceRequestTests
+{
+  private static DenbunClient Start(FakeDevice device, Action<ClientOptions>? configure = null, ListLogger<DenbunClient>? logger = null)
+  {
+    var client = new DenbunClient(
+        Create.Options(device.Port, o =>
+        {
+          o.Classify = f => f.Text.StartsWith("REQ", StringComparison.Ordinal) ? FrameKind.Request : FrameKind.Response;
+          configure?.Invoke(o);
+        }),
+        logger);
+    return client;
+  }
+
+  [Fact]
+  public async Task 応答を待っている間に届いた要求にも返信し_互いに待ち合わない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    client.OnRequest((f, _) => Task.FromResult(Reply.Text("ACK" + f.Text[3..])));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    // 機器は、こちらの返信を受け取るまで、操作の応答を返さない
+    var request = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("REQ1\r");
+    Assert.Equal("ACK1", await link.ReadAsync());
+    await link.WriteAsync("a\r");
+
+    Assert.Equal("a", (await request).Text);
+  }
+
+  [Fact]
+  public async Task 要求は届いた順に1件ずつ処理する()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    var running = 0;
+    var overlapped = false;
+    client.OnRequest(async (f, _) =>
+    {
+      overlapped |= Interlocked.Increment(ref running) > 1;
+      await Task.Delay(10);
+      Interlocked.Decrement(ref running);
+      return Reply.Text("ACK" + f.Text[3..]);
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync(string.Concat(Enumerable.Range(0, 10).Select(i => $"REQ{i}\r")));
+    for (var i = 0; i < 10; i++)
+    {
+      Assert.Equal($"ACK{i}", await link.ReadAsync());
+    }
+
+    Assert.False(overlapped);
+  }
+
+  [Fact]
+  public async Task 不変条件18_返信は要求が届いた接続にだけ送り_切れていれば捨てる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var release = new SemaphoreSlim(0);
+    client.OnRequest(async (_, _) =>
+    {
+      await release.WaitAsync();
+      return Reply.Text("LATE");
+    });
+    client.Start();
+    using (var old = await device.AcceptAsync())
+    {
+      await old.WriteAsync("REQ\r");
+      await Task.Delay(50);
+    }
+
+    using var fresh = await device.AcceptAsync();
+    await client.WaitForConnectionAsync();
+    release.Release();
+    await fresh.AssertSilentAsync(300);
+
+    var next = client.SendAsync("NEXT");
+    Assert.Equal("NEXT", await fresh.ReadAsync());
+    await next;
+  }
+
+  [Fact]
+  public async Task 返信は先に送る電文の間に入らない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.SendInterval = TimeSpan.FromMilliseconds(200));
+    client.OnRequest((_, _) => Task.FromResult(Reply.Text("ACK")));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("X"));
+    Assert.Equal("X", await link.ReadAsync());
+    await link.WriteAsync("REQ\r");
+    Assert.Equal("P", await link.ReadAsync());
+    Assert.Equal("ACK", await link.ReadAsync());
+    await link.WriteAsync("p\r");
+    await request;
+  }
+
+  [Fact]
+  public async Task 処理されない要求がたまると_接続を作り直す()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var release = new SemaphoreSlim(0);
+    client.OnRequest(async (_, ct) =>
+    {
+      await release.WaitAsync(ct);
+      return Reply.None;
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync(string.Concat(Enumerable.Repeat("REQ\r", Connection.MaxPendingRequests + 2)));
+    await link.WaitForCloseAsync();
+    using var fresh = await device.AcceptAsync();
+    release.Release(1000);
+  }
+
+  [Fact]
+  public async Task 処理を設定していなければ_警告ログに残す()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Start(device, logger: logger);
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("REQ\r");
+    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("OnRequest")), "警告ログ");
+  }
+
+  [Fact]
+  public async Task 処理の例外は記録して_次の要求と操作を続ける()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Start(device, logger: logger);
+    client.OnRequest((f, _) => f.Text == "REQ1" ? throw new InvalidOperationException() : Task.FromResult(Reply.Text("ACK")));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("REQ1\rREQ2\r");
+    Assert.Equal("ACK", await link.ReadAsync());
+    Assert.Contains(logger.Entries, e => e.Message.Contains("要求の処理が失敗"));
+    var request = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("a\r");
+    await request;
+    Assert.Equal(1, client.GetSnapshot().ConnectionCount);
+  }
+
+  [Fact]
+  public async Task 型E_長さつきのバイナリ電文で_機器からの確認要求に返信する()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+    {
+      o.Framing = CustomFramingTests.TypeE;
+      o.Classify = f => f.Payload.Span[2] == 0x01 ? FrameKind.Request : FrameKind.Response;
+    }));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    client.Traced += (_, e) => traces.Enqueue(e);
+    client.OnRequest((f, _) => Task.FromResult(Reply.Raw([0x00, 0x05, 0x81, 0x00, f.Payload.Span[4]])));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Raw([0x00, 0x04, 0x10, 0x00]).Parse(r => r.Last.Payload.Span[3]));
+    Assert.Equal([0x00, 0x04, 0x10, 0x00], await link.ReadBytesAsync(4));
+    await link.WriteBytesAsync([0x00, 0x05, 0x01, 0x00, 0x2A, 0x00]);
+    Assert.Equal([0x00, 0x05, 0x81, 0x00, 0x2A], await link.ReadBytesAsync(5));
+    await link.WriteBytesAsync([0x04, 0x90, 0x07]);
+
+    Assert.Equal(0x07, await request);
+    Assert.Contains(traces, e => e is { Kind: TraceKind.Received, IsRequest: true, OperationId: null });
+    Assert.Contains(traces, e => e is { Kind: TraceKind.Sending, OperationId: null } && e.Messages[0] == "\\x00\\x05\\x81\\x00*");
+  }
+}

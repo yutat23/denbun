@@ -261,7 +261,7 @@ function buildSummary(row) {
   const { entry } = row;
   if (row.type === 'message') {
     const sent = entry.kind === 'sending';
-    const tag = entry.remote ? h('span', { class: 'tag' }, entry.remote) : h('span', { class: 'tag' }, entry.ignored ? '無視' : '通知');
+    const tag = entry.remote ? h('span', { class: 'tag' }, entry.remote) : h('span', { class: 'tag' }, sent ? '要求への返信' : entry.request ? '要求' : entry.ignored ? '無視' : '通知');
     const content = cell(sent ? sentLines([entry]) : receivedLines([entry]));
     content.append(tag);
     // サーバーでは、相手から受信した電文が左、こちらの応答が右になる

@@ -68,6 +68,9 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary><see cref="ClientOptions.Classify"/> が <see cref="FrameKind.Ignore"/> とした電文か。</summary>
   public bool IsIgnored { get; internal set; }
 
+  /// <summary><see cref="ClientOptions.Classify"/> が <see cref="FrameKind.Request"/> とした、機器からの要求か。</summary>
+  public bool IsRequest { get; internal set; }
+
   /// <summary>サーバーの場合に、相手。</summary>
   public Session? Session { get; internal set; }
 

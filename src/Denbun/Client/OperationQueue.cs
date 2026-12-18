@@ -10,6 +10,9 @@ internal enum StartResult
 
   /// <summary>別の接続のための操作だった。もう意味がないので捨てる。</summary>
   Obsolete,
+
+  /// <summary>始められる操作がなかった。</summary>
+  Empty,
 }
 
 /// <summary>
@@ -79,52 +82,61 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     }
   }
 
-  /// <summary>次の操作を始める。接続が終わるまで待ち、終わった場合は false を返す。</summary>
+  /// <summary>操作が並ぶまで待つ。接続が終わった場合は false を返す。</summary>
+  /// <param name="closing">接続が終わったことを伝える。</param>
+  public async Task<bool> WaitForOperationAsync(CancellationToken closing)
+  {
+    Task arrival;
+    lock (_gate)
+    {
+      if (_operations.Count + _polls.Count > 0)
+      {
+        return true;
+      }
+
+      _arrival = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+      arrival = _arrival.Task;
+    }
+
+    return await arrival.CompletesWithinAsync(Timeout.InfiniteTimeSpan, closing).ConfigureAwait(false);
+  }
+
+  /// <summary>先頭の操作を始める。取り下げられたものは飛ばす。</summary>
   /// <param name="tryStart">
   /// 操作を接続に割り当てる。列のロックの中で呼ぶので、取り下げと同時に起きても、どちらか一方だけが成立する。
   /// </param>
-  /// <param name="closing">接続が終わったことを伝える。</param>
-  public async Task<bool> StartNextAsync(Func<Operation, StartResult> tryStart, CancellationToken closing)
+  /// <returns><see cref="StartResult.Started"/>、<see cref="StartResult.ConnectionClosed"/>、<see cref="StartResult.Empty"/> のどれか。</returns>
+  public StartResult TryStartNext(Func<Operation, StartResult> tryStart)
   {
-    while (true)
+    lock (_gate)
     {
-      Task arrival;
-      lock (_gate)
+      while ((_operations.First ?? _polls.First) is { } node)
       {
-        while ((_operations.First ?? _polls.First) is { } node)
+        var operation = node.Value;
+        if (operation.IsWithdrawn)
         {
-          var operation = node.Value;
-          if (operation.IsWithdrawn)
-          {
-            // 期限切れやキャンセルの処理がまだ届いていない。結果はそちらで確定する
-            node.List!.Remove(node);
-            continue;
-          }
-
-          switch (tryStart(operation))
-          {
-            case StartResult.Started:
-              node.List!.Remove(node);
-              operation.IsStarted = true;
-              return true;
-            case StartResult.ConnectionClosed:
-              return false;
-            default:
-              node.List!.Remove(node);
-              operation.Fail(new DenbunException(
-                  DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信する前に接続が切れました。"));
-              continue;
-          }
+          // 期限切れやキャンセルの処理がまだ届いていない。結果はそちらで確定する
+          node.List!.Remove(node);
+          continue;
         }
 
-        _arrival = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        arrival = _arrival.Task;
+        switch (tryStart(operation))
+        {
+          case StartResult.Started:
+            node.List!.Remove(node);
+            operation.IsStarted = true;
+            return StartResult.Started;
+          case StartResult.ConnectionClosed:
+            return StartResult.ConnectionClosed;
+          default:
+            node.List!.Remove(node);
+            operation.Fail(new DenbunException(
+                DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信する前に接続が切れました。"));
+            continue;
+        }
       }
 
-      if (!await arrival.CompletesWithinAsync(Timeout.InfiniteTimeSpan, closing).ConfigureAwait(false))
-      {
-        return false;
-      }
+      return StartResult.Empty;
     }
   }
 

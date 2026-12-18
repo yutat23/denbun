@@ -234,13 +234,11 @@ public class InvariantTests
     await Task.Delay(50);
     var started = new List<string>();
 
-    Assert.True(await queue.StartNextAsync(
-        operation =>
-        {
-          started.AddRange(operation.Messages);
-          return StartResult.Started;
-        },
-        CancellationToken.None));
+    Assert.Equal(StartResult.Started, queue.TryStartNext(operation =>
+    {
+      started.AddRange(operation.Messages);
+      return StartResult.Started;
+    }));
 
     Assert.Equal(["VALID"], started);
   }

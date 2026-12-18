@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 
 namespace Denbun;
 
@@ -45,12 +46,19 @@ internal sealed class Connection
   private readonly OperationQueue _queue;
   private readonly ClientMonitor _monitor;
   private readonly Action<Frame> _onNotification;
+  private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
   private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
 
   private readonly CancellationTokenSource _closing = new();
   private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+  // 書き込みは全てここを通し、1 つずつ行う。操作の電文の間に、要求への返信が入らない
+  private readonly SemaphoreSlim _writing = new(1, 1);
+
+  // 機器からの要求。届いた順に 1 件ずつ処理する
+  private readonly Channel<Frame> _requests = Channel.CreateBounded<Frame>(new BoundedChannelOptions(MaxPendingRequests) { SingleReader = true });
 
   // 以下を守る。応答の到着、期限切れ、切断のどれが先かは、ここだけで決まる
   private readonly object _gate = new();
@@ -60,11 +68,18 @@ internal sealed class Connection
   private OperationSignature? _culprit;
   private bool _hasRecovered;
 
+  // 最後に書き込みを終えた時刻か、応答を受け取った時刻の遅い方(_age で測る)。まだなければ null
+  private TimeSpan? _lastActivity;
+
+  /// <summary>処理を待てる、機器からの要求の数。超えたら接続を作り直す。</summary>
+  public const int MaxPendingRequests = 100;
+
   /// <param name="wire">つながったソケット。</param>
   /// <param name="options">設定。</param>
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
   /// <param name="onNotification">応答ではない電文の渡し先。</param>
+  /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
   public Connection(
       Wire wire,
@@ -72,6 +87,7 @@ internal sealed class Connection
       OperationQueue queue,
       ClientMonitor monitor,
       Action<Frame> onNotification,
+      Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
       OperationSignature? suspect = null)
   {
     _wire = wire;
@@ -79,6 +95,7 @@ internal sealed class Connection
     _queue = queue;
     _monitor = monitor;
     _onNotification = onNotification;
+    _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
     _decoder = options.Framing!.CreateDecoder();
   }
@@ -89,10 +106,14 @@ internal sealed class Connection
   /// <summary>接続が終わるまで操作を実行し、どう終わったかを返す。</summary>
   public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken)
   {
+    // 利用側の処理が戻らなくても、接続の終わりを待たせないよう、要求の処理は待たない
+    Task.Run(ProcessRequestsAsync, CancellationToken.None).Forget();
     using (stoppingToken.Register(() => Close(new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。"))))
     {
       await Task.WhenAll(Task.Run(ReceiveAsync, CancellationToken.None), ExecuteOperationsAsync()).ConfigureAwait(false);
     }
+
+    _requests.Writer.TryComplete();
 
     lock (_gate)
     {
@@ -108,9 +129,117 @@ internal sealed class Connection
 
   private async Task ExecuteOperationsAsync()
   {
-    while (await _queue.StartNextAsync(TryStart, _closing.Token).ConfigureAwait(false))
+    while (await _queue.WaitForOperationAsync(_closing.Token).ConfigureAwait(false))
     {
-      await ExecuteAsync(_current!).ConfigureAwait(false);
+      // 間隔を待ち終えてから、列の先頭を取り出す。待っている間の取り下げは、送っていないことになる
+      if (await AcquireWriterAsync().ConfigureAwait(false) is null)
+      {
+        return;
+      }
+
+      // 始めた場合、書き込みの権利は、操作の電文を書き終えたときに返す
+      switch (_queue.TryStartNext(TryStart))
+      {
+        case StartResult.Started:
+          await ExecuteAsync(_current!).ConfigureAwait(false);
+          break;
+        case StartResult.ConnectionClosed:
+          _writing.Release();
+          return;
+        default:
+          _writing.Release();
+          break;
+      }
+    }
+  }
+
+  /// <summary>書き込みの権利を得て、送信の間隔を空ける。</summary>
+  /// <returns>間隔として待った時間。接続が終わった場合は null で、権利は持たない。</returns>
+  private async Task<TimeSpan?> AcquireWriterAsync()
+  {
+    try
+    {
+      await _writing.WaitAsync(_closing.Token).ConfigureAwait(false);
+    }
+    catch (OperationCanceledException)
+    {
+      return null;
+    }
+
+    try
+    {
+      return await WaitForIntervalAsync().ConfigureAwait(false);
+    }
+    catch (OperationCanceledException)
+    {
+      _writing.Release();
+      return null;
+    }
+  }
+
+  /// <summary>最後の書き込みか応答から、<see cref="ClientOptions.SendInterval"/> が過ぎるまで待つ。</summary>
+  /// <returns>待った時間。</returns>
+  private async Task<TimeSpan> WaitForIntervalAsync()
+  {
+    var waited = TimeSpan.Zero;
+    while (true)
+    {
+      TimeSpan remaining;
+      lock (_gate)
+      {
+        // 新しい接続の最初の電文は待たない
+        remaining = _lastActivity is { } last ? last + _options.SendInterval - _age.Elapsed : TimeSpan.Zero;
+      }
+
+      if (remaining <= TimeSpan.Zero)
+      {
+        return waited;
+      }
+
+      // 待っている間に応答が届くと、さらに延びる
+      var started = _age.Elapsed;
+      await Task.Delay(remaining, _closing.Token).ConfigureAwait(false);
+      waited += _age.Elapsed - started;
+    }
+  }
+
+  /// <summary>書き込みを終えたか、応答を受け取った。ロックの中で呼ぶ。</summary>
+  private void Touch() => _lastActivity = _age.Elapsed;
+
+  /// <summary>
+  /// 操作の電文を順に書き込み、書き込みの権利を返す。間隔があれば電文ごとに分け、間に間隔を空ける。
+  /// 最後の電文を書き始める時点を記録し、それより前に届いた応答では操作を完了させない。
+  /// </summary>
+  private async Task WriteOperationAsync(Exchange exchange)
+  {
+    try
+    {
+      var parts = _options.SendInterval > TimeSpan.Zero ? exchange.Operation.Parts : [exchange.Operation.Data];
+      for (var i = 0; i < parts.Count; i++)
+      {
+        if (i > 0)
+        {
+          exchange.AddWaited(await WaitForIntervalAsync().ConfigureAwait(false));
+        }
+
+        if (i == parts.Count - 1)
+        {
+          lock (_gate)
+          {
+            exchange.IsLastMessageStarted = true;
+          }
+        }
+
+        await _wire.WriteAsync(parts[i]).ConfigureAwait(false);
+        lock (_gate)
+        {
+          Touch();
+        }
+      }
+    }
+    finally
+    {
+      _writing.Release();
     }
   }
 
@@ -134,7 +263,7 @@ internal sealed class Connection
       }
 
       _current = new Exchange(operation);
-      _current.Write = _wire.WriteAsync(operation.Data);
+      _current.Write = WriteOperationAsync(_current);
       return StartResult.Started;
     }
   }
@@ -148,19 +277,19 @@ internal sealed class Connection
 
     var isExpired = false;
     var transfer = operation.ExpectsResponse ? WaitForBothAsync(write, exchange.Answered.Task) : write;
-    var isEnded = await Task.WhenAny(transfer, Closed).CompletesWithinAsync(operation.ResponseTimeout).ConfigureAwait(false);
+    var isEnded = await WaitWithinTimeoutAsync(exchange, transfer).ConfigureAwait(false);
 
     // 期限の直後に相手が切断すると、切断の方が先に見つかることがある。期限切れを見落とさないよう、経過時間でも確かめる
-    if (!isEnded || exchange.Elapsed >= operation.ResponseTimeout)
+    if (!isEnded || exchange.ActiveTime >= operation.ResponseTimeout)
     {
       isExpired = Expire(exchange, new CloseReason(
           DenbunFailure.ResponseTimeout,
           $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"));
     }
 
-    if (write.IsFaulted)
+    if (write.IsFaulted || write.IsCanceled)
     {
-      Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception!.InnerException));
+      Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception?.InnerException));
     }
 
     // まだ書き込みが終わっていないのは、接続を閉じた場合だけ。閉じたので、書き込みはすぐに終わる
@@ -264,6 +393,28 @@ internal sealed class Connection
     operation.Fail(exception);
   }
 
+  /// <summary>
+  /// 期限まで、操作が終わるか接続が終わるのを待つ。間隔として待った時間は、期限に含めない。
+  /// </summary>
+  /// <returns>期限内に終わったか。</returns>
+  private async Task<bool> WaitWithinTimeoutAsync(Exchange exchange, Task transfer)
+  {
+    var ended = Task.WhenAny(transfer, Closed);
+    while (true)
+    {
+      var remaining = exchange.Operation.ResponseTimeout - exchange.ActiveTime;
+      if (remaining <= TimeSpan.Zero)
+      {
+        return ended.IsCompleted;
+      }
+
+      if (await ended.CompletesWithinAsync(remaining).ConfigureAwait(false))
+      {
+        return true;
+      }
+    }
+  }
+
   private static async Task WaitForBothAsync(Task write, Task answered)
   {
     await write.ConfigureAwait(false);
@@ -352,13 +503,21 @@ internal sealed class Connection
   private void Dispatch(Frame frame, Exchange? exchange)
   {
     var kind = _options.Classify is { } classify ? Invoke(classify, frame, nameof(ClientOptions.Classify)) : FrameKind.Response;
-    if (kind is not (FrameKind.Response or FrameKind.Notification or FrameKind.Ignore))
+    if (kind is not (FrameKind.Response or FrameKind.Notification or FrameKind.Request or FrameKind.Ignore))
     {
       throw new DispatchException($"{nameof(ClientOptions.Classify)} が未知の値を返しました: {kind}");
     }
 
     var isResponse = kind == FrameKind.Response && exchange is { Operation.ExpectsResponse: true, IsAnswered: false };
+    bool canComplete;
+    lock (_gate)
+    {
+      // 先に送った電文への応答だけで、最後の電文の応答を待たずに終わらないようにする
+      canComplete = exchange is { IsLastMessageStarted: true };
+    }
+
     var isLast = isResponse
+        && canComplete
         && (exchange!.Operation.IsComplete is not { } isComplete || Invoke(isComplete, frame, nameof(Request.Until), exchange));
     lock (_gate)
     {
@@ -370,6 +529,7 @@ internal sealed class Connection
 
       if (isResponse)
       {
+        Touch();
         exchange!.Frames.Add(frame);
         exchange.IsAnswered = isLast;
         if (isLast)
@@ -379,13 +539,20 @@ internal sealed class Connection
       }
     }
 
-    _monitor.Received(frame, isResponse ? exchange!.Operation : null, isIgnored: kind == FrameKind.Ignore);
+    _monitor.Received(frame, isResponse ? exchange!.Operation : null, isResponse ? FrameKind.Response : kind);
     if (kind == FrameKind.Ignore)
     {
       return;
     }
 
-    if (!isResponse)
+    if (kind == FrameKind.Request)
+    {
+      if (!_requests.Writer.TryWrite(frame))
+      {
+        throw new DispatchException($"機器からの要求が、処理されないまま {MaxPendingRequests} 件たまりました。");
+      }
+    }
+    else if (!isResponse)
     {
       _onNotification(frame);
     }
@@ -393,6 +560,94 @@ internal sealed class Connection
     {
       throw new DispatchException(
           $"応答が上限の {_options.MaxResponseFrames} 件に達しても、完了条件を満たしませんでした。", cause: exchange);
+    }
+  }
+
+  /// <summary>機器からの要求を、届いた順に 1 件ずつ処理し、届いた接続にだけ返信する。</summary>
+  private async Task ProcessRequestsAsync()
+  {
+    while (await _requests.Reader.WaitToReadAsync().ConfigureAwait(false))
+    {
+      while (_requests.Reader.TryRead(out var frame))
+      {
+        if (_closing.IsCancellationRequested)
+        {
+          // 新しい接続に、前の接続の要求への返信を送らない
+          continue;
+        }
+
+        if (_getRequestHandler() is not { } handler)
+        {
+          _monitor.RequestNotHandled(frame);
+          continue;
+        }
+
+        try
+        {
+          var reply = await handler(frame, _closing.Token).ConfigureAwait(false);
+          if (reply is { IsNone: false })
+          {
+            var (data, text) = reply.Encode(_options.Framing!);
+            await SendReplyAsync(data, text).ConfigureAwait(false);
+          }
+        }
+        catch (OperationCanceledException) when (_closing.IsCancellationRequested)
+        {
+          // 接続が終わった
+        }
+        catch (Exception ex)
+        {
+          // 1 件の失敗で、他の要求や操作を巻き込まない
+          _monitor.RequestFailed(frame, ex);
+        }
+      }
+    }
+  }
+
+  /// <summary>要求への返信を書き込む。操作と同じく、送信の間隔を守り、操作の電文の間には入らない。</summary>
+  private async Task SendReplyAsync(byte[] data, string text)
+  {
+    if (await AcquireWriterAsync().ConfigureAwait(false) is null)
+    {
+      return;
+    }
+
+    try
+    {
+      lock (_gate)
+      {
+        if (_reason is not null)
+        {
+          return;
+        }
+      }
+
+      _monitor.SendingReply(text, data);
+      var write = _wire.WriteAsync(data);
+      if (!await write.CompletesWithinAsync(_options.ResponseTimeout).ConfigureAwait(false))
+      {
+        write.Forget();
+        Close(new CloseReason(
+            DenbunFailure.ResponseTimeout, $"{_options.ResponseTimeout.TotalSeconds:0.###} 秒以内に、機器の要求への返信を書き込めませんでした。"));
+        return;
+      }
+
+      if (!await SucceedsAsync(write).ConfigureAwait(false))
+      {
+        Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception?.InnerException));
+        return;
+      }
+
+      lock (_gate)
+      {
+        Touch();
+      }
+
+      _monitor.Sent(1);
+    }
+    finally
+    {
+      _writing.Release();
     }
   }
 
@@ -494,6 +749,17 @@ internal sealed class Connection
     public Stopwatch Stopwatch { get; } = Stopwatch.StartNew();
 
     public TimeSpan Elapsed => Stopwatch.Elapsed;
+
+    /// <summary>送信を始めてからの時間から、電文の間で間隔として待った時間を除いたもの。期限と比べる。</summary>
+    public TimeSpan ActiveTime => _running.Elapsed - TimeSpan.FromTicks(Interlocked.Read(ref _waitedTicks));
+
+    /// <summary>最後の電文を書き始めたか。ロックの中で読み書きする。</summary>
+    public bool IsLastMessageStarted { get; set; }
+
+    private readonly Stopwatch _running = Stopwatch.StartNew();
+    private long _waitedTicks;
+
+    public void AddWaited(TimeSpan waited) => Interlocked.Add(ref _waitedTicks, waited.Ticks);
 
     public List<Frame> Frames { get; } = [];
 

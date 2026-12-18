@@ -1,0 +1,189 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+
+namespace Denbun.Tests;
+
+/// <summary>続けて送ると取りこぼす機器のための、送信の間隔。</summary>
+public class SendIntervalTests
+{
+  private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(200);
+
+  // タイマーの粒度で、待ち時間がわずかに短く測られることがある
+  private static readonly TimeSpan AtLeast = Interval - TimeSpan.FromMilliseconds(20);
+
+  private static DenbunClient Start(FakeDevice device, Action<ClientOptions>? configure = null)
+      => Create.Started(device.Port, o =>
+      {
+        o.SendInterval = Interval;
+        configure?.Invoke(o);
+      });
+
+  [Fact]
+  public async Task 応答を受け取ってから_間隔を空けて次を送る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var link = await device.AcceptAsync();
+    var watch = Stopwatch.StartNew();
+
+    var first = client.RequestAsync("A");
+    var second = client.SendAsync("B");
+    Assert.Equal("A", await link.ReadAsync());
+    Assert.InRange(watch.Elapsed, TimeSpan.Zero, Interval);
+    await Task.Delay(100);
+    await link.WriteAsync("a\r");
+    var answered = watch.Elapsed;
+    Assert.Equal("B", await link.ReadAsync());
+
+    Assert.InRange(watch.Elapsed - answered, AtLeast, TimeSpan.FromSeconds(5));
+    await first;
+    await second;
+  }
+
+  [Fact]
+  public async Task 先に送る電文の間も空け_その間に届いた応答では完了しない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var link = await device.AcceptAsync();
+    var watch = Stopwatch.StartNew();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("X1=9"));
+    Assert.Equal("X1=9", await link.ReadAsync());
+    var firstAt = watch.Elapsed;
+
+    // 先に送った切替への異常応答。照会の応答ではない
+    await link.WriteAsync("!\r");
+    Assert.Equal("P", await link.ReadAsync());
+    Assert.InRange(watch.Elapsed - firstAt, AtLeast, TimeSpan.FromSeconds(5));
+    Assert.False(request.IsCompleted);
+    await link.WriteAsync("1;2\r");
+
+    Assert.Equal(["!", "1;2"], (await request).Frames.Select(f => f.Text));
+  }
+
+  [Fact]
+  public async Task 電文の間で待った時間は_応答の期限に含めない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("A", "B").WithResponseTimeout(TimeSpan.FromMilliseconds(300)));
+    foreach (var expected in new[] { "A", "B", "P" })
+    {
+      Assert.Equal(expected, await link.ReadAsync());
+    }
+
+    await link.WriteAsync("ok\r");
+    Assert.Equal("ok", (await request).Last.Text);
+  }
+
+  [Fact]
+  public async Task 間隔を待っている間のキャンセルは_送っていないことになる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.SendInterval = TimeSpan.FromSeconds(1));
+    using var link = await device.AcceptAsync();
+    await client.SendAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    using var cts = new CancellationTokenSource();
+
+    var canceled = client.SendAsync("B", cts.Token);
+    await Task.Delay(100);
+    cts.Cancel();
+
+    Assert.Equal(DeliveryState.NotSent, (await Assert.ThrowsAsync<DenbunCanceledException>(() => canceled)).Delivery);
+    var next = client.SendAsync("C");
+    Assert.Equal("C", await link.ReadAsync());
+    await next;
+  }
+
+  [Fact]
+  public async Task 待っている間も_定期照会より通常の操作を先に送る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var link = await device.AcceptAsync();
+    await client.SendAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+
+    using var poll = client.Poll(Request.Create("P").Parse(r => r.Last.Text), TimeSpan.FromSeconds(30), (_, _) => Task.CompletedTask);
+    var send = client.SendAsync("B");
+    Assert.Equal("B", await link.ReadAsync());
+    Assert.Equal("P", await link.ReadAsync());
+    await send;
+  }
+
+  [Fact]
+  public async Task 通知を受け取っても_間隔は延びない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.Classify = f => f.Text == "N" ? FrameKind.Notification : FrameKind.Response);
+    using var link = await device.AcceptAsync();
+    await client.SendAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    using var stop = new CancellationTokenSource();
+    var notifying = Task.Run(async () =>
+    {
+      while (!stop.IsCancellationRequested)
+      {
+        await link.WriteAsync("N\r");
+        await Task.Delay(20);
+      }
+    });
+
+    var send = client.SendAsync("B");
+    Assert.Equal("B", await link.ReadAsync());
+    await send;
+    stop.Cancel();
+    await notifying;
+  }
+
+  [Fact]
+  public async Task 新しい接続の最初の電文は_待たずに送る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.SendInterval = TimeSpan.FromSeconds(10));
+    using (var link = await device.AcceptAsync())
+    {
+      await client.SendAsync("A");
+      Assert.Equal("A", await link.ReadAsync());
+    }
+
+    using var fresh = await device.AcceptAsync();
+    var watch = Stopwatch.StartNew();
+    await client.SendAsync("B");
+    Assert.Equal("B", await fresh.ReadAsync());
+    Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+  }
+
+  [Fact]
+  public async Task 不変条件17_要求への返信も_同じ間隔を守る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.Classify = f => f.Text == "REQ" ? FrameKind.Request : FrameKind.Response);
+    client.OnRequest((_, _) => Task.FromResult(Reply.Text("ACK")));
+    using var link = await device.AcceptAsync();
+    var watch = Stopwatch.StartNew();
+
+    var request = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    var sentAt = watch.Elapsed;
+    await link.WriteAsync("REQ\r");
+    Assert.Equal("ACK", await link.ReadAsync());
+    var repliedAt = watch.Elapsed;
+    await link.WriteAsync("a\r");
+    await request;
+
+    var next = client.SendAsync("B");
+    Assert.Equal("B", await link.ReadAsync());
+    Assert.InRange(repliedAt - sentAt, AtLeast, TimeSpan.FromSeconds(5));
+    Assert.InRange(watch.Elapsed - repliedAt, AtLeast, TimeSpan.FromSeconds(5));
+    await next;
+  }
+
+  [Fact]
+  public void 負の間隔は設定の誤り()
+      => Assert.Throws<ArgumentException>(() => new DenbunClient(Create.Options(1, o => o.SendInterval = TimeSpan.FromSeconds(-1))));
+}

@@ -9,6 +9,11 @@ public enum FrameKind
   /// <summary>機器が自発的に送った通知。<see cref="DenbunClient.OnNotification"/> に渡す。</summary>
   Notification,
 
+  /// <summary>
+  /// 機器からの要求。<see cref="DenbunClient.OnRequest"/> に渡し、その返信を、要求が届いた接続にだけ送る。
+  /// </summary>
+  Request,
+
   /// <summary>意味のない電文。記録だけして捨てる。</summary>
   Ignore,
 }

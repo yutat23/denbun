@@ -185,6 +185,71 @@ client.Start();
 
 通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。
 
+### 長さで区切る電文とバイナリの電文
+
+終端ではなく長さで区切る機器では、届いている分から先頭の電文の全長を返す関数を渡します。まだ分からなければ `null` を返します。
+
+```csharp
+// 4 バイト目が本文の長さで、前後に合わせて 5 バイト付く機器
+var framing = Framing.Custom(data => data.Length < 4 ? null : data[3] + 5);
+
+// STX…ETX の後に検査値が 2 バイト付く機器
+var framing = Framing.Custom(data => data.IndexOf((byte)0x03) is > 0 and var end ? end + 3 : null);
+```
+
+分割や結合、バッファ、上限の管理は denbun が行います。長さが不正なら例外を投げてください。接続を作り直します。
+切り出した電文は、ヘッダーや検査値も含めて `frame.Payload` に入ります。`frame.Terminator` は空文字です。
+
+送るときは、組み立てたバイト列を渡します。終端は付かず、そのまま送ります。
+
+```csharp
+static readonly Request<byte> GetPower = Request
+    .Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
+    .Parse(response => response.Last.Payload.Span[4]);
+
+await client.SendRawAsync(data, cancellationToken);
+```
+
+先に送る電文は `PrecededByRaw` で、サーバーの返信は `Reply.Raw(byte[])` で渡します。`Framing.Custom` で文字列を送ろうとすると `ArgumentException` になります。
+検査値の確かめは、`Classify` に書くと全ての電文に効きます。例外を投げれば、接続を作り直します。
+
+### 送信の間隔
+
+続けて送ると取りこぼす機器では、`SendInterval` を設定します。最後に書き込みを終えたか応答を受け取ってから、次の電文を書き始めるまで、この時間を空けます。
+
+```csharp
+var options = new ClientOptions
+{
+    Host = "192.0.2.20",
+    Port = 5000,
+    Framing = framing,
+    SendInterval = TimeSpan.FromMilliseconds(600),
+};
+```
+
+- 要求、片道送信、`PrecededBy` の電文の間、機器の要求への返信の、全ての書き込みに適用します。新しい接続の最初の電文には適用しません。
+- 要求を始める前に待った時間は `QueueTimeout` に含み、`PrecededBy` の電文の間で待った時間は `ResponseTimeout` に含めません。
+- `PrecededBy` を使う場合、最後の電文を書き始める前に届いた応答は `response.Frames` に残りますが、それで要求は終わりません。
+
+### 機器からの要求に返信する
+
+機器の側から要求が届き、返信を求める機器では、`Classify` で `FrameKind.Request` に分け、`OnRequest` で返信を返します。
+
+```csharp
+var options = new ClientOptions
+{
+    // ...
+    Classify = frame => frame.Payload.Span[2] == 0x01 ? FrameKind.Request : FrameKind.Response,
+};
+await using var client = new DenbunClient(options);
+client.OnRequest((frame, token) => Task.FromResult(Reply.Raw(BuildAck(frame))));
+client.Start();
+```
+
+- 返信は、要求が届いた接続にだけ送ります。処理している間に接続が切れていれば捨てます。
+- 応答を待っている要求があっても、列に並ばずに返信します。`OnRequest` の中で、他の要求の完了を待たないでください。その要求は、この返信を待つ機器の応答を待っていることがあります。
+- 要求は届いた順に 1 件ずつ渡します。処理を待つ要求が 100 件たまると、接続を作り直します。返信しない場合は `Reply.None` を返します。
+
 ### サーバー(機器のスタブ)
 
 ```csharp

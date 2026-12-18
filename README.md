@@ -187,6 +187,71 @@ Messages classified as `Notification` go only to `OnNotification`, not to `respo
 
 If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` tells how many.
 
+### Length-prefixed and binary messages
+
+For a device that delimits messages by length instead of a terminator, pass a function that returns the total length of the first message from the bytes received so far, or `null` if it cannot tell yet.
+
+```csharp
+// The 4th byte is the body length, with 5 more bytes around it
+var framing = Framing.Custom(data => data.Length < 4 ? null : data[3] + 5);
+
+// STX...ETX followed by a 2-byte checksum
+var framing = Framing.Custom(data => data.IndexOf((byte)0x03) is > 0 and var end ? end + 3 : null);
+```
+
+denbun handles splitting, joining, buffering and the size limit. Throw if the length is invalid; the connection is replaced.
+Each message, including its header and checksum, is in `frame.Payload`. `frame.Terminator` is an empty string.
+
+To send, pass the bytes you have built. They are sent as they are, without a terminator.
+
+```csharp
+static readonly Request<byte> GetPower = Request
+    .Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
+    .Parse(response => response.Last.Payload.Span[4]);
+
+await client.SendRawAsync(data, cancellationToken);
+```
+
+Use `PrecededByRaw` for messages sent first, and `Reply.Raw(byte[])` for server replies. Sending a string with `Framing.Custom` throws `ArgumentException`.
+Checksums are best verified in `Classify`, which sees every message. Throwing there replaces the connection.
+
+### Send interval
+
+For a device that misses messages sent back to back, set `SendInterval`. denbun waits this long after the last write or response before starting the next message.
+
+```csharp
+var options = new ClientOptions
+{
+    Host = "192.0.2.20",
+    Port = 5000,
+    Framing = framing,
+    SendInterval = TimeSpan.FromMilliseconds(600),
+};
+```
+
+- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, and replies to device requests. The first message on a new connection is not delayed.
+- Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
+- With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
+
+### Replying to requests from the device
+
+When the device sends requests and expects a reply, classify them as `FrameKind.Request` and return the reply from `OnRequest`.
+
+```csharp
+var options = new ClientOptions
+{
+    // ...
+    Classify = frame => frame.Payload.Span[2] == 0x01 ? FrameKind.Request : FrameKind.Response,
+};
+await using var client = new DenbunClient(options);
+client.OnRequest((frame, token) => Task.FromResult(Reply.Raw(BuildAck(frame))));
+client.Start();
+```
+
+- The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
+- Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`; they may be waiting for a device that is waiting for this reply.
+- Requests are handled one at a time, in order of arrival. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
+
 ### Server (device stubs)
 
 ```csharp
