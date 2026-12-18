@@ -233,6 +233,52 @@ public class WebUITests
   }
 
   [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 利用側の文字コードが投げた誤りは_内容を記録する設定のときだけ画面とログに出す(bool record)
+  {
+    await using var site = await Site.StartAsync(o => (o.AllowSend, o.RecordMessages) = (true, record));
+    var options = CreateOptions(site.DevicePort);
+    options.Name = "独自の文字コード";
+    options.Framing = Framing.Delimited(new RevealingEncoding(), "\r");
+    await using var client = new DenbunClient(options);
+    site.UI.Add(client);
+    client.Start();
+    using var http = site.CreateHttp();
+
+    using var response = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c1", message = "PW~4271" });
+    var error = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()!;
+
+    Assert.Equal(record, error.Contains("4271", StringComparison.Ordinal));
+    Assert.Equal(record, site.Logs.Messages.Any(static m => m.Contains("4271", StringComparison.Ordinal)));
+    Assert.Equal(!record, error.Contains("文字コードと終端", StringComparison.Ordinal));
+  }
+
+  /// <summary>ASCII と同じだが、~ を含む文字列では、その文字列を入れた例外を投げる文字コード。</summary>
+  private sealed class RevealingEncoding : Encoding
+  {
+    public override int GetByteCount(char[] chars, int index, int count) => Check(chars, index, count);
+
+    public override int GetBytes(char[] chars, int charIndex, int charCount, byte[] bytes, int byteIndex)
+        => ASCII.GetBytes(chars, charIndex, Check(chars, charIndex, charCount), bytes, byteIndex);
+
+    public override int GetCharCount(byte[] bytes, int index, int count) => ASCII.GetCharCount(bytes, index, count);
+
+    public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex)
+        => ASCII.GetChars(bytes, byteIndex, byteCount, chars, charIndex);
+
+    public override int GetMaxByteCount(int charCount) => charCount;
+
+    public override int GetMaxCharCount(int byteCount) => byteCount;
+
+    private static int Check(char[] chars, int index, int count)
+    {
+      var text = new string(chars, index, count);
+      return text.Contains('~') ? throw new ArgumentException("変換できません: " + text) : count;
+    }
+  }
+
+  [Theory]
   [InlineData(false, null, "1", HttpStatusCode.Forbidden)]
   [InlineData(true, null, null, HttpStatusCode.Forbidden)]
   [InlineData(true, null, "1", HttpStatusCode.OK)]

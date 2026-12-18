@@ -260,15 +260,14 @@ internal static class Endpoints
   }
 
   /// <summary>
-  /// 内容を記録しない設定のときの、失敗の説明。<see cref="DenbunException"/> と denbun が投げた誤りは決まった文なのでそのまま使う。
-  /// 文字コードの例外には表せなかった文字が入り、利用側が渡した文字コードの例外には何が入るか分からないので、決まった文に置き換える。
+  /// 内容を記録しない設定のときの、失敗の説明。<see cref="DenbunException"/> のメッセージは denbun が決めた文で、受信内容を含まないのでそのまま使う。
+  /// 電文の誤り(<see cref="ArgumentException"/>)は、表せなかった文字や、利用側が渡した文字コードの説明を含み得るので、決まった文に置き換える。
   /// </summary>
   private static string DescribeWithoutContent(Exception exception) => exception switch
   {
     DenbunException => exception.Message,
     EncoderFallbackException => "文字コードで表せない文字が含まれています(内容を記録しない設定のため、文字は示しません)。",
-    _ when exception.TargetSite?.Module.Assembly == typeof(DenbunClient).Assembly => exception.Message,
-    _ => "電文を組み立てられませんでした(内容を記録しない設定のため、詳しい説明は示しません)。",
+    _ => "電文を組み立てられませんでした。文字コードと終端を確かめてください(内容を記録しない設定のため、詳しい説明は示しません)。",
   };
 
   /// <returns>大きすぎるか、形式が違えば null。</returns>
