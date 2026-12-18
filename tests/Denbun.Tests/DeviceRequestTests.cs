@@ -102,10 +102,13 @@ public class DeviceRequestTests
     {
       if (f.Text == "REQ1")
       {
+        // 処理中の要求には、キャンセルが別のスレッドで届く。届くまで待ってから記録する
         started.TrySetResult();
         await release.WaitAsync();
+        await Task.Delay(Timeout.Infinite, ct).ContinueWith(static _ => { }, TaskScheduler.Default);
       }
 
+      // 接続が切れた後に渡す要求は、渡した時点でキャンセル済み
       handled.Enqueue((f.Text, ct.IsCancellationRequested));
       return Reply.Text("ACK" + f.Text[3..]);
     });

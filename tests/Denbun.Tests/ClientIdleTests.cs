@@ -140,18 +140,17 @@ public class ClientIdleTests
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port, o =>
     {
-      o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(500);
-      o.ResponseTimeout = TimeSpan.FromSeconds(20);
+      // 送信で数え直す誤りがあれば、応答の期限の方が先に来る
+      o.ReceiveIdleTimeout = TimeSpan.FromSeconds(3);
+      o.ResponseTimeout = TimeSpan.FromSeconds(2);
     });
     using var link = await device.AcceptAsync();
     await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
-    await Task.Delay(300);
-    var watch = System.Diagnostics.Stopwatch.StartNew();
+    await Task.Delay(TimeSpan.FromSeconds(2));
 
     var failure = await Create.FailureAsync(client.RequestAsync("A"));
 
     Assert.Equal(DenbunFailure.ConnectionLost, failure.Reason);
-    Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"{watch.Elapsed}");
   }
 
   [Fact]
