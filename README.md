@@ -78,7 +78,7 @@ Check in `Parse` that the response has the expected form. What happens next depe
 Use `DeviceException` only for responses that the specification defines as errors or rejections. An unexpected response may belong to another request, so the connection is replaced instead of carrying the mismatch over to the next one.
 `Parse` runs as part of the communication, even after the caller has canceled. Keep it to a short conversion, and save state after you receive the result.
 
-A request completes on its first response by default. If the device also answers the switch command, send the switch and the query as separate requests, one after the other.
+A request completes on its first response by default. If the device responds to switch commands as well as queries, send the switch and the query as separate requests, one after the other.
 
 ```csharp
 await client.RequestAsync(Switch(output: 1, input: 9)); // Checks the response to the switch
@@ -147,11 +147,12 @@ catch (DenbunException ex)
 
 - Messages are never resent automatically.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
-- If the same request keeps timing out or getting uninterpretable responses after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). While a request is waiting, it reconnects after `ReconnectInitialDelay` (1 second by default).
-- Canceling after sending has started only stops the waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
+- If the same request keeps timing out or getting uninterpretable responses after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). While a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
+- `NotConnected` means the client could not connect before `QueueTimeout` elapsed; `QueueTimeout` means it was connected but earlier requests did not finish in time.
+- Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
 - `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
 
-Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) runs from acceptance until sending starts; `ResponseTimeout` (5 seconds by default) runs from there until the response is complete.
+Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) covers the time from when a request is queued until sending starts; `ResponseTimeout` (5 seconds by default) covers the time from when sending starts until the response is complete.
 `QueueTimeout` covers both waiting for the connection and waiting for earlier requests.
 Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
 
@@ -185,14 +186,14 @@ Always set `Classify` if the device sends messages on its own. Without it, a not
 Messages classified as `Notification` go only to `OnNotification`, not to `response.Frames`. Meaningless messages, such as empty lines, can be dropped with `FrameKind.Ignore`.
 `Classify` is called for every message received. If it throws, the message is not used and the connection is replaced.
 
-If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` tells how many.
+If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` returns the number dropped.
 
 ### Length-prefixed and binary messages
 
-For a device that delimits messages by length instead of a terminator, pass a function that returns the total length of the first message from the bytes received so far, or `null` if it cannot tell yet.
+For a device that delimits messages by length instead of a terminator, pass a function that returns the total length of the first message from the bytes received so far, or `null` if more bytes are needed.
 
 ```csharp
-// The 4th byte is the body length, with 5 more bytes around it
+// The 4th byte is the body length; the header and trailer add 5 more bytes
 var framing = Framing.Custom(data => data.Length < 4 ? null : data[3] + 5);
 
 // STX...ETX followed by a 2-byte checksum
@@ -229,7 +230,7 @@ var options = new ClientOptions
 };
 ```
 
-- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, and replies to device requests. The first message on a new connection is not delayed, unless the login step below sent or received something.
+- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, and replies to device requests. The first message on a new connection is not delayed, unless `InitializeAsync` (see [Logging in after connecting](#logging-in-after-connecting)) sent or received something.
 - Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
 - With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
 
@@ -249,7 +250,7 @@ client.Start();
 ```
 
 - The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
-- Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`; they may be waiting for a device that is waiting for this reply.
+- Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, both sides wait forever.
 - Requests are handled one at a time, in order of arrival. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
 
 ### Logging in after connecting
@@ -276,11 +277,12 @@ var options = new ClientOptions
 
 - Until it returns, the state stays `Connecting`. Requests wait in the queue.
 - `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
-- **Read the result before returning.** What arrives after it returns is logged as usual, and can look like the response to the first request.
-- Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages`. Only the kind and byte count are logged, at Debug level. A failure records which step stopped and the exception type; the message is kept only for `DeviceException`, and its inner exception is never logged or passed on.
+- **Read the result before returning.** What arrives after it returns is logged as usual, and can be mistaken for the response to the first request.
+- Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages` (which logs message contents at Information level). Only the direction and byte count are logged, at Debug level.
+- When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
-- Bytes that have arrived by the time it returns are treated the same way: frames containing them are dropped, never used as a response or notification.
-- If it throws or runs past `InitializationTimeout`, the connection is closed and made again, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
+- Bytes that have already arrived when it returns are treated as part of the login: their contents are not recorded, and frames containing them are dropped, never used as a response or notification.
+- If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it in `denbun.Client("name").ConfigureOptions(o => o.InitializeAsync = ...)`.
 
 ### Server (device stubs)
@@ -382,7 +384,7 @@ foreach (var device in devices)
 
 ### Connection state
 
-`IsConnected`, `State`, `Host` and `Port` tell the current state and the target. `GetSnapshot()` gives counters and the last error (`LastError`, a string); `StateChanged` reports changes.
+`IsConnected`, `State`, `Host` and `Port` report the current state and the endpoint. `GetSnapshot()` gives counters and the last error (`LastError`, a string); `StateChanged` reports changes.
 
 ```csharp
 foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
@@ -410,7 +412,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
 
-To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait there for a send or a stop to complete.
+To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete.
 
 ## Notes
 
@@ -418,14 +420,16 @@ To build your own log or page, subscribe to `Traced` on `DenbunClient` and `Denb
 - **Terminators in Shift_JIS**: The second byte of a double-byte character can equal a letter or `|`. Use control characters or symbols such as `#`, `?` and `!` as terminators.
 - **CR and CRLF**: `receive: ["\r", "\r\n"]` accepts both. `Frame.Terminator` is always the shorter one, CR.
 - **Threads**: Notification, state change and polling callbacks do not run on the UI thread.
-- **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare `Frame.ReceivedAt` so that an older result does not overwrite a newer one. Notifications themselves are handled one at a time, in the order received.
+- **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare the receive times (`Frame.ReceivedAt`) so that an older result does not overwrite a newer one. Notifications themselves are handled one at a time, in the order received.
 - **Security**: Traffic is not encrypted and the server does not authenticate peers. Use it inside a trusted network.
 
 ## Samples
 
-- `samples/Denbun.Sample`: Generic Host, configuration file, device stub, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
-- `samples/Denbun.Sample.WebUI`: The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
-- `samples/Denbun.Sample.NetFramework`: A .NET Framework 4.8 console application.
+- [Denbun.Sample](./samples/Denbun.Sample): Generic Host, configuration file, device stub, a device class, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
+- [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
+- [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): A .NET Framework 4.8 console application.
+
+The design is described in [docs/design.md](./docs/design.md), and the direction and order of future work in [docs/roadmap.md](./docs/roadmap.md) (both in Japanese).
 
 ## License
 

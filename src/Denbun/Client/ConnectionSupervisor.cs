@@ -54,7 +54,7 @@ internal sealed class ConnectionSupervisor
   public Task<Connection> WaitForConnectionAsync(CancellationToken cancellationToken)
       => Volatile.Read(ref _connected).Task.WaitAsync(cancellationToken);
 
-  /// <summary>操作が来たことを伝え、再接続の待ち時間を切り上げる。</summary>
+  /// <summary>操作が来たことを伝え、再接続の待ち時間を短縮する。</summary>
   public void Wake() => Volatile.Read(ref _wake).TrySetResult(true);
 
   /// <summary>現在の接続。接続していなければ null。</summary>
@@ -178,7 +178,7 @@ internal sealed class ConnectionSupervisor
   }
 
   /// <param name="failures">続けて失敗した回数。</param>
-  /// <param name="canShorten">操作が待っていれば、最初の待ち時間を超える分を切り上げるか。</param>
+  /// <param name="canShorten">操作が待っていれば、最初の待ち時間を超える分を打ち切るか。</param>
   private async Task DelayAsync(int failures, bool canShorten = true)
   {
     if (failures == 0)
@@ -190,7 +190,7 @@ internal sealed class ConnectionSupervisor
     var initial = _options.ReconnectInitialDelay;
     await Task.Delay(initial, Stopping).ConfigureAwait(false);
 
-    // それを超える分は、操作が待っていれば期限に間に合うように切り上げる
+    // それを超える分は、操作が待っていれば期限に間に合うように打ち切る
     var wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     Volatile.Write(ref _wake, wake);
     var rest = GetDelay(failures) - initial;
@@ -201,7 +201,7 @@ internal sealed class ConnectionSupervisor
 
     if (!canShorten)
     {
-      // 接続直後の処理の失敗では切り上げない。誤ったパスワードを短い間隔で送り続けないため
+      // 接続直後の処理の失敗では短縮しない。誤ったパスワードを短い間隔で送り続けないため
       await Task.Delay(rest, Stopping).ConfigureAwait(false);
     }
     else if (!Queue.HasOperations)
