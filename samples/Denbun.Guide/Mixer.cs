@@ -9,53 +9,65 @@ namespace Guide;
 /// <code>
 /// 接続直後    ミキサーが PASSWORD: を送る(終端なし)。パスワードを送ると LOGIN OK か LOGIN NG が返る
 /// VOL?        音量の照会。VOL=0 から VOL=100 が返る
-/// VOL=40      音量の設定。受け付けると OK、断ると NG
+/// VOL=40      音量の設定。設定を終えると OK、断ると NG。OK は、その音量が今の音量になったことを表す
 /// !VOL=40     通知。つまみで音量が変わると、ミキサーから届く
 /// ?TIME       ミキサーからの要求。TIME=2026-12-18T10:00:00 のように今の時刻を返す
 /// </code>
 /// </summary>
 /// <param name="client">このミキサーとの接続。</param>
-public sealed class Mixer(DenbunClient client)
+/// <param name="state">このミキサーの状態。接続直後の処理(<see cref="LoginAsync"/>)にも同じものを渡す。</param>
+public sealed class Mixer(DenbunClient client, MixerState state)
 {
-  private readonly object _gate = new();
-  private VolumeReading? _volume;
-
   /// <summary>音量の照会。定期照会にも使う。</summary>
   public static Request<VolumeReading> VolumeQuery { get; } = Request
       .Create("VOL?")
       .Parse(response => ReadVolume(response.Last, "VOL="));
 
-  /// <summary>この機器に必要な通信の設定を加える。</summary>
+  /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
+  public VolumeReading? LastVolume => state.LastVolume;
+
+  /// <summary>この機器に必要な通信の設定を加える。ログインは、<see cref="LoginAsync"/> を接続直後の処理に設定する。</summary>
   /// <param name="options">設定ファイルなどから読んだ接続先。</param>
-  /// <param name="getPassword">パスワードを返す処理。接続のたびに呼ぶので、変更されても次の接続から使われる。</param>
-  public static void Configure(ClientOptions options, Func<CancellationToken, Task<string>> getPassword)
+  public static void Configure(ClientOptions options)
   {
     if (options is null)
     {
       throw new ArgumentNullException(nameof(options));
     }
 
-    if (getPassword is null)
-    {
-      throw new ArgumentNullException(nameof(getPassword));
-    }
-
     options.Framing = Framing.Delimited(Encoding.ASCII, "\r");
     options.Classify = Classify;
+  }
 
-    // ここでの送受信は、ログにも監視画面にも残らない
-    options.InitializeAsync = async (session, cancellationToken) =>
+  /// <summary>
+  /// 接続直後にログインする。ここでの送受信は、ログにも監視画面にも残らない。
+  /// 断られたら例外を投げる。接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びる。
+  /// </summary>
+  /// <param name="session">接続直後の送受信。</param>
+  /// <param name="state">このミキサーの状態。ログインを終えた時点を、この接続の始まりとして覚える。</param>
+  /// <param name="getPassword">パスワードを返す処理。接続のたびに呼ぶので、変更されても次の接続から使われる。</param>
+  /// <param name="cancellationToken">期限を過ぎるとキャンセルされる。</param>
+  public static async Task LoginAsync(
+      InitializationSession session,
+      MixerState state,
+      Func<CancellationToken, Task<string>> getPassword,
+      CancellationToken cancellationToken)
+  {
+    if (session is null || state is null || getPassword is null)
     {
-      await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
-      var password = await getPassword(cancellationToken).ConfigureAwait(false);
-      await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
-      var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
-      if (result.Text != "LOGIN OK")
-      {
-        // 投げると接続を作り直す。続けて失敗するほど、次に試すまでの間隔が延びる
-        throw new DeviceException("ミキサーがパスワードを受け付けませんでした。");
-      }
-    };
+      throw new ArgumentNullException(session is null ? nameof(session) : state is null ? nameof(state) : nameof(getPassword));
+    }
+
+    await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    var password = await getPassword(cancellationToken).ConfigureAwait(false);
+    await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
+    var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+    if (result.Text != "LOGIN OK")
+    {
+      throw new DeviceException("ミキサーがパスワードを受け付けませんでした。");
+    }
+
+    state.BeginConnection(result);
   }
 
   /// <summary>届いた電文の種類。先頭の 1 文字で見分ける。</summary>
@@ -74,42 +86,31 @@ public sealed class Mixer(DenbunClient client)
           : Reply.Text("ERR");
 
   /// <summary>
-  /// 今も信じてよい音量を返す。接続が切れているか、最後に確かめてから <paramref name="maxAge"/> を過ぎていれば false。
-  /// その間に、つまみで変えられたかもしれないため。
+  /// 今も信じてよい音量を返す。次の場合は false。
+  /// 接続が切れている。つなぎ直してから、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
+  /// 切れている間や確かめるまでの間に、つまみで変えられたかもしれないため。
   /// </summary>
   public bool TryGetVolume(TimeSpan maxAge, out int volume)
   {
-    var reading = LastVolume;
-    if (reading is not null && client.IsConnected && DateTimeOffset.Now - reading.ReceivedAt <= maxAge)
+    if (client.IsConnected)
     {
-      volume = reading.Value;
-      return true;
+      return state.TryGetCurrentVolume(maxAge, out volume);
     }
 
     volume = 0;
     return false;
   }
 
-  /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
-  public VolumeReading? LastVolume
-  {
-    get
-    {
-      lock (_gate)
-      {
-        return _volume;
-      }
-    }
-  }
-
+  /// <summary>音量を照会する。</summary>
+  /// <returns>この照会への応答。<see cref="LastVolume"/> は、これより新しい通知などで変わっていることがある。</returns>
   public async Task<int> GetVolumeAsync(CancellationToken cancellationToken = default)
-      => Remember(await client.RequestAsync(VolumeQuery, cancellationToken).ConfigureAwait(false)).Value;
+      => state.Remember(await client.RequestAsync(VolumeQuery, cancellationToken).ConfigureAwait(false)).Value;
 
   /// <summary>音量を設定する。</summary>
   /// <remarks>
-  /// 2 秒以内に送れなければ、送らずに失敗させる。つながっていなければ <see cref="DenbunFailure.NotConnected"/>、
-  /// つながっていても先に並んだ操作などを待っていれば <see cref="DenbunFailure.QueueTimeout"/> になる。
-  /// 接続が切れている間に操作が残り、つなぎ直した後で思いがけず音量が変わらないようにするため。
+  /// 切断している間に操作が長く残らないよう、2 秒以内に送れなければ、送らずに失敗させる。
+  /// つながっていなければ <see cref="DenbunFailure.NotConnected"/>、先に並んだ操作などを待っていれば <see cref="DenbunFailure.QueueTimeout"/> になる。
+  /// 2 秒以内につながれば送る。送った後の実行の時刻は制限しない。
   /// </remarks>
   public async Task SetVolumeAsync(int value, CancellationToken cancellationToken = default)
   {
@@ -127,23 +128,75 @@ public sealed class Mixer(DenbunClient client)
           "NG" => throw new DeviceException("ミキサーが音量の設定を断りました。"),
           var text => throw new FormatException("音量の設定への応答ではありません: " + text),
         });
-    Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
+    state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
   }
 
-  /// <summary>通知を受け取る。音量の通知でなければ何もしない。</summary>
+  /// <summary>通知を受け取る。音量の通知でなければ何もしない。音量の値が不正なら例外を投げ、覚えている音量は変えない。</summary>
   public void Receive(Frame frame)
   {
     if (frame is not null && frame.Text.StartsWith("!VOL=", StringComparison.Ordinal))
     {
-      Remember(ReadVolume(frame, "!VOL="));
+      state.Remember(ReadVolume(frame, "!VOL="));
+    }
+  }
+
+  /// <summary>定期照会の結果などを覚える。</summary>
+  public VolumeReading Remember(VolumeReading reading) => state.Remember(reading);
+
+  private static VolumeReading ReadVolume(Frame frame, string prefix)
+  {
+    var text = frame.Text;
+    return text.StartsWith(prefix, StringComparison.Ordinal)
+        && int.TryParse(text.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+        && value <= 100
+            ? new VolumeReading(value, frame)
+            : throw new FormatException("音量ではありません: " + text);
+  }
+}
+
+/// <summary>
+/// ミキサーの状態。通知、照会、設定の結果と、接続直後の処理から、別々の流れで更新されるので、全てロックの中で読み書きする。
+/// </summary>
+public sealed class MixerState
+{
+  private readonly object _gate = new();
+  private VolumeReading? _volume;
+
+  // 今の接続でログインを終えた電文の受信順。これより後に受信した音量だけを、今の音量とみなす
+  private long _connectedAfter = long.MaxValue;
+
+  /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
+  public VolumeReading? LastVolume
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _volume;
+      }
+    }
+  }
+
+  /// <summary>新しい接続でログインを終えた。それより前に受信した音量は、今の音量とみなさない。</summary>
+  /// <param name="loginResult">ログインの結果の電文。</param>
+  public void BeginConnection(Frame loginResult)
+  {
+    if (loginResult is null)
+    {
+      throw new ArgumentNullException(nameof(loginResult));
+    }
+
+    lock (_gate)
+    {
+      _connectedAfter = loginResult.Sequence;
     }
   }
 
   /// <summary>
-  /// 確かめた音量を覚える。定期照会の結果もここへ渡す。
-  /// 通知、照会、設定の結果は別々の処理から届くので、受信した順(<see cref="Frame.Sequence"/>)に比べ、
-  /// 後から渡された古い結果で新しい結果を上書きしない。比べることと覚えることは、同じロックの中で行う。
+  /// 確かめた音量を覚える。受信した順(<see cref="Frame.Sequence"/>)に比べ、後から渡された古い結果で新しい結果を上書きしない。
+  /// 比べることと覚えることは、同じロックの中で行う。
   /// </summary>
+  /// <returns>渡された結果。覚えなかった場合も、そのまま返す。</returns>
   public VolumeReading Remember(VolumeReading reading)
   {
     if (reading is null)
@@ -162,14 +215,20 @@ public sealed class Mixer(DenbunClient client)
     return reading;
   }
 
-  private static VolumeReading ReadVolume(Frame frame, string prefix)
+  /// <summary>今の接続で確かめ、<paramref name="maxAge"/> を過ぎていない音量を返す。接続しているかは、呼び出す側で確かめる。</summary>
+  public bool TryGetCurrentVolume(TimeSpan maxAge, out int volume)
   {
-    var text = frame.Text;
-    return text.StartsWith(prefix, StringComparison.Ordinal)
-        && int.TryParse(text.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-        && value <= 100
-            ? new VolumeReading(value, frame)
-            : throw new FormatException("音量ではありません: " + text);
+    lock (_gate)
+    {
+      if (_volume is { } reading && reading.Sequence > _connectedAfter && DateTimeOffset.Now - reading.ReceivedAt <= maxAge)
+      {
+        volume = reading.Value;
+        return true;
+      }
+    }
+
+    volume = 0;
+    return false;
   }
 }
 

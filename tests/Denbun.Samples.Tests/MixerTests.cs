@@ -163,10 +163,11 @@ public sealed class MixerTests
     using var deviceA = new FakeDevice();
     using var deviceB = new FakeDevice();
     var services = new ServiceCollection();
+    services.AddSingleton(new PasswordStore { ["a"] = "secret-a", ["b"] = "secret-b" });
     services.AddDenbun(denbun =>
     {
-      denbun.AddMixer("a", Create.Options(deviceA.Port), _ => Task.FromResult("secret-a"));
-      denbun.AddMixer("b", Create.Options(deviceB.Port), _ => Task.FromResult("secret-b"));
+      denbun.AddMixer("a", Create.Options(deviceA.Port), (provider, _) => Task.FromResult(provider.GetRequiredService<PasswordStore>()["a"]));
+      denbun.AddMixer("b", Create.Options(deviceB.Port), (provider, _) => Task.FromResult(provider.GetRequiredService<PasswordStore>()["b"]));
     });
     await using var provider = services.BuildServiceProvider();
     foreach (var client in provider.GetRequiredService<IDenbunClientRegistry>().Clients)
@@ -192,6 +193,109 @@ public sealed class MixerTests
     Assert.Equal(22, b.LastVolume!.Value);
   }
 
+  [Fact]
+  public async Task つなぎ直した後は_音量を確かめるまで今の音量を返さない()
+  {
+    using var device = new FakeDevice();
+    using var client = Started(device.Port, out var mixer);
+    VolumeReading early;
+    using (var link = await LoginAsync(device, "secret", client))
+    {
+      var volume = mixer.GetVolumeAsync();
+      Assert.Equal("VOL?", await link.ReadAsync());
+      await link.WriteAsync("VOL=30\r");
+      await volume.WaitAsync(Wait.Limit);
+      early = mixer.LastVolume!;
+    }
+
+    using var next = await LoginAsync(device, "secret", client);
+    Assert.False(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out _));
+    Assert.Equal(30, mixer.LastVolume!.Value);
+
+    // 前の接続の結果が遅れて渡されても、今の音量とはみなさない
+    mixer.Remember(early);
+    Assert.False(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out _));
+
+    var query = mixer.GetVolumeAsync();
+    Assert.Equal("VOL?", await next.ReadAsync());
+    await next.WriteAsync("VOL=80\r");
+    await query.WaitAsync(Wait.Limit);
+    Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var current));
+    Assert.Equal(80, current);
+  }
+
+  [Fact]
+  public async Task ログインの結果に続けて届いた通知は捨てられることがあるが_照会すれば今の音量が分かる()
+  {
+    using var device = new FakeDevice();
+    using var client = Started(device.Port, out var mixer);
+    using var link = await LoginAsync(device, "secret", client, "LOGIN OK\r!VOL=80\r");
+
+    var volume = mixer.GetVolumeAsync();
+    Assert.Equal("VOL?", await link.ReadAsync());
+    await link.WriteAsync("VOL=80\r");
+
+    Assert.Equal(80, await volume.WaitAsync(Wait.Limit));
+    Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var current));
+    Assert.Equal(80, current);
+  }
+
+  [Fact]
+  public async Task 音量の設定を受け付けたら覚え_断られても不明な応答でも変えない()
+  {
+    using var device = new FakeDevice();
+    using var client = Started(device.Port, out var mixer);
+    var link = await LoginAsync(device, "secret", client);
+    try
+    {
+      var set = mixer.SetVolumeAsync(40);
+      Assert.Equal("VOL=40", await link.ReadAsync());
+      await link.WriteAsync("OK\r");
+      await set.WaitAsync(Wait.Limit);
+      Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var current));
+      Assert.Equal(40, current);
+
+      var refused = mixer.SetVolumeAsync(50);
+      Assert.Equal("VOL=50", await link.ReadAsync());
+      await link.WriteAsync("NG\r");
+      await Assert.ThrowsAsync<DeviceException>(() => refused.WaitAsync(Wait.Limit));
+      Assert.Equal(40, mixer.LastVolume!.Value);
+
+      // 断られても接続はそのまま使える
+      var unknown = mixer.SetVolumeAsync(60);
+      Assert.Equal("VOL=60", await link.ReadAsync());
+      await link.WriteAsync("WHAT\r");
+      var ex = await Create.FailureAsync(unknown);
+      Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
+      Assert.Equal(40, mixer.LastVolume!.Value);
+    }
+    finally
+    {
+      link.Dispose();
+    }
+  }
+
+  [Theory]
+  [InlineData("OK\r!VOL=60\r", 60)]
+  [InlineData("!VOL=60\rOK\r", 40)]
+  public async Task 設定の応答と通知は_受信した順に覚える(string received, int expected)
+  {
+    using var device = new FakeDevice();
+    var handled = new ConcurrentQueue<string>();
+    using var client = Started(device.Port, out var mixer, handled: handled);
+    using var link = await LoginAsync(device, "secret", client);
+
+    var set = mixer.SetVolumeAsync(40);
+    Assert.Equal("VOL=40", await link.ReadAsync());
+    await link.WriteAsync(received);
+    await set.WaitAsync(Wait.Limit);
+    await Wait.UntilAsync(() => handled.Count == 1, "通知を処理する");
+
+    Assert.Equal(expected, mixer.LastVolume!.Value);
+  }
+
+  private sealed class PasswordStore : Dictionary<string, string>;
+
   private static DenbunClient Started(
       int port,
       out Mixer mixer,
@@ -199,10 +303,13 @@ public sealed class MixerTests
       ListLogger<DenbunClient>? logger = null,
       ConcurrentQueue<string>? handled = null)
   {
+    // DI を使わない場合の書き方。状態は、接続直後の処理とミキサーで同じものを使う
+    var state = new MixerState();
     var options = Create.Options(port, options => options.LogMessages = true);
-    Mixer.Configure(options, getPassword ?? (_ => Task.FromResult("secret")));
+    Mixer.Configure(options);
+    options.InitializeAsync = (session, token) => Mixer.LoginAsync(session, state, getPassword ?? (_ => Task.FromResult("secret")), token);
     var client = new DenbunClient(options, logger);
-    var created = new Mixer(client);
+    var created = new Mixer(client, state);
     client.OnNotification((frame, _) =>
     {
       try
@@ -226,12 +333,13 @@ public sealed class MixerTests
   /// ミキサーとしてログインを受け付ける。<paramref name="client"/> を渡すと、接続を終えるまで待つ。
   /// ログインの処理が終わる前に届いた電文は、通知でも捨てられるため。
   /// </summary>
-  private static async Task<FakeDevice.Link> LoginAsync(FakeDevice device, string expectedPassword, DenbunClient? client = null)
+  private static async Task<FakeDevice.Link> LoginAsync(
+      FakeDevice device, string expectedPassword, DenbunClient? client = null, string loginResult = "LOGIN OK\r")
   {
     var link = await device.AcceptAsync();
     await link.WriteAsync("PASSWORD:");
     Assert.Equal(expectedPassword, await link.ReadAsync());
-    await link.WriteAsync("LOGIN OK\r");
+    await link.WriteAsync(loginResult);
     if (client is not null)
     {
       await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
