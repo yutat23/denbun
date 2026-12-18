@@ -59,7 +59,7 @@ Console.WriteLine(frame.Terminator); // "#"
 ### 要求を定義する
 
 電文と応答の読み方は、使い回せる `Request` にまとめます。
-`Request` はクラスの `static readonly` フィールドに置きます(例ではクラスの宣言を省いています)。
+電文が決まっている `Request` は、クラスの `static readonly` フィールドに置きます(例ではクラスの宣言を省いています)。引数で電文が変わる要求は、後の機器クラスの例のように、メソッドの中で作ります。
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
@@ -90,6 +90,8 @@ static readonly Request<int[]> GetRouting = Request
 
 ```csharp
 // Switcher.cs
+using Denbun;
+
 // 架空の映像切替器。X{出力}={入力} で切り替え(成功すると # だけを返す)、P で状態を照会する
 sealed class Switcher(DenbunClient client)
 {
@@ -169,6 +171,8 @@ catch (DenbunException ex)
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
 - `DenbunException.Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
 
+失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(待ち期限の中で接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
+
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は要求を受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
 `QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方が含まれます。
 要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変えられます。
@@ -194,6 +198,7 @@ dotnet run --project samples/Denbun.Sample
 | 機器が問い合わせてきて、返信が要る | [機器からの要求に返信する](#機器からの要求に返信する) |
 | 接続直後にログインなどが要る | [接続直後の処理(ログインなど)](#接続直後の処理ログインなど) |
 | 機器の代わりに応答するスタブを作りたい | [サーバー(機器のスタブ)](#サーバー機器のスタブ) |
+| 接続先を設定ファイルに書きたい(1 台、DI なし) | [設定ファイルから 1 台につなぐ](#設定ファイルから-1-台につなぐdi-を使わない場合) |
 | 複数台を設定ファイルで管理したい | [DI と設定ファイル](#di-と設定ファイル) |
 | 接続しているかを表示したい | [接続の状態](#接続の状態) |
 | 通信の様子を画面で見たい | [監視画面(Web UI)](#監視画面web-ui) |
@@ -375,9 +380,9 @@ var options = new ClientOptions
 - 初期化を待つ時間も、要求の `QueueTimeout` に含みます。
 - ここで送受信した内容は、電文を Information レベルで記録する `LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。デバッグログに、送信か受信かとバイト数だけを残します。
 - 失敗したときは、何番目の処理で失敗したかと、例外の型だけを記録します。メッセージを残すのは `DeviceException` だけで、その `InnerException` は、ログに出さず、呼び出し側にも渡しません。
-- `DeviceException` のメッセージは、警告ログと、待っていた操作が受け取る例外の `InnerException` に入ります。`GetSnapshot().LastError` とトレースの `Error` には入れず、`LastDeviceMessage` と `DeviceMessage` に分けて入れます。監視画面には、`RecordMessages` が `true` のときだけ出ます。
+- `DeviceException` のメッセージは、警告ログに入ります。この失敗が最後の接続の失敗だった場合は、接続を待って期限切れになった操作の `NotConnected` の `InnerException` にも入ります。`GetSnapshot().LastError` とトレースの `Error` には入れず、`LastDeviceMessage` と `DeviceMessage` に分けて入れます。監視画面には、`RecordMessages` が `true` のときだけ出ます。
 - 送受信が失敗すると、その時点で接続を閉じます。例外を捕まえて正常に戻っても、失敗として扱います。
-- 処理が戻った時点で受信済みのバイト(OS が受け取っていて、まだ読んでいない分を含む)も、初期化中に届いたものとして扱います。内容は記録せず、それを含む電文は、応答にも通知にもせずに捨てます。戻った後に届いたバイトは、機器が続けて送ったものでも、通常の受信になります。
+- 処理が戻ると、その時点でソケットからすぐに読み取れる分も回収します。初期化中に読み取ったバイトや、この回収で読み取ったバイトを含む電文は、内容を記録せず、応答にも通知にもせずに捨てます。回収が終わってから届き始めた電文は、通常の受信になります。機器が続けて送った電文でも、どちらになるかは通信のタイミングによります。
 - 例外を投げるか `InitializationTimeout` を過ぎると、接続を閉じて作り直します。待ち時間は失敗のたびに倍になり、要求が待っていても短縮しません。誤ったパスワードを短い間隔で送り続けないためです。
 - DI では、`denbun.Client("名前").OnInitialize((services, session, token) => ...)` で設定します。パスワードの保管先などのサービスを、接続のたびに `services` から取り出せます。`InitializeAsync` と一緒には設定できません。
 
@@ -437,7 +442,39 @@ var options = new ServerOptions
 - 相手が切断した後、既に届いている電文を処理している間のセッションは、`MaxConnections` の数にも `server.Sessions` にも含めません。そのため、古いセッションの `SessionDisconnected` が、つなぎ直した新しいセッションの `SessionConnected` より後に届くことがあります。端末ごとの状態を管理するときは、`Session.Id` で見分けてください。
 - 相手が切断してから `DisconnectGracePeriod` が過ぎても残りの電文を処理していれば、処理に渡したトークンをキャンセルしますが、処理を打ち切るわけではありません。キャンセルを無視する処理があると、サーバーの停止もその処理が終わるまで待ちます。
 
+### 設定ファイルから 1 台につなぐ(DI を使わない場合)
+
+接続先と電文の形は、設定ファイルに書けます。設定ファイルを読むには、パッケージ `Microsoft.Extensions.Configuration.Json` を追加し、`appsettings.json` を出力先にコピーする設定(`CopyToOutputDirectory`)にします。
+
+```json
+{
+  "Switcher": {
+    "Host": "192.0.2.10",
+    "Port": 5000,
+    "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+    "ResponseTimeout": "00:00:02"
+  }
+}
+```
+
+```csharp
+using Denbun;
+using Microsoft.Extensions.Configuration;
+
+var configuration = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json")
+    .Build();
+
+await using var client = new DenbunClient(ClientOptions.FromConfiguration(configuration.GetSection("Switcher")));
+client.Start();
+```
+
+書ける項目は `ClientOptions` のプロパティと同じです。不明な項目や値の誤りは、`FromConfiguration` が例外にします。電文の形(`Framing` や `Classify`)を機器クラスに持たせる書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章にあります。
+
 ### DI と設定ファイル
+
+ASP.NET Core や Generic Host(パッケージ `Microsoft.Extensions.Hosting` の `Host.CreateApplicationBuilder(args)`)のアプリでは、`AddDenbun` で登録します。
 
 ```csharp
 using Denbun;

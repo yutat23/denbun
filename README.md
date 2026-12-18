@@ -61,7 +61,7 @@ In the examples below, `client` is the client created here.
 ### Defining requests
 
 Put the message and the way to read its response into a reusable `Request`.
-Keep a `Request` in a `static readonly` field of a class (the examples leave out the class declaration).
+Keep a `Request` whose message is fixed in a `static readonly` field of a class (the examples leave out the class declaration). Create requests whose message depends on arguments inside a method, as in the device class example below.
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
@@ -92,6 +92,8 @@ The example below adds a switch command to the same query as `GetRouting` above.
 
 ```csharp
 // Switcher.cs
+using Denbun;
+
 // A made-up video switcher. X{output}={input} switches (replies with just # on success); P queries the state
 sealed class Switcher(DenbunClient client)
 {
@@ -171,6 +173,8 @@ catch (DenbunException ex)
 - Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
 - `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
 
+After a failure, keep sending requests through the same client. There is no need to wait for the reconnection (requests wait for the connection within their queue timeout). After a switch whose result is unknown, query the state to find out.
+
 Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) covers the time from when a request is queued until sending starts; `ResponseTimeout` (5 seconds by default) covers the time from when sending starts until the response is complete.
 `QueueTimeout` covers both waiting for the connection and waiting for earlier requests.
 Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
@@ -196,6 +200,7 @@ The other samples are listed under [Samples](#samples).
 | The device asks questions and expects replies | [Replying to requests from the device](#replying-to-requests-from-the-device) |
 | The device needs a login after connecting | [Logging in after connecting](#logging-in-after-connecting) |
 | Write a stub that responds in place of the device | [Server (device stubs)](#server-device-stubs) |
+| Put the endpoint in a configuration file (one device, no DI) | [Connecting to one device from a configuration file](#connecting-to-one-device-from-a-configuration-file-without-di) |
 | Manage several devices in a configuration file | [Dependency injection and configuration](#dependency-injection-and-configuration) |
 | Show whether the client is connected | [Connection state](#connection-state) |
 | Watch the traffic on a page | [Monitoring page (Web UI)](#monitoring-page-web-ui) |
@@ -377,9 +382,9 @@ var options = new ClientOptions
 - Time spent on the login counts toward a request's `QueueTimeout`.
 - Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages` (which logs message contents at Information level). Only the direction and byte count are logged, at Debug level.
 - When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
-- A `DeviceException` message goes to the warning log and to the `InnerException` of the exception that waiting operations receive. It is kept out of `GetSnapshot().LastError` and the trace `Error`, and given separately in `LastDeviceMessage` and `DeviceMessage`. The monitoring page shows it only when `RecordMessages` is `true`.
+- A `DeviceException` message goes to the warning log. If this was the last connection failure, it is also in the `InnerException` of `NotConnected` for operations that timed out waiting for the connection. It is kept out of `GetSnapshot().LastError` and the trace `Error`, and given separately in `LastDeviceMessage` and `DeviceMessage`. The monitoring page shows it only when `RecordMessages` is `true`.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
-- Bytes already received when it returns (including bytes the OS has received but denbun has not read yet) are treated as part of the login: their contents are not recorded, and frames containing them are dropped, never used as a response or notification. Bytes that arrive after it returns are received normally, even if the device sent them right after the login.
+- When it returns, denbun also collects whatever can be read from the socket immediately. Frames containing bytes read during initialization or by this collection are dropped without recording their contents, never used as a response or notification. Frames that start arriving after the collection are received normally. Whether a frame the device sends right after the login falls on one side or the other depends on timing.
 - If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
@@ -439,7 +444,39 @@ var options = new ServerOptions
 - A session whose peer has disconnected is neither counted toward `MaxConnections` nor listed in `server.Sessions` while its remaining messages are being handled. So the old session's `SessionDisconnected` can come after the new session's `SessionConnected`; use `Session.Id` to tell them apart when you track each terminal.
 - If handling those remaining messages is still running when `DisconnectGracePeriod` has passed since the peer disconnected, the token given to the handler is canceled, but the handler is not stopped. Stopping the server waits for a handler that ignores the token.
 
+### Connecting to one device from a configuration file (without DI)
+
+The endpoint and the message format can be written in a configuration file. To read it, add the `Microsoft.Extensions.Configuration.Json` package and copy `appsettings.json` to the output directory (`CopyToOutputDirectory`).
+
+```json
+{
+  "Switcher": {
+    "Host": "192.0.2.10",
+    "Port": 5000,
+    "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+    "ResponseTimeout": "00:00:02"
+  }
+}
+```
+
+```csharp
+using Denbun;
+using Microsoft.Extensions.Configuration;
+
+var configuration = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json")
+    .Build();
+
+await using var client = new DenbunClient(ClientOptions.FromConfiguration(configuration.GetSection("Switcher")));
+client.Start();
+```
+
+The keys are the same as the properties of `ClientOptions`. `FromConfiguration` throws on unknown keys and invalid values. To keep the message format (`Framing`, `Classify`) in a device class instead, see chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese).
+
 ### Dependency injection and configuration
+
+In ASP.NET Core or Generic Host applications (`Host.CreateApplicationBuilder(args)` from the `Microsoft.Extensions.Hosting` package), register clients with `AddDenbun`.
 
 ```csharp
 using Denbun;
