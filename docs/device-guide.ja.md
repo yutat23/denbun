@@ -1284,4 +1284,4 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
 型 D と I の切り出し方は、README の「長さで区切る電文とバイナリの電文」に例があります。
 
-型 J は、長さの欄がない電文にも `Framing.Custom` を使う例です。先頭が 0xFF なら 3 バイトの制御データ、`*` なら `**end` に続く空行まで、それ以外は CRLF までを 1 電文として切り出します。1 電文分がまだそろっていなければ `null` を返します。操作の途中にも制御データや案内の行が届く場合は、`Classify` で制御データを `FrameKind.Request`(`OnRequest` で返信する)、案内の行を `FrameKind.Ignore` にします。切り出しとログインの例は、テストのコード(`tests/Denbun.Tests/InitializationTests.cs`)にある `MeetingLength` と `MeetingLoginAsync` です。
+型 J は、長さの欄がない電文にも `Framing.Custom` を使う例です。先頭が 0xFF なら 3 バイトの制御データ、`*` なら `**end` に続く空行まで、それ以外は CRLF までを 1 電文として切り出します。制御データは先頭の 1 バイトで全長が分かるので、すぐに 3 を返します。それ以外は、終端がまだ見つからなければ `null` を返します。操作の途中にも制御データや案内の行が届く場合は、`Classify` で制御データを `FrameKind.Request`(`OnRequest` で返信する)、案内の行を `FrameKind.Ignore` にします。切り出しとログインの例は、テストのコード(`tests/Denbun.Tests/InitializationTests.cs`)にある `MeetingLength` と `MeetingLoginAsync` です。

@@ -35,6 +35,16 @@ public sealed class ReadmeTests
       global using System.Threading.Tasks;
       """;
 
+  /// <summary>
+  /// テストの実行環境が持つアセンブリ。テストだけが使うパッケージも含むので、
+  /// README で案内したパッケージだけで足りるかは、パッケージを使う別の試験で確かめる。
+  /// </summary>
+  private static readonly Lazy<MetadataReference[]> References = new(() =>
+      [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+          .Split(Path.PathSeparator)
+          .Where(path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+          .Select(path => MetadataReference.CreateFromFile(path))]);
+
   public static TheoryData<string> Readmes => new() { "README.ja.md", "README.md" };
 
   [Theory]
@@ -55,10 +65,13 @@ public sealed class ReadmeTests
   public async Task 機器クラスの例は_最初の例のクライアントで切り替えてから照会する(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    var program = Connect(First(readme), stub) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"));
+    var program = Connect(First(readme), stub) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
+        // テストが足す行。照会の結果を確かめる
+        + "\nConsole.WriteLine(string.Join(\",\", routing));\n";
 
-    await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
+    var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
+    Assert.Equal(["1;2;3", "#", "9,2,3"], Lines(output));
     Assert.Equal(["P", "X1=9", "P"], stub.Received);
     Assert.Equal(9, stub.Routing[0]);
   }
@@ -70,6 +83,8 @@ public sealed class ReadmeTests
   [InlineData("README.md", Mode.Reject, "Rejected: ")]
   [InlineData("README.ja.md", Mode.Silent, "結果が分かりません: ResponseTimeout")]
   [InlineData("README.md", Mode.Silent, "Result unknown: ResponseTimeout")]
+  [InlineData("README.ja.md", Mode.QueryReply, "結果が分かりません: ProtocolViolation")]
+  [InlineData("README.md", Mode.QueryReply, "Result unknown: ProtocolViolation")]
   [InlineData("README.ja.md", Mode.Stopped, "送れませんでした: NotConnected")]
   [InlineData("README.md", Mode.Stopped, "Not sent: NotConnected")]
   public async Task 失敗の例は_拒否と_送れなかったことと_結果が分からないことを分ける(string readme, Mode mode, string expected)
@@ -116,7 +131,7 @@ public sealed class ReadmeTests
     await using var stub = await Stub.StartAsync();
     var program = Connect(First(readme), stub) + "\n"
         + Find(readme, "csharp", c => c.StartsWith("client.Poll(GetRouting, every:", StringComparison.Ordinal))
-        + "\nawait Done.Task.WaitAsync(TimeSpan.FromSeconds(10));\n";
+        + WaitForPoll;
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
@@ -130,7 +145,7 @@ public sealed class ReadmeTests
     await using var stub = await Stub.StartAsync(Mode.Reject);
     var program = Connect(First(readme), stub) + "\n"
         + Find(readme, "csharp", c => c.Contains("onError: (exception, token) => ReportPollErrorAsync(exception, token)"))
-        + "\nawait Done.Task.WaitAsync(TimeSpan.FromSeconds(10));\n";
+        + WaitForPoll;
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
@@ -143,8 +158,12 @@ public sealed class ReadmeTests
   {
     await using var stub = await Stub.StartAsync();
     var settings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-    Assert.False(File.Exists(settings), "出力先に appsettings.json がすでにあります。");
-    File.WriteAllText(settings, Connect(Find(readme, "json", c => c.Contains("\"Switcher\": {")), stub));
+    // すでにあれば失敗する。自分で作ったものだけを消す
+    using (var file = new StreamWriter(new FileStream(settings, FileMode.CreateNew)))
+    {
+      file.Write(Connect(Find(readme, "json", c => c.Contains("\"Switcher\": {")), stub));
+    }
+
     try
     {
       var program = Find(readme, "csharp", c => c.Contains(".AddJsonFile(\"appsettings.json\")"));
@@ -173,6 +192,16 @@ public sealed class ReadmeTests
           Path.Combine(folder.FullName, "appsettings.json"),
           Connect(Find(readme, "json", c => c.Contains("\"Clients\": {")), stub));
       var program = Find(readme, "csharp", c => c.Contains("await host.StartAsync();"));
+      // テストが足す確認。環境変数などで、スタブ以外の接続先が加わっていたら、開始する前に止める
+      const string build = "using var host = builder.Build();\n";
+      Assert.Single(Regex.Matches(program, Regex.Escape(build)));
+      program = program.Replace(build, build + $$"""
+          if (host.Services.GetRequiredService<IDenbunClientRegistry>().Clients is not [{ Host: "127.0.0.1", Port: {{stub.Port}} }])
+          {
+              throw new InvalidOperationException("スタブ以外の接続先が設定されています。");
+          }
+
+          """);
 
       await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))), "--contentRoot", folder.FullName);
 
@@ -212,11 +241,16 @@ public sealed class ReadmeTests
     Compile(("Program.cs", program), ("Harness.cs", harness));
   }
 
+  /// <summary>テストが足す行。定期照会の最初の結果を待って表示する。</summary>
+  private const string WaitForPoll = "\nConsole.WriteLine(await Done.Task.WaitAsync(TimeSpan.FromSeconds(10)));\n";
+
   public enum Mode
   {
     Normal,
     Reject,
     Silent,
+    /// <summary>切替に、照会の応答を返す。</summary>
+    QueryReply,
     Stopped,
   }
 
@@ -237,25 +271,18 @@ public sealed class ReadmeTests
       {
           {{Find(readme, "csharp", c => c.StartsWith("static readonly Request<int[]> GetRouting", StringComparison.Ordinal)).Replace("\n", "\n    ")}}
 
-          static readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+          // 定期照会の処理はクライアントの破棄を待たずに動くので、表示はプログラムの最後で行う
+          static readonly TaskCompletionSource<string> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
           static Task UpdateScreenAsync(int[] routing, CancellationToken token)
           {
-              if (Done.TrySetResult())
-              {
-                  Console.WriteLine($"updated: {string.Join(",", routing)}");
-              }
-
+              Done.TrySetResult($"updated: {string.Join(",", routing)}");
               return Task.CompletedTask;
           }
 
           static Task ReportPollErrorAsync(Exception exception, CancellationToken token)
           {
-              if (Done.TrySetResult())
-              {
-                  Console.WriteLine($"failed: {exception.GetType().Name}");
-              }
-
+              Done.TrySetResult($"failed: {exception.GetType().Name}");
               return Task.CompletedTask;
           }
       }
@@ -277,8 +304,8 @@ public sealed class ReadmeTests
   private static string Connect(string code, Stub stub)
   {
     Assert.Single(Regex.Matches(code, Regex.Escape("\"192.0.2.10\"")));
-    Assert.Single(Regex.Matches(code, "Port\"?(:| =) 5000"));
-    return Regex.Replace(code.Replace("\"192.0.2.10\"", "\"127.0.0.1\""), "(Port\"?(:| =) )5000", $"${{1}}{stub.Port}");
+    Assert.Single(Regex.Matches(code, "Port\"?(:| =) 5000(?![0-9])"));
+    return Regex.Replace(code.Replace("\"192.0.2.10\"", "\"127.0.0.1\""), "(Port\"?(:| =) )5000(?![0-9])", $"${{1}}{stub.Port}");
   }
 
   private static string[] Lines(string output)
@@ -294,14 +321,10 @@ public sealed class ReadmeTests
     var trees = files.Append(("Usings.cs", ImplicitUsings))
         .Select(f => CSharpSyntaxTree.ParseText(f.Item2, parse, f.Item1, Encoding.UTF8))
         .ToList();
-    var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-        .Split(Path.PathSeparator)
-        .Where(path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-        .Select(path => MetadataReference.CreateFromFile(path));
     var compilation = CSharpCompilation.Create(
         "ReadmeExample",
         trees,
-        references,
+        References.Value,
         new CSharpCompilationOptions(OutputKind.ConsoleApplication, nullableContextOptions: NullableContextOptions.Enable));
 
     using var image = new MemoryStream();
@@ -416,7 +439,12 @@ public sealed class ReadmeTests
         Routing[int.Parse(match.Groups[1].Value) - 1] = int.Parse(match.Groups[2].Value);
       }
 
-      return _mode == Mode.Silent ? Reply.None : Reply.Text("");
+      return _mode switch
+      {
+        Mode.Silent => Reply.None,
+        Mode.QueryReply => Reply.Text(string.Join(';', Routing)),
+        _ => Reply.Text(""),
+      };
     }
   }
 }
