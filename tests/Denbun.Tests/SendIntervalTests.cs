@@ -241,5 +241,35 @@ public class SendIntervalTests
 
   [Fact]
   public void 負の間隔は設定の誤り()
-      => Assert.Throws<ArgumentException>(() => new DenbunClient(Create.Options(1, o => o.SendInterval = TimeSpan.FromSeconds(-1))));
+      => Assert.Throws<ArgumentOutOfRangeException>(() => new DenbunClient(Create.Options(1, o => o.SendInterval = TimeSpan.FromSeconds(-1))));
+
+  [Theory]
+  [InlineData(1L, false)]
+  [InlineData(9_999L, false)]
+  [InlineData(10_000L, true)]
+  public void 時間の設定は_1ミリ秒未満を0と同じに扱わず_設定の誤りにする(long ticks, bool isValid)
+  {
+    var value = TimeSpan.FromTicks(ticks);
+    Check(() => new DenbunClient(Create.Options(1, o => o.SendInterval = value)).Dispose());
+    Check(() => new DenbunClient(Create.Options(1, o => o.ResponseTimeout = value)).Dispose());
+    Check(() => Request.Create("P").WithResponseTimeout(value));
+    using var client = new DenbunClient(Create.Options(1));
+    Check(() => client.Poll(Request.Create("P").Parse(static r => r.Last.Text), value, static (_, _) => Task.CompletedTask).Dispose());
+
+    void Check(Action action)
+    {
+      if (isValid)
+      {
+        action();
+      }
+      else
+      {
+        Assert.Throws<ArgumentOutOfRangeException>(action);
+      }
+    }
+  }
+
+  [Fact]
+  public void 間隔の0は_間隔を空けない指定として受け付ける()
+      => new DenbunClient(Create.Options(1, o => o.SendInterval = TimeSpan.Zero)).Dispose();
 }

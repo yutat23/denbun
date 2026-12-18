@@ -7,9 +7,9 @@ internal static class Timeouts
 
   public static TimeSpan Validate(TimeSpan value, string name)
   {
-    if (value <= TimeSpan.Zero || value > Max)
+    if (value < TimeSpan.FromMilliseconds(1) || value > Max)
     {
-      throw new ArgumentOutOfRangeException(name, value, $"{name} は 0 より大きく {Max.TotalDays:0} 日以下にしてください。");
+      throw new ArgumentOutOfRangeException(name, value, $"{name} は 1 から {int.MaxValue} ミリ秒の範囲で指定してください。");
     }
 
     return value;
