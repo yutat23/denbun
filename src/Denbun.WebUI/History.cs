@@ -44,6 +44,9 @@ internal sealed record Entry
   /// <summary>機器からの要求。</summary>
   public bool Request { get; init; }
 
+  /// <summary>組み立て済みのバイト列を送った。文字列として送り直しても同じにならない。</summary>
+  public bool Raw { get; init; }
+
   public string? Error { get; init; }
 
   public string? Incomplete { get; init; }

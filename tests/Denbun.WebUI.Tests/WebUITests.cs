@@ -100,6 +100,23 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task バイト列で送った電文は_そのことが画面に届く()
+  {
+    await using var site = await Site.StartAsync();
+    await site.Client.RequestAsync("TEXT");
+    await site.Client.RequestAsync(Request.Raw("RAW\r"u8.ToArray()));
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var entries = (await stream.ReadAsync()).Data.GetProperty("entries").EnumerateArray()
+        .Where(static e => e.GetProperty("kind").GetString() == "sending")
+        .ToArray();
+
+    Assert.Equal(2, entries.Length);
+    Assert.False(entries[0].TryGetProperty("raw", out _));
+    Assert.True(entries[1].GetProperty("raw").GetBoolean());
+  }
+
+  [Fact]
   public async Task 内容を記録しない設定では_電文が画面に届かない()
   {
     await using var site = await Site.StartAsync(o => o.RecordMessages = false);

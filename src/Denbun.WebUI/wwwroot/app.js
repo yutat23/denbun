@@ -130,7 +130,16 @@ function visibleItems() {
 }
 
 /**
+ * 定期照会の応答を比べるための値。文字にできないバイトの違いや、終端の違いも見落とさないよう、バイト列と終端で比べる。
+ * 内容を記録していない場合や、長くて一部を省いた場合は、比べられないので null。
+ */
+const answerOf = (item) => item.received.some((e) => e.hex == null || e.truncated)
+  ? null
+  : item.received.map((e) => `${e.hex}/${e.terminator ?? ''}`).join('\n');
+
+/**
  * 成功した同じ定期照会が続くところを 1 行にする。応答が変わったところでは分ける。
+ * 応答を比べられない照会は、比べられるものとは分け、変化が分からないことを示す。
  * 行の時刻と並びは、まとまりの最初に合わせる。応答が変わった時刻が分かり、照会のたびに行が入れ替わることもない。
  */
 function groupPolls(items) {
@@ -150,15 +159,16 @@ function groupPolls(items) {
       continue;
     }
     const question = `${item.target}\n${item.sent.flatMap((e) => e.messages ?? []).join('\n')}`;
-    const answer = item.received.map((e) => e.text).join('\n');
+    const answer = answerOf(item);
     const previous = answers.get(question);
-    const changed = previous !== undefined && previous !== answer;
+    const split = previous !== undefined && previous !== answer;
+    const changed = split && previous !== null && answer !== null;
     answers.set(question, answer);
     let group = groups.get(question);
-    if (!group || changed) {
+    if (!group || split) {
       // 先頭の照会が間引かれても同じ行とみなし、最初の時刻、回数、開いた状態を保つ
       const known = runs.get(item);
-      const run = known && !keys.has(known.key) ? known : { key: `polls ${item.key}`, date: item.date, count: 1, changed };
+      const run = known && !keys.has(known.key) ? known : { key: `polls ${item.key}`, date: item.date, count: 1, changed, uncompared: answer === null };
       keys.add(run.key);
       group = { ...run, type: 'group', target: item.target, count: run.count - 1, items: [], latest: 0, chain: group?.chain ?? [] };
       group.chain.push(group);
@@ -166,7 +176,7 @@ function groupPolls(items) {
     }
     group.items.push(item);
     group.count++;
-    runs.set(item, { key: group.key, date: group.date, count: group.count, changed: group.changed });
+    runs.set(item, { key: group.key, date: group.date, count: group.count, changed: group.changed, uncompared: group.uncompared });
     group.latest = Math.max(group.latest, item.version);
     group.version = `${group.count} ${group.items[0].key} ${group.latest}`;
   }
@@ -251,6 +261,7 @@ function buildSummary(row) {
     cells[0] = timeCell(row.date);
     cells[2].append(h('span', { class: 'tag' }, row.count > 1 ? `定期照会 ${row.count}回(最後は ${formatDay(last.date) === formatDay(row.date) ? '' : `${last.date.getMonth() + 1}/${last.date.getDate()} `}${formatTime(last.date)})` : '定期照会'));
     if (row.changed) cells[3].append(h('span', { class: 'tag' }, '応答が変化'));
+    if (row.uncompared && row.count > 1) cells[3].append(h('span', { class: 'tag' }, '応答の変化は不明'));
     return cells;
   }
   if (row.type === 'op') {
@@ -340,14 +351,26 @@ function buildDetail(row) {
     if (entry.remote) add('相手', entry.remote);
   }
   const content = [h('table', null, h('tbody', null, rows))];
-  const messages = row.type === 'op' ? requestsOf(row).flatMap((e) => e.messages ?? []) : [];
-  if (messages.length && !requestsOf(row).some((e) => e.truncated) && canSendTo(row.target)) {
+  const message = row.type === 'op' ? resendableOf(row) : null;
+  if (message !== null && canSendTo(row.target)) {
     content.push(h('button', {
       type: 'button', class: 'quiet',
-      onclick: () => { select(row.target); ui.sendText.value = messages.join('\n'); ui.sendText.focus(); },
+      onclick: () => { select(row.target); ui.sendText.value = message; ui.sendText.focus(); },
     }, '送信欄に入れる'));
   }
   return content;
+}
+
+/**
+ * 送信欄から同じように送り直せる電文。文字列 1 件の操作に限る。
+ * 先に送る電文がある操作は、送信欄では 1 行ずつ応答を待って送るので、元と同じ送り方にならない。
+ * バイト列で送った電文は、読める形に直してあるので、文字列として送ると別のバイト列になる。
+ */
+function resendableOf(item) {
+  const requests = requestsOf(item);
+  if (requests.length !== 1) return null;
+  const [request] = requests;
+  return request.messages?.length === 1 && !request.raw && !request.truncated ? request.messages[0] : null;
 }
 
 /** 詳細では、電文の終端まで見せる。 */
