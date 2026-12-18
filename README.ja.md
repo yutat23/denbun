@@ -144,14 +144,17 @@ try
 catch (DeviceException ex)
 {
     // 機器が拒否した
+    Console.WriteLine($"拒否されました: {ex.Message}");
 }
 catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 {
     // 電文は送っていない。送り直しても二重に実行されない
+    Console.WriteLine($"送れませんでした: {ex.Reason}");
 }
 catch (DenbunException ex)
 {
-    // 届いた可能性がある。送り直さず、まず状態を確かめる(理由は ex.Reason。DenbunFailure.ResponseTimeout など)
+    // 届いた可能性がある。送り直さず、まず状態を確かめる
+    Console.WriteLine($"結果が分かりません: {ex.Reason}"); // ResponseTimeout など
 }
 ```
 

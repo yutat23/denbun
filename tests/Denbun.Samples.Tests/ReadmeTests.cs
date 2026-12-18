@@ -1,0 +1,422 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Denbun.Samples.Tests;
+
+/// <summary>コンソールの出力と作業ファイルを使うので、ほかのテストと同時には動かさない。</summary>
+[CollectionDefinition(nameof(ReadmeTests), DisableParallelization = true)]
+public sealed class ReadmeCollection;
+
+/// <summary>
+/// README の C# の例を、読者が置くファイルの単位でそのままコンパイルし、架空の切替器のスタブを相手に動かす。
+/// 書き換えるのは、例の接続先(192.0.2.10:5000)をスタブの接続先にすることだけ。
+/// </summary>
+[Collection(nameof(ReadmeTests))]
+public sealed class ReadmeTests
+{
+  private static readonly string Root = FindRoot();
+
+  private static readonly Regex Block = new("```(?<lang>[a-z]*)\\n(?<code>.*?)\\n```", RegexOptions.Singleline);
+
+  /// <summary>コンソールアプリの既定(ImplicitUsings)と同じ。</summary>
+  private const string ImplicitUsings = """
+      global using System;
+      global using System.Collections.Generic;
+      global using System.IO;
+      global using System.Linq;
+      global using System.Net.Http;
+      global using System.Threading;
+      global using System.Threading.Tasks;
+      """;
+
+  public static TheoryData<string> Readmes => new() { "README.ja.md", "README.md" };
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task 最初の例は_照会の応答の本文と終端を表示する(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var program = Connect(First(readme), stub);
+
+    var output = await RunAsync(Compile(("Program.cs", program)));
+
+    Assert.Equal(["1;2;3", "#"], Lines(output));
+    Assert.Equal(["P"], stub.Received);
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task 機器クラスの例は_最初の例のクライアントで切り替えてから照会する(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var program = Connect(First(readme), stub) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"));
+
+    await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
+
+    Assert.Equal(["P", "X1=9", "P"], stub.Received);
+    Assert.Equal(9, stub.Routing[0]);
+  }
+
+  [Theory]
+  [InlineData("README.ja.md", Mode.Normal, "")]
+  [InlineData("README.md", Mode.Normal, "")]
+  [InlineData("README.ja.md", Mode.Reject, "拒否されました: 機器が拒否しました")]
+  [InlineData("README.md", Mode.Reject, "Rejected: ")]
+  [InlineData("README.ja.md", Mode.Silent, "結果が分かりません: ResponseTimeout")]
+  [InlineData("README.md", Mode.Silent, "Result unknown: ResponseTimeout")]
+  [InlineData("README.ja.md", Mode.Stopped, "送れませんでした: NotConnected")]
+  [InlineData("README.md", Mode.Stopped, "Not sent: NotConnected")]
+  public async Task 失敗の例は_拒否と_送れなかったことと_結果が分からないことを分ける(string readme, Mode mode, string expected)
+  {
+    await using var stub = await Stub.StartAsync(mode);
+    // README では、client と switcher は前の例で作ったもの。ここでは期限だけを短くして作る
+    var prefix = $$"""
+        using System.Text;
+        using Denbun;
+
+        await using var client = new DenbunClient(new ClientOptions
+        {
+            Host = "127.0.0.1",
+            Port = {{stub.Port}},
+            Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+            QueueTimeout = TimeSpan.FromSeconds(1),
+            ResponseTimeout = TimeSpan.FromSeconds(1),
+        });
+        client.Start();
+        var switcher = new Switcher(client);
+
+        """;
+    var program = prefix + Find(readme, "csharp", c => c.StartsWith("try\n{\n    await switcher.SwitchAsync", StringComparison.Ordinal));
+
+    var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
+
+    if (expected == "")
+    {
+      Assert.Empty(Lines(output));
+    }
+    else
+    {
+      Assert.StartsWith(expected, Assert.Single(Lines(output)), StringComparison.Ordinal);
+    }
+
+    // どの失敗でも、送り直さない
+    Assert.Equal(mode == Mode.Stopped ? Array.Empty<string>() : ["X1=9"], stub.Received);
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task 定期照会の例は_結果を処理に渡す(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var program = Connect(First(readme), stub) + "\n"
+        + Find(readme, "csharp", c => c.StartsWith("client.Poll(GetRouting, every:", StringComparison.Ordinal))
+        + "\nawait Done.Task.WaitAsync(TimeSpan.FromSeconds(10));\n";
+
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
+
+    Assert.Equal(["1;2;3", "#", "updated: 1,2,3"], Lines(output));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task 定期照会の例は_照会の失敗をonErrorに渡す(string readme)
+  {
+    await using var stub = await Stub.StartAsync(Mode.Reject);
+    var program = Connect(First(readme), stub) + "\n"
+        + Find(readme, "csharp", c => c.Contains("onError: (exception, token) => ReportPollErrorAsync(exception, token)"))
+        + "\nawait Done.Task.WaitAsync(TimeSpan.FromSeconds(10));\n";
+
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
+
+    Assert.Equal(["", "!", "failed: DeviceException"], Lines(output));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task DIを使わない設定ファイルの例は_設定ファイルの接続先に照会する(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var settings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+    Assert.False(File.Exists(settings), "出力先に appsettings.json がすでにあります。");
+    File.WriteAllText(settings, Connect(Find(readme, "json", c => c.Contains("\"Switcher\": {")), stub));
+    try
+    {
+      var program = Find(readme, "csharp", c => c.Contains(".AddJsonFile(\"appsettings.json\")"));
+
+      var output = await RunAsync(Compile(("Program.cs", program)));
+
+      Assert.Equal(["1;2;3"], Lines(output));
+      Assert.Equal(["P"], stub.Received);
+    }
+    finally
+    {
+      File.Delete(settings);
+    }
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task GenericHostの例は_設定ファイルの機器を登録して切り替える(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var folder = Directory.CreateTempSubdirectory("denbun-readme-");
+    try
+    {
+      // README では作業フォルダから読む。ここでは --contentRoot で同じ場所を指す
+      File.WriteAllText(
+          Path.Combine(folder.FullName, "appsettings.json"),
+          Connect(Find(readme, "json", c => c.Contains("\"Clients\": {")), stub));
+      var program = Find(readme, "csharp", c => c.Contains("await host.StartAsync();"));
+
+      await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))), "--contentRoot", folder.FullName);
+
+      Assert.Equal(["X1=9"], stub.Received);
+    }
+    finally
+    {
+      folder.Delete(recursive: true);
+    }
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public void DIの登録の例は_コンパイルできる(string readme)
+  {
+    // builder、GetRouting、AlarmLog、ScreenState は、README では例の外にあるもの
+    var harness = Harness(readme) + """
+
+        partial class Program
+        {
+            static readonly Microsoft.Extensions.Hosting.HostApplicationBuilder builder =
+                Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        }
+
+        sealed class AlarmLog
+        {
+            public Task WriteAsync(string text, CancellationToken token) => Task.CompletedTask;
+        }
+
+        sealed class ScreenState
+        {
+            public Task UpdateAsync(int[] routing, CancellationToken token) => Task.CompletedTask;
+        }
+        """;
+    var program = Find(readme, "csharp", c => c.Contains("denbun.Client(\"switcher\")"));
+
+    Compile(("Program.cs", program), ("Harness.cs", harness));
+  }
+
+  public enum Mode
+  {
+    Normal,
+    Reject,
+    Silent,
+    Stopped,
+  }
+
+  private static string First(string readme)
+    => Find(readme, "csharp", c => c.Contains("Frame frame = await client.RequestAsync(\"P\");"));
+
+  private static string Switcher(string readme)
+    => Find(readme, "csharp", c => c.StartsWith("// Switcher.cs\n", StringComparison.Ordinal));
+
+  /// <summary>
+  /// README で例の外にある GetRouting と、定期照会の結果を受け取る処理。
+  /// 最上位の文から private のメンバーを参照できるよう、最上位の文が入る Program クラスに置く。
+  /// </summary>
+  private static string Harness(string readme) => $$"""
+      using Denbun;
+
+      partial class Program
+      {
+          {{Find(readme, "csharp", c => c.StartsWith("static readonly Request<int[]> GetRouting", StringComparison.Ordinal)).Replace("\n", "\n    ")}}
+
+          static readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+          static Task UpdateScreenAsync(int[] routing, CancellationToken token)
+          {
+              if (Done.TrySetResult())
+              {
+                  Console.WriteLine($"updated: {string.Join(",", routing)}");
+              }
+
+              return Task.CompletedTask;
+          }
+
+          static Task ReportPollErrorAsync(Exception exception, CancellationToken token)
+          {
+              if (Done.TrySetResult())
+              {
+                  Console.WriteLine($"failed: {exception.GetType().Name}");
+              }
+
+              return Task.CompletedTask;
+          }
+      }
+      """;
+
+  /// <summary>言語を問わず、条件に合うブロックがちょうど 1 つあることを確かめて返す。</summary>
+  private static string Find(string readme, string lang, Func<string, bool> match)
+  {
+    var text = File.ReadAllText(Path.Combine(Root, readme)).Replace("\r\n", "\n");
+    var found = Block.Matches(text)
+        .Where(b => b.Groups["lang"].Value == lang && match(b.Groups["code"].Value))
+        .Select(b => b.Groups["code"].Value)
+        .ToList();
+    Assert.True(found.Count == 1, $"{readme} に、条件に合う {lang} のブロックが {found.Count} 個あります。");
+    return found[0];
+  }
+
+  /// <summary>例の接続先を、スタブの接続先に置き換える。どちらも 1 か所ずつあることを確かめる。</summary>
+  private static string Connect(string code, Stub stub)
+  {
+    Assert.Single(Regex.Matches(code, Regex.Escape("\"192.0.2.10\"")));
+    Assert.Single(Regex.Matches(code, "Port\"?(:| =) 5000"));
+    return Regex.Replace(code.Replace("\"192.0.2.10\"", "\"127.0.0.1\""), "(Port\"?(:| =) )5000", $"${{1}}{stub.Port}");
+  }
+
+  private static string[] Lines(string output)
+  {
+    var text = output.Replace("\r\n", "\n").TrimEnd('\n');
+    return text == "" ? [] : text.Split('\n');
+  }
+
+  /// <summary>読者のプロジェクトと同じく、Nullable を有効にしてコンパイルする。警告も失敗とする。</summary>
+  private static byte[] Compile(params (string Name, string Code)[] files)
+  {
+    var parse = new CSharpParseOptions(LanguageVersion.Latest);
+    var trees = files.Append(("Usings.cs", ImplicitUsings))
+        .Select(f => CSharpSyntaxTree.ParseText(f.Item2, parse, f.Item1, Encoding.UTF8))
+        .ToList();
+    var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+        .Split(Path.PathSeparator)
+        .Where(path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+        .Select(path => MetadataReference.CreateFromFile(path));
+    var compilation = CSharpCompilation.Create(
+        "ReadmeExample",
+        trees,
+        references,
+        new CSharpCompilationOptions(OutputKind.ConsoleApplication, nullableContextOptions: NullableContextOptions.Enable));
+
+    using var image = new MemoryStream();
+    var result = compilation.Emit(image);
+    var problems = result.Diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning).ToList();
+    Assert.True(
+        result.Success && problems.Count == 0,
+        string.Join("\n", problems.Select(d => d.ToString())) + "\n\n" + string.Join("\n----\n", files.Select(f => $"// {f.Name}\n{f.Code}")));
+    return image.ToArray();
+  }
+
+  /// <summary>コンパイルした例を、この処理の中で動かし、コンソールへの出力を返す。</summary>
+  private static async Task<string> RunAsync(byte[] image, params string[] args)
+  {
+    var context = new AssemblyLoadContext("readme", isCollectible: true);
+    var original = Console.Out;
+    var output = new StringWriter();
+    try
+    {
+      var assembly = context.LoadFromStream(new MemoryStream(image));
+      var main = assembly.GetType("Program", throwOnError: true)!
+          .GetMethod("<Main>$", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+      Console.SetOut(output);
+      await ((Task)main.Invoke(null, [args])!).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+    finally
+    {
+      Console.SetOut(original);
+      context.Unload();
+    }
+
+    return output.ToString();
+  }
+
+  private static string FindRoot()
+  {
+    for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+    {
+      if (File.Exists(Path.Combine(directory.FullName, "Denbun.slnx")))
+      {
+        return directory.FullName;
+      }
+    }
+
+    throw new InvalidOperationException("リポジトリの場所が分かりません。");
+  }
+
+  /// <summary>README の架空の切替器。P で状態を返し、X{出力}={入力} で切り替えて # だけを返す。</summary>
+  private sealed class Stub : IAsyncDisposable
+  {
+    private readonly DenbunServer _server;
+    private readonly Mode _mode;
+    private readonly ConcurrentQueue<string> _received = new();
+
+    private Stub(Mode mode)
+    {
+      _mode = mode;
+      _server = new DenbunServer(new ServerOptions
+      {
+        Address = IPAddress.Loopback,
+        Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+      });
+      _server.Handle((_, frame, _) => Task.FromResult(Respond(frame.Text)));
+    }
+
+    public int[] Routing { get; } = [1, 2, 3];
+
+    public int Port { get; private set; }
+
+    public string[] Received => [.. _received];
+
+    public static async Task<Stub> StartAsync(Mode mode = Mode.Normal)
+    {
+      var stub = new Stub(mode);
+      await stub._server.StartAsync();
+      stub.Port = stub._server.Port;
+      if (mode == Mode.Stopped)
+      {
+        // 空いているポートを確かめてから止め、つながらない接続先にする
+        await stub._server.StopAsync();
+      }
+
+      return stub;
+    }
+
+    public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+
+    private Reply Respond(string command)
+    {
+      _received.Enqueue(command);
+      if (_mode == Mode.Reject)
+      {
+        return Reply.Text("", "!");
+      }
+
+      if (command == "P")
+      {
+        lock (Routing)
+        {
+          return Reply.Text(string.Join(';', Routing));
+        }
+      }
+
+      var match = Regex.Match(command, "^X(\\d+)=(\\d+)$");
+      if (!match.Success)
+      {
+        return Reply.Text("", "?");
+      }
+
+      lock (Routing)
+      {
+        Routing[int.Parse(match.Groups[1].Value) - 1] = int.Parse(match.Groups[2].Value);
+      }
+
+      return _mode == Mode.Silent ? Reply.None : Reply.Text("");
+    }
+  }
+}

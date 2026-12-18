@@ -146,14 +146,17 @@ try
 catch (DeviceException ex)
 {
     // The device rejected it.
+    Console.WriteLine($"Rejected: {ex.Message}");
 }
 catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 {
     // The message was not sent. Sending it again cannot execute it twice.
+    Console.WriteLine($"Not sent: {ex.Reason}");
 }
 catch (DenbunException ex)
 {
-    // It may have arrived. Check the state first instead of resending (see ex.Reason, e.g. DenbunFailure.ResponseTimeout).
+    // It may have arrived. Check the state first instead of resending.
+    Console.WriteLine($"Result unknown: {ex.Reason}"); // ResponseTimeout, for example
 }
 ```
 
