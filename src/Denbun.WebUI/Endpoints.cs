@@ -238,10 +238,7 @@ internal static class Endpoints
     }
     catch (Exception ex) when (ex is DenbunException or ArgumentException)
     {
-      // 文字コードで表せない文字の例外には、その文字が入る。denbun が投げる他の誤りは、決まった文
-      var error = record || ex is not EncoderFallbackException
-          ? ex.Message
-          : "文字コードで表せない文字が含まれています(内容を記録しない設定のため、文字は示しません)。";
+      var error = record ? ex.Message : DescribeWithoutContent(ex);
       ui.Logger.LogWarning(
           "監視画面({RemoteAddress})から {Name} への送信が失敗しました: {Error}",
           remote, client.Name, record || ex is not DenbunException denbun ? error : denbun.Reason.ToString());
@@ -261,6 +258,18 @@ internal static class Endpoints
       return context.Response.WriteAsJsonAsync(new SendResult(error), Json, context.RequestAborted);
     }
   }
+
+  /// <summary>
+  /// 内容を記録しない設定のときの、失敗の説明。<see cref="DenbunException"/> と denbun が投げた誤りは決まった文なのでそのまま使う。
+  /// 文字コードの例外には表せなかった文字が入り、利用側が渡した文字コードの例外には何が入るか分からないので、決まった文に置き換える。
+  /// </summary>
+  private static string DescribeWithoutContent(Exception exception) => exception switch
+  {
+    DenbunException => exception.Message,
+    EncoderFallbackException => "文字コードで表せない文字が含まれています(内容を記録しない設定のため、文字は示しません)。",
+    _ when exception.TargetSite?.Module.Assembly == typeof(DenbunClient).Assembly => exception.Message,
+    _ => "電文を組み立てられませんでした(内容を記録しない設定のため、詳しい説明は示しません)。",
+  };
 
   /// <returns>大きすぎるか、形式が違えば null。</returns>
   private static async Task<SendRequest?> ReadSendRequestAsync(HttpRequest request)

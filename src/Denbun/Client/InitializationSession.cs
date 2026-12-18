@@ -358,9 +358,9 @@ internal static class Initialization
   /// <param name="HasExchanged">送受信をしたか。</param>
   internal sealed record State(FrameDecoder Decoder, int HiddenBytes, bool HasExchanged);
 
-  /// <summary>失敗した理由。秘密を含まない。元の例外は、内部の例外に受信内容を含み得るので残さない。</summary>
-  /// <param name="Message">何番目の処理で、何が起きたか。利用側が書いた文は含まない。</param>
-  /// <param name="DeviceMessage">機器の拒否として利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。なければ null。</param>
+  /// <summary>失敗した理由。元の例外は、内部の例外に受信内容を含み得るので残さない。</summary>
+  /// <param name="Message">何番目の処理で、何が起きたか。秘密も、利用側が書いた文も含まない。</param>
+  /// <param name="DeviceMessage">機器の拒否として利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。秘密や受信内容を含み得る。なければ null。</param>
   internal sealed record Failure(string Message, string? DeviceMessage = null);
 
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
