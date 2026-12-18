@@ -493,10 +493,14 @@ public class ClientTests
   public void 要求の定義は_外から書き換えられない()
   {
     var request = Request.Create("A");
+    var data = new byte[] { 1, 2 };
+    var raw = Request.Raw(data).PrecededByRaw(data);
+    data[0] = 9;
 
-    Assert.Throws<NotSupportedException>(() => ((IList<string>)request.Messages)[0] = "B");
-    Assert.Equal(["B", "A"], request.PrecededBy("B").Messages);
-    Assert.Equal(["A"], request.Messages);
+    Assert.Throws<NotSupportedException>(() => ((IList<OutgoingMessage>)request.Messages)[0] = OutgoingMessage.FromText("B"));
+    Assert.Equal(["B", "A"], request.PrecededBy("B").Messages.Select(static m => m.Text));
+    Assert.Equal(["A"], request.Messages.Select(static m => m.Text));
+    Assert.All(raw.Messages, static m => Assert.Equal([1, 2], m.Data!));
   }
 
   [Fact]

@@ -5,6 +5,25 @@ namespace Denbun;
 /// <summary>制御文字をログやエラーメッセージで読める形にする。</summary>
 internal static class ControlText
 {
+  /// <summary>ASCII の表示できる文字はそのまま、それ以外のバイトは <c>\x02</c> の形にする。</summary>
+  public static string EscapeBytes(ReadOnlySpan<byte> data)
+  {
+    var builder = new StringBuilder(data.Length);
+    foreach (var value in data)
+    {
+      if (value is >= 0x20 and < 0x7F and not (byte)'\\')
+      {
+        builder.Append((char)value);
+      }
+      else
+      {
+        builder.Append($"\\x{value:X2}");
+      }
+    }
+
+    return builder.ToString();
+  }
+
   public static string Escape(string text)
   {
     StringBuilder? builder = null;

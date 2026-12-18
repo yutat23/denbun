@@ -516,6 +516,7 @@ public class ParseTests
   {
     Assert.Throws<ArgumentNullException>(() => Request.Create(null!));
     Assert.Throws<ArgumentException>(() => Request.Create("A").PrecededBy());
+    Assert.Throws<ArgumentException>(() => Request.Create("A").PrecededByRaw());
     Assert.Throws<ArgumentException>(() => Request.Create("A").PrecededBy("B", null!));
   }
 }

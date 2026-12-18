@@ -10,7 +10,7 @@ public abstract class Framing
   /// <summary>1 電文の本文の最大バイト数の既定値。</summary>
   public const int DefaultMaxFrameBytes = 64 * 1024;
 
-  // 独自実装の公開は、内部の方式が 2 種類以上そろってから契約を決める
+  // 方式を増やすときは、継承ではなく Custom の長さの返し方で応える
   private protected Framing()
   {
   }
@@ -37,6 +37,26 @@ public abstract class Framing
       int maxFrameBytes = DefaultMaxFrameBytes)
       => new DelimitedFraming(encoding, send, receive, maxFrameBytes);
 
+  /// <summary>
+  /// 届いている分から、先頭の電文の全長を決める方式を作る。長さを持つ電文や、バイナリの電文に使う。
+  /// </summary>
+  /// <param name="readLength">先頭の電文の全長を返す。まだ分からなければ null。</param>
+  /// <param name="encoding"><see cref="Frame.Text"/> に使う文字コード。省略すると ASCII。</param>
+  /// <param name="maxFrameBytes">1 電文の全長の最大バイト数。超える長さが返った場合や、ここまで受信しても長さが分からない場合は、接続を作り直す。</param>
+  /// <remarks>
+  /// 切り出した電文は、ヘッダーや検査値も含めて <see cref="Frame.Payload"/> に入り、<see cref="Frame.Terminator"/> は空文字になる。
+  /// 送るときは、組み立てたバイト列を <see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/> で渡す。
+  /// 文字列を送ろうとすると <see cref="ArgumentException"/> になる。
+  /// </remarks>
+  /// <example>
+  /// <code>
+  /// // 4 バイト目が本文の長さで、前後に合わせて 5 バイト付く
+  /// Framing.Custom(data => data.Length &lt; 4 ? null : data[3] + 5);
+  /// </code>
+  /// </example>
+  public static Framing Custom(FrameLengthReader readLength, Encoding? encoding = null, int maxFrameBytes = DefaultMaxFrameBytes)
+      => new CustomFraming(readLength, encoding, maxFrameBytes);
+
   /// <summary>本文を送信用のバイト列にする。</summary>
   /// <param name="text">本文。終端は含めない。</param>
   /// <param name="terminator">既定と異なる終端を使う場合に指定する。</param>
@@ -44,6 +64,9 @@ public abstract class Framing
 
   /// <summary>終端を付けず、文字コードの変換だけを行う。</summary>
   internal abstract byte[] EncodeRaw(string data);
+
+  /// <summary>組み立て済みのバイト列を、ログや監視画面で読める形にする。</summary>
+  internal abstract string Describe(byte[] data);
 
   /// <summary>接続 1 本分の受信状態を作る。</summary>
   internal abstract FrameDecoder CreateDecoder();
@@ -62,4 +85,4 @@ internal abstract class FrameDecoder
 }
 
 /// <summary>受信データから電文の境界を決められない。接続を破棄する以外に回復できない。</summary>
-internal sealed class FramingException(string message) : Exception(message);
+internal sealed class FramingException(string message, Exception? innerException = null) : Exception(message, innerException);

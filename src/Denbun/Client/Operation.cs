@@ -32,25 +32,28 @@ internal sealed class Operation
   private readonly Stopwatch _waiting = Stopwatch.StartNew();
   private static long _lastId;
 
-  public Operation(IReadOnlyList<string> messages, Framing framing)
+  public Operation(IReadOnlyList<OutgoingMessage> messages, Framing framing)
   {
-    Messages = messages;
-
     // 変換できない文字などの誤りは、並ぶ前に呼び出し側へ返す
-    var frames = messages.Select(message => framing.Encode(message)).ToArray();
-    Data = new byte[frames.Sum(static f => f.Length)];
+    Parts = messages.Select(message => message.Data ?? framing.Encode(message.Text!)).ToArray();
+    Messages = messages.Select(message => message.Text ?? framing.Describe(message.Data!)).ToArray();
+    Data = new byte[Parts.Sum(static f => f.Length)];
     var offset = 0;
-    foreach (var frame in frames)
+    foreach (var part in Parts)
     {
-      frame.CopyTo(Data, offset);
-      offset += frame.Length;
+      part.CopyTo(Data, offset);
+      offset += part.Length;
     }
   }
 
   /// <summary>記録で、送信と応答を対応付けるための番号。</summary>
   public long Id { get; } = Interlocked.Increment(ref _lastId);
 
+  /// <summary>ログや監視画面に出す形の電文。バイト列で渡されたものは、読める形にしてある。</summary>
   public IReadOnlyList<string> Messages { get; }
+
+  /// <summary>電文ごとの、送信するバイト列。</summary>
+  public IReadOnlyList<byte[]> Parts { get; }
 
   /// <summary>送信するバイト列。途中に何も挟まらないよう、1 回で書き込む。</summary>
   public byte[] Data { get; }

@@ -1,11 +1,30 @@
 namespace Denbun;
 
+/// <summary>送る電文 1 件。文字列なら終端を付けて送り、バイト列ならそのまま送る。</summary>
+internal sealed class OutgoingMessage
+{
+  private OutgoingMessage(string? text, byte[]? data)
+  {
+    Text = text;
+    Data = data;
+  }
+
+  public string? Text { get; }
+
+  public byte[]? Data { get; }
+
+  public static OutgoingMessage FromText(string text) => new(text, null);
+
+  /// <summary>呼び出し側が後から配列を書き換えても影響しないよう、写しを持つ。</summary>
+  public static OutgoingMessage FromData(byte[] data) => new(null, (byte[])data.Clone());
+}
+
 /// <summary>
 /// 1 つの操作として送る電文と、その応答の受け取り方。不変なので、定義を使い回せる。
 /// </summary>
 public sealed class Request
 {
-  private Request(string message)
+  private Request(OutgoingMessage message)
   {
     Messages = Array.AsReadOnly([message]);
   }
@@ -19,7 +38,7 @@ public sealed class Request
   }
 
   /// <summary>送る電文。この順に送り、途中に他の操作は割り込まない。</summary>
-  public IReadOnlyList<string> Messages { get; private set; }
+  internal IReadOnlyList<OutgoingMessage> Messages { get; private set; }
 
   internal Func<Frame, bool>? IsComplete { get; private set; }
 
@@ -36,7 +55,13 @@ public sealed class Request
   /// </remarks>
   /// <param name="message">送る電文。終端は自動で付くため含めない。</param>
   public static Request Create(string message)
-      => new(message ?? throw new ArgumentNullException(nameof(message)));
+      => new(OutgoingMessage.FromText(message ?? throw new ArgumentNullException(nameof(message))));
+
+  /// <summary>組み立て済みのバイト列を 1 件送り、その応答を待つ要求を作る。終端は付けず、調べもしない。</summary>
+  /// <remarks><see cref="Framing.Custom"/> で使う。ヘッダー、長さ、検査値も含めて渡す。</remarks>
+  /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。</param>
+  public static Request Raw(byte[] data)
+      => new(OutgoingMessage.FromData(data ?? throw new ArgumentNullException(nameof(data))));
 
   /// <summary>
   /// 条件を満たす電文が届くまで受け取る。複数行の応答や、先行する電文が異常時だけ応答する機器で使う。
@@ -52,13 +77,23 @@ public sealed class Request
   /// </remarks>
   /// <param name="messages">先に送る電文。終端は自動で付くため含めない。</param>
   public Request PrecededBy(params string[] messages)
+      => Prepend(messages, OutgoingMessage.FromText, nameof(messages));
+
+  /// <summary>この要求の前に送るバイト列を加える。終端は付けず、調べもしない。</summary>
+  /// <remarks><inheritdoc cref="PrecededBy" path="/remarks"/></remarks>
+  /// <param name="messages">先に送るバイト列。写しを取る。</param>
+  public Request PrecededByRaw(params byte[][] messages)
+      => Prepend(messages, OutgoingMessage.FromData, nameof(messages));
+
+  private Request Prepend<TMessage>(TMessage[] messages, Func<TMessage, OutgoingMessage> create, string parameterName)
+      where TMessage : class
   {
     if (messages is null || messages.Length == 0 || messages.Any(static m => m is null))
     {
-      throw new ArgumentException("電文を 1 つ以上指定してください。", nameof(messages));
+      throw new ArgumentException("電文を 1 つ以上指定してください。", parameterName);
     }
 
-    return new Request(this) { Messages = Array.AsReadOnly([.. messages, .. Messages]) };
+    return new Request(this) { Messages = Array.AsReadOnly([.. messages.Select(create), .. Messages]) };
   }
 
   /// <summary>受け付けてから送信を始めるまでの期限を、この要求だけ変える。</summary>
@@ -122,6 +157,9 @@ public sealed class Request<T>
 
   /// <inheritdoc cref="Request.PrecededBy"/>
   public Request<T> PrecededBy(params string[] messages) => new(Inner.PrecededBy(messages), _parse);
+
+  /// <inheritdoc cref="Request.PrecededByRaw"/>
+  public Request<T> PrecededByRaw(params byte[][] messages) => new(Inner.PrecededByRaw(messages), _parse);
 
   /// <inheritdoc cref="Request.Until"/>
   public Request<T> Until(Func<Frame, bool> isComplete) => new(Inner.Until(isComplete), _parse);

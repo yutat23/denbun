@@ -224,13 +224,13 @@ public class InvariantTests
   public async Task 不変条件3_取り下げの処理が届く前でも_キャンセル済みや期限切れの操作は始めない()
   {
     var queue = new OperationQueue(10);
-    queue.Enqueue(new Operation(["CANCELLED"], Create.CrFraming)
+    queue.Enqueue(new Operation([OutgoingMessage.FromText("CANCELLED")], Create.CrFraming)
     {
       QueueTimeout = Wait.Limit,
       CancellationToken = new CancellationToken(canceled: true),
     });
-    queue.Enqueue(new Operation(["EXPIRED"], Create.CrFraming) { QueueTimeout = TimeSpan.FromMilliseconds(1) });
-    queue.Enqueue(new Operation(["VALID"], Create.CrFraming) { QueueTimeout = Wait.Limit });
+    queue.Enqueue(new Operation([OutgoingMessage.FromText("EXPIRED")], Create.CrFraming) { QueueTimeout = TimeSpan.FromMilliseconds(1) });
+    queue.Enqueue(new Operation([OutgoingMessage.FromText("VALID")], Create.CrFraming) { QueueTimeout = Wait.Limit });
     await Task.Delay(50);
     var started = new List<string>();
 

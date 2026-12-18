@@ -67,7 +67,7 @@ internal sealed class DelimitedFraming : Framing
     {
       throw new ArgumentException(
           "本文に終端が含まれています。終端は自動で付くので本文に含めないでください。" +
-          "複数の電文をまとめて送る場合は Request.Create(\"A\", \"B\") を使います。",
+          "応答のない電文を先に送る場合は PrecededBy を使います。",
           nameof(text));
     }
 
@@ -75,6 +75,8 @@ internal sealed class DelimitedFraming : Framing
   }
 
   internal override byte[] EncodeRaw(string data) => _encoding.GetBytes(data);
+
+  internal override string Describe(byte[] data) => ControlText.Escape(_encoding.GetString(data));
 
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 

@@ -3,11 +3,12 @@ namespace Denbun;
 /// <summary>受信した電文に対する返信。</summary>
 public sealed class Reply
 {
-  private Reply(string? content, string? terminator = null, bool isRaw = false)
+  private Reply(string? content, string? terminator = null, bool isRaw = false, byte[]? data = null)
   {
     Content = content;
     Terminator = terminator;
     IsRaw = isRaw;
+    Data = data;
   }
 
   /// <summary>返信しない。</summary>
@@ -18,6 +19,11 @@ public sealed class Reply
   internal string? Terminator { get; }
 
   internal bool IsRaw { get; }
+
+  /// <summary>組み立て済みのバイト列。これがあれば <see cref="Content"/> は使わない。</summary>
+  internal byte[]? Data { get; }
+
+  internal bool IsNone => Content is null && Data is null;
 
   /// <summary>電文を 1 件返す。</summary>
   /// <param name="text">本文。終端は自動で付くため含めない。終端だけを返す場合は空文字にする。</param>
@@ -35,4 +41,35 @@ public sealed class Reply
   /// <param name="data">送る文字列。</param>
   public static Reply Raw(string data)
       => new(data ?? throw new ArgumentNullException(nameof(data)), isRaw: true);
+
+  /// <summary>組み立て済みのバイト列を、そのまま返す。<see cref="Framing.Custom"/> で使う。</summary>
+  /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。</param>
+  public static Reply Raw(byte[] data)
+      => new(null, data: (byte[])(data ?? throw new ArgumentNullException(nameof(data))).Clone());
+
+  /// <summary>送るバイト列と、ログに書く形を作る。</summary>
+  /// <exception cref="ArgumentException">本文に終端が含まれる場合や、文字列を送れない切り出し方の場合。</exception>
+  internal (byte[] Data, string Text) Encode(Framing framing)
+  {
+    if (Data is not null)
+    {
+      return (Data, framing.Describe(Data));
+    }
+
+    if (IsRaw)
+    {
+      return (framing.EncodeRaw(Content!), Content!);
+    }
+
+    try
+    {
+      return (framing.Encode(Content!, Terminator), Content!);
+    }
+    catch (ArgumentException ex) when (framing is DelimitedFraming)
+    {
+      // 相手からは無応答に見えて原因が分かりにくいので、直し方まで伝える
+      throw new ArgumentException(
+          $"返信 \"{ControlText.Escape(Content!)}\" を送れません。{ex.Message} 終端込みの文字列をそのまま返すには Reply.Raw を使います。", ex);
+    }
+  }
 }

@@ -127,6 +127,20 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <exception cref="DenbunException">送れなかった場合。</exception>
   /// <exception cref="DenbunCanceledException">キャンセルした場合。電文が届いた可能性があるかも分かる。</exception>
   public Task SendAsync(string message, CancellationToken cancellationToken = default)
+      => Send(OutgoingMessage.FromText(message ?? throw new ArgumentNullException(nameof(message))), cancellationToken);
+
+  /// <summary>
+  /// 組み立て済みのバイト列を、応答を待たずに送る。終端は付けず、調べもしない。書き込みが終わると完了する。
+  /// </summary>
+  /// <remarks><inheritdoc cref="SendAsync" path="/remarks"/></remarks>
+  /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。</param>
+  /// <param name="cancellationToken"><inheritdoc cref="SendAsync" path="/param[@name='cancellationToken']"/></param>
+  /// <exception cref="DenbunException">送れなかった場合。</exception>
+  /// <exception cref="DenbunCanceledException">キャンセルした場合。電文が届いた可能性があるかも分かる。</exception>
+  public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
+      => Send(OutgoingMessage.FromData(data ?? throw new ArgumentNullException(nameof(data))), cancellationToken);
+
+  private Task Send(OutgoingMessage message, CancellationToken cancellationToken)
   {
     var operation = new Operation([message], _options.Framing!)
     {

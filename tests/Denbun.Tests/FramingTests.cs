@@ -130,7 +130,7 @@ public class FramingTests
   {
     var exception = Assert.Throws<ArgumentException>(() => Create.CrFraming.Encode("1,2\rw"));
 
-    Assert.Contains("Request.Create", exception.Message);
+    Assert.Contains("PrecededBy", exception.Message);
   }
 
   [Fact]

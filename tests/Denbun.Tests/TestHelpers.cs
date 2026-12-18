@@ -66,6 +66,28 @@ internal sealed class FakeDevice : IDisposable
 
     public async Task WriteAsync(string text) => await tcp.GetStream().WriteAsync(Encoding.Latin1.GetBytes(text));
 
+    public async Task WriteBytesAsync(byte[] data) => await tcp.GetStream().WriteAsync(data);
+
+    /// <summary>指定したバイト数だけ受信する。</summary>
+    public async Task<byte[]> ReadBytesAsync(int count)
+    {
+      var buffer = new byte[256];
+      while (_received.Count < count)
+      {
+        var read = await tcp.GetStream().ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit);
+        if (read == 0)
+        {
+          throw new EndOfStreamException("相手が切断しました。");
+        }
+
+        _received.AddRange(buffer.AsSpan(0, read));
+      }
+
+      var result = _received.GetRange(0, count).ToArray();
+      _received.RemoveRange(0, count);
+      return result;
+    }
+
     public async Task WaitForCloseAsync() => await ReadToEndAsync();
 
     /// <summary>切断されるまでに届いた残りを返す。</summary>
