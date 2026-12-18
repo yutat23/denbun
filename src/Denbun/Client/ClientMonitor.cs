@@ -79,17 +79,34 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   /// <summary>接続直後の処理の失敗。待ち時間が延びていくので、毎回警告に残す。</summary>
   /// <param name="message">何番目の処理で何が起きたか。秘密を含まない。</param>
-  /// <param name="exception">利用側が書いた <see cref="DeviceException"/>。なければ null。</param>
   /// <param name="failures">続けて失敗した回数。</param>
-  public void InitializationFailed(string message, DeviceException? exception, int failures)
+  /// <returns>記録した説明。</returns>
+  public string InitializationFailed(string message, int failures)
   {
     var error = $"接続直後の処理に失敗しました。{message}";
     RecordError(error);
-    logger.LogWarning(
-        exception, "{Name}: {Error}({Failures} 回目)。接続を作り直します", options.Name, error, failures);
+    logger.LogWarning("{Name}: {Error}({Failures} 回目)。接続を作り直します", options.Name, error, failures);
     if (trace.IsEnabled)
     {
       trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error });
+    }
+
+    return error;
+  }
+
+  /// <summary>接続直後の処理にキャンセルを伝える。登録された処理の例外は、秘密を含み得るので型名だけを残す。</summary>
+  public void CancelInitialization(CancellationTokenSource source)
+  {
+    try
+    {
+      source.Cancel();
+    }
+    catch (AggregateException ex)
+    {
+      logger.LogError(
+          "{Name}: 接続直後の処理で、キャンセル時に呼ばれた処理が例外を投げました: {Types}",
+          options.Name,
+          string.Join(", ", ex.InnerExceptions.Select(e => e.GetType().Name)));
     }
   }
 

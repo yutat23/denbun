@@ -572,25 +572,40 @@ internal sealed class Connection
   /// <returns>電文を切り出したか。</returns>
   private bool TryReadFrame(out Frame? frame)
   {
-    var before = _decoder.Buffered;
-    if (!_decoder.TryRead(out var read))
+    frame = null;
+    if (_hiddenBytes == 0)
     {
-      frame = null;
-      return false;
-    }
+      if (!_decoder.TryRead(out var read))
+      {
+        return false;
+      }
 
-    if (_hiddenBytes > 0)
-    {
-      // 初期化中のバイトは先頭にあるので、それを使い切るまでの電文が対象になる
-      var consumed = before - _decoder.Buffered;
-      _hiddenBytes = Math.Max(0, _hiddenBytes - consumed);
-      _monitor.HiddenFrame(consumed);
-      frame = null;
+      frame = read;
       return true;
     }
 
-    frame = read;
-    return true;
+    // 初期化中のバイトは先頭にあるので、それを使い切るまでの電文が対象になる。
+    // 電文を返さずに読み捨てた分(長い終端の続きなど)も数える
+    var before = _decoder.Buffered;
+    bool isRead;
+    try
+    {
+      isRead = _decoder.TryRead(out _);
+    }
+    catch (FramingException)
+    {
+      // 元の例外は、長さを読む処理が受信内容を含めて投げたものかもしれないので残さない
+      throw new FramingException("接続直後の処理の間に届いたデータを、電文として切り出せませんでした。");
+    }
+
+    var consumed = before - _decoder.Buffered;
+    _hiddenBytes = Math.Max(0, _hiddenBytes - consumed);
+    if (isRead)
+    {
+      _monitor.HiddenFrame(consumed);
+    }
+
+    return isRead;
   }
 
   private static void ReleaseIfAnswered(Exchange? exchange)

@@ -277,7 +277,9 @@ var options = new ClientOptions
 - Until it returns, the state stays `Connecting`. Requests wait in the queue.
 - `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
 - **Read the result before returning.** What arrives after it returns is logged as usual, and can look like the response to the first request.
-- Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages`. Only the kind and byte count are logged, at Debug level. A failure records which step stopped and the exception type; the message is kept only for `DeviceException`.
+- Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages`. Only the kind and byte count are logged, at Debug level. A failure records which step stopped and the exception type; the message is kept only for `DeviceException`, and its inner exception is never logged or passed on.
+- If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
+- Bytes that have arrived by the time it returns are treated the same way: frames containing them are dropped, never used as a response or notification.
 - If it throws or runs past `InitializationTimeout`, the connection is closed and made again, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it in `denbun.Client("name").ConfigureOptions(o => o.InitializeAsync = ...)`.
 

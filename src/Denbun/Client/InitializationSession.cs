@@ -31,6 +31,9 @@ public sealed class InitializationSession
   private string? _stepName;
   private bool _stepFailed;
 
+  // 送受信が失敗した場所。失敗した接続は、処理が例外を捕まえて戻っても使わない
+  private string? _brokenAt;
+
   internal InitializationSession(Wire wire, Framing framing, ClientMonitor monitor)
   {
     _wire = wire;
@@ -41,6 +44,9 @@ public sealed class InitializationSession
 
   /// <summary>この接続で、通常の受信にもそのまま使う切り出しの状態。</summary>
   internal FrameDecoder Decoder { get; }
+
+  /// <summary>送受信が失敗した場所。失敗していなければ null。</summary>
+  internal string? BrokenAt => Volatile.Read(ref _brokenAt);
 
   /// <summary>送受信を 1 回でもしたか。</summary>
   internal bool HasExchanged => Volatile.Read(ref _step) > 0;
@@ -115,6 +121,28 @@ public sealed class InitializationSession
       _raw.Clear();
     }
 
+    // 戻った時点で届いていた分も、初期化中に届いたものとして扱う。
+    // 認証の結果に続けて送られた内容が、最初の操作の応答や通知に見えるのを防ぐ
+    try
+    {
+      for (var remaining = _framing.MaxFrameBytes; remaining > 0;)
+      {
+        var count = _wire.ReadAvailable(_buffer);
+        if (count == 0)
+        {
+          break;
+        }
+
+        _monitor.InitializationTransfer("受信", count);
+        Decoder.Append(_buffer, count);
+        remaining -= count;
+      }
+    }
+    catch (Exception ex) when (ex is ObjectDisposedException or SocketException)
+    {
+      // 切断は、通常の受信で分かる
+    }
+
     return false;
   }
 
@@ -160,7 +188,12 @@ public sealed class InitializationSession
         return await action().ConfigureAwait(false);
       }
     }
-    catch (Exception ex) when (Fail() && ex is IOException or ObjectDisposedException or SocketException)
+    catch (Exception) when (Break())
+    {
+      // Break は常に false を返すので、ここには来ない
+      throw;
+    }
+    catch (Exception ex) when (ex is IOException or ObjectDisposedException or SocketException)
     {
       cancellationToken.ThrowIfCancellationRequested();
       throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "接続が切れました。", ex);
@@ -175,11 +208,16 @@ public sealed class InitializationSession
     }
   }
 
-  /// <summary>最後の送受信が失敗したことを記録する。例外フィルターから呼ぶので、常に true を返す。</summary>
-  private bool Fail()
+  /// <summary>
+  /// 送受信の失敗を記録し、接続を閉じる。途中まで読み書きした接続は、境界が分からないので使わない。
+  /// 例外フィルターから呼び、例外は捕まえないので false を返す。
+  /// </summary>
+  private bool Break()
   {
     Volatile.Write(ref _stepFailed, true);
-    return true;
+    Interlocked.CompareExchange(ref _brokenAt, DescribePosition(isFailure: true), null);
+    _wire.Dispose();
+    return false;
   }
 
   private Task RunAsync(string name, CancellationToken cancellationToken, Func<Task> action)
@@ -233,7 +271,7 @@ public sealed class InitializationSession
     while (true)
     {
       var index = IndexOf(_raw, pattern);
-      if (index >= 0)
+      if (index >= 0 && index + pattern.Length <= _framing.MaxFrameBytes)
       {
         var length = index + pattern.Length;
         var received = _raw.GetRange(0, length).ToArray();
@@ -241,7 +279,7 @@ public sealed class InitializationSession
         return _framing.TextEncoding.GetString(received);
       }
 
-      if (_raw.Count > _framing.MaxFrameBytes)
+      if (index >= 0 || _raw.Count >= _framing.MaxFrameBytes)
       {
         throw new FramingException($"上限の {_framing.MaxFrameBytes} バイトを受信しても、待っている文字列が現れませんでした。");
       }
@@ -280,17 +318,18 @@ internal static class Initialization
   /// <param name="HasExchanged">送受信をしたか。</param>
   internal sealed record State(FrameDecoder Decoder, int HiddenBytes, bool HasExchanged);
 
-  /// <summary>失敗した理由。秘密を含まない。</summary>
+  /// <summary>失敗した理由。秘密を含まない。元の例外は、内部の例外に受信内容を含み得るので残さない。</summary>
   /// <param name="Message">何番目の処理で、何が起きたか。</param>
-  /// <param name="Exception">利用側が意図して書いた <see cref="DeviceException"/>。それ以外は残さない。</param>
-  internal sealed record Failure(string Message, DeviceException? Exception);
+  internal sealed record Failure(string Message);
 
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
   public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor, CancellationToken stopping)
   {
     var session = new InitializationSession(wire, options.Framing!, monitor);
     var initialize = options.InitializeAsync!;
-    var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+
+    // 停止用のトークンにはつながない。つなぐと、利用側が登録した処理が戻らないとき、停止を呼んだ側まで止まる
+    var cancel = new CancellationTokenSource();
 
     // 最初の await までに処理が止まっても、期限を守れるように、別のスレッドで始める
     var task = Task.Run(async () =>
@@ -305,15 +344,19 @@ internal static class Initialization
     if (!isEnded)
     {
       // 利用側の処理が戻らなくても、接続を閉じて先へ進む。
-      // キャンセルの登録先が止まっても待たないよう、別のスレッドで知らせる。cancel はまだ使われ得るので破棄しない
+      // キャンセルを受けた処理が止まっても待たないよう、接続を閉じた後に、別のスレッドで知らせる
       var stoppedAt = session.DescribePosition();
       session.Abandon();
       wire.Dispose();
-      Task.Run(() => monitor.Cancel(cancel)).Forget();
-      task.Forget();
+      Task.Run(async () =>
+      {
+        monitor.CancelInitialization(cancel);
+        await task.ContinueWith(static _ => { }, TaskScheduler.Default).ConfigureAwait(false);
+        cancel.Dispose();
+      }).Forget();
       return stopping.IsCancellationRequested
           ? null
-          : new Failure($"{stoppedAt}に、{options.InitializationTimeout.TotalSeconds:0.###} 秒の期限が切れました。", null);
+          : new Failure($"{stoppedAt}に、{options.InitializationTimeout.TotalSeconds:0.###} 秒の期限が切れました。");
     }
 
     cancel.Dispose();
@@ -326,17 +369,22 @@ internal static class Initialization
 
     if (task.Exception?.InnerException is { } exception)
     {
-      return new Failure($"{position}で、{Describe(exception)}", exception as DeviceException);
+      return new Failure($"{position}で、{Describe(exception)}");
     }
 
     if (task.IsCanceled)
     {
-      return new Failure($"{position}で、キャンセルされました。", null);
+      return new Failure($"{position}で、キャンセルされました。");
     }
 
     if (wasBusy)
     {
-      return new Failure($"{position}で、送受信が終わる前に処理が戻りました。await を忘れていないか確認してください。", null);
+      return new Failure($"{position}で、送受信が終わる前に処理が戻りました。await を忘れていないか確認してください。");
+    }
+
+    if (session.BrokenAt is { } brokenAt)
+    {
+      return new Failure($"{brokenAt}で送受信に失敗した後に、処理が戻りました。失敗した接続は使いません。");
     }
 
     return new State(session.Decoder, session.Decoder.Buffered, session.HasExchanged);
