@@ -267,8 +267,43 @@ public class ServerTests
 
     await server.StopAsync().WaitAsync(Wait.Limit);
 
+    // キャンセルに登録した処理は、停止を止めないよう別の流れで呼ばれるので、停止の後に走ることがある
     Assert.Empty(server.Sessions);
+    await Wait.UntilAsync(() => couldRead.Count == 2, "キャンセル処理");
     Assert.Equal([true, true], couldRead);
+  }
+
+  [Fact]
+  public async Task 処理に渡したトークンのキャンセル処理が戻らなくても_全員を切断して停止する()
+  {
+    using var blocker = new ManualResetEventSlim();
+    await using var server = CreateServer();
+    var registered = new CountdownEvent(2);
+    server.Handle((_, _, token) =>
+    {
+      token.Register(() => blocker.Wait());
+      registered.Signal();
+      return Task.FromResult(Reply.None);
+    });
+    await server.StartAsync();
+    try
+    {
+      using var first = await ConnectAsync(server);
+      using var second = await ConnectAsync(server);
+      await first.WriteAsync("A\r");
+      await second.WriteAsync("A\r");
+      Assert.True(await Task.Run(() => registered.Wait(Wait.Limit)));
+
+      await Task.Run(() => server.StopAsync()).WaitAsync(TimeSpan.FromSeconds(10));
+
+      Assert.Empty(server.Sessions);
+      await first.WaitForCloseAsync();
+      await second.WaitForCloseAsync();
+    }
+    finally
+    {
+      blocker.Set();
+    }
   }
 
   [Fact]

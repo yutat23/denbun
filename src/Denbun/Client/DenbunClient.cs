@@ -46,6 +46,10 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   }
 
   /// <summary>接続の状態が変わったときに、変わった順に呼ばれる。</summary>
+  /// <remarks>
+  /// 購読者が例外を投げてもエラーログに残すだけで、他の購読者には届ける。
+  /// 処理が遅れて 1000 件たまると、その後の変化は捨てる。最新の状態は <see cref="State"/> で分かる。
+  /// </remarks>
   public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
 
   /// <summary>
@@ -259,6 +263,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// </para>
   /// <para>
   /// 要求は、接続ごとに届いた順に 1 件ずつ渡す。処理を待つ要求が 100 件たまると、接続を作り直す。
+  /// 処理を待つ間に接続が切れても、届いていた要求は渡す。そのときのトークンはキャンセル済みで、返信は捨てる。
   /// この中で、他の操作の完了を待たないこと。その操作が、この返信を待つ機器の応答を待っていることがある。
   /// <see cref="CancellationToken"/> は、接続が終わるとキャンセルされる。
   /// </para>
@@ -411,7 +416,19 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   private Task HandleStateChangeAsync(ConnectionStateChangedEventArgs change, CancellationToken cancellationToken)
   {
-    StateChanged?.Invoke(this, change);
+    // 1 つの購読者の例外で、後の購読者(切断の警報など)に届かなくならないようにする
+    foreach (var handler in StateChanged?.GetInvocationList() ?? [])
+    {
+      try
+      {
+        ((EventHandler<ConnectionStateChangedEventArgs>)handler)(this, change);
+      }
+      catch (Exception ex)
+      {
+        _logger.LogError(ex, "{Name}: StateChanged の処理が例外を投げました", Name);
+      }
+    }
+
     return Task.CompletedTask;
   }
 }

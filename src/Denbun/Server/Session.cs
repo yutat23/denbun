@@ -16,6 +16,9 @@ public sealed class Session
   // 処理を待つ電文。あふれそうな間は受信を止め、相手の送信を待たせる
   private readonly Channel<Frame> _received = Channel.CreateBounded<Frame>(ServerOptions.MaxPendingFrames);
   private readonly CancellationTokenSource _closing = new();
+
+  // 利用者の処理に渡す。登録された処理が戻らなくても、切断や、他のセッションの停止を止めないよう、別の流れでキャンセルする
+  private readonly CancellationTokenSource _handlerClosing = new();
   private readonly LogLevel _messageLevel;
   private int _closed;
   private int _receiving = 1;
@@ -73,10 +76,10 @@ public sealed class Session
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
   {
     var copy = OutgoingMessage.CopyNonEmpty(data ?? throw new ArgumentNullException(nameof(data)), nameof(data));
-    return SendAsync(copy, _options.Framing!.Describe(copy), cancellationToken);
+    return SendAsync(copy, _options.Framing!.Describe(copy), cancellationToken, isRaw: true);
   }
 
-  private async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken)
+  private async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw = false)
   {
     await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
     try
@@ -92,6 +95,7 @@ public sealed class Session
       {
         e.Messages = [text];
         e.Data = data;
+        e.IsRaw = isRaw;
       });
 
       // 途中でやめると相手側で電文が壊れるため、書き込みは中断しない
@@ -132,6 +136,7 @@ public sealed class Session
 
     _wire.Dispose();
     _closing.CancelSafely(_logger);
+    _handlerClosing.CancelInBackground(_logger);
     return true;
   }
 
@@ -259,11 +264,11 @@ public sealed class Session
   {
     try
     {
-      var reply = await handler(this, frame, _closing.Token).ConfigureAwait(false);
+      var reply = await handler(this, frame, _handlerClosing.Token).ConfigureAwait(false);
       if (reply is { IsNone: false })
       {
         var (data, text) = reply.Encode(_options.Framing!);
-        await SendAsync(data, text, _closing.Token).ConfigureAwait(false);
+        await SendAsync(data, text, _closing.Token, reply.IsRaw).ConfigureAwait(false);
       }
     }
     catch (OperationCanceledException) when (!IsConnected)

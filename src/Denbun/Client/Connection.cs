@@ -513,7 +513,7 @@ internal sealed class Connection
 
       while (true)
       {
-        var count = await _wire.ReadAsync(buffer).ConfigureAwait(false);
+        var count = await ReadAsync(buffer).ConfigureAwait(false);
         if (count == 0)
         {
           Close(new CloseReason(DenbunFailure.ConnectionLost, "相手が接続を閉じました。"));
@@ -566,6 +566,23 @@ internal sealed class Connection
 
     // 応答がそろった後で例外になった場合。接続を閉じてから、操作を終わらせる
     ReleaseIfAnswered(exchange);
+  }
+
+  /// <summary>
+  /// 受信する。<see cref="ClientOptions.ReceiveIdleTimeout"/> を過ぎても何も届かなければ、接続を閉じて 0 を返す。
+  /// 先に別の理由で閉じていれば、その理由が残る。
+  /// </summary>
+  private async Task<int> ReadAsync(byte[] buffer)
+  {
+    var read = _wire.ReadAsync(buffer);
+    if (_options.ReceiveIdleTimeout is { } idle && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false))
+    {
+      read.Forget();
+      Close(new CloseReason(DenbunFailure.ConnectionLost, $"{idle.TotalSeconds:0.###} 秒、何も受信しなかったため切断しました。"));
+      return 0;
+    }
+
+    return await read.ConfigureAwait(false);
   }
 
   /// <summary>電文を 1 つ切り出す。接続直後の処理の間に届いたバイトを含む電文は、内容を残さずに捨てて null にする。</summary>
@@ -691,35 +708,36 @@ internal sealed class Connection
     }
   }
 
-  /// <summary>機器からの要求を、届いた順に 1 件ずつ処理し、届いた接続にだけ返信する。</summary>
+  /// <summary>
+  /// 機器からの要求を、届いた順に 1 件ずつ処理し、届いた接続にだけ返信する。
+  /// 接続が終わった後も、受け取っていた要求は処理に渡す。受け取ったこと自体に意味のある要求があるため。
+  /// そのときはキャンセル済みのトークンを渡し、返信は捨てる。
+  /// </summary>
   private async Task ProcessRequestsAsync()
   {
     while (await _requests.Reader.WaitToReadAsync().ConfigureAwait(false))
     {
       while (_requests.Reader.TryRead(out var frame))
       {
-        if (_closed.Task.IsCompleted)
-        {
-          // 新しい接続に、前の接続の要求への返信を送らない
-          continue;
-        }
-
         if (_getRequestHandler() is not { } handler)
         {
           _monitor.RequestNotHandled(frame);
           continue;
         }
 
+        // 接続を閉じた直後は、処理に渡すトークンのキャンセルがまだ届いていないことがある
+        var token = _closed.Task.IsCompleted ? new CancellationToken(canceled: true) : _handlerClosing.Token;
         try
         {
-          var reply = await handler(frame, _handlerClosing.Token).ConfigureAwait(false);
+          var reply = await handler(frame, token).ConfigureAwait(false);
           if (reply is { IsNone: false })
           {
+            // 新しい接続に、前の接続の要求への返信を送らない。閉じた接続への返信は、ここで捨てる
             var (data, text) = reply.Encode(_options.Framing!);
-            await SendReplyAsync(data, text).ConfigureAwait(false);
+            await SendReplyAsync(data, text, reply.IsRaw).ConfigureAwait(false);
           }
         }
-        catch (OperationCanceledException) when (_handlerClosing.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
           // 接続が終わった
         }
@@ -733,7 +751,7 @@ internal sealed class Connection
   }
 
   /// <summary>要求への返信を書き込む。操作と同じく、送信の間隔を守り、操作の電文の間には入らない。</summary>
-  private async Task SendReplyAsync(byte[] data, string text)
+  private async Task SendReplyAsync(byte[] data, string text, bool isRaw)
   {
     try
     {
@@ -767,7 +785,7 @@ internal sealed class Connection
           }
         }
 
-        _monitor.SendingReply(text, data);
+        _monitor.SendingReply(text, data, isRaw);
         write = await StartWriteAsync(data, null, isLast: false).ConfigureAwait(false);
       }
       catch (OperationCanceledException)

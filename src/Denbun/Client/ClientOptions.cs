@@ -79,6 +79,23 @@ public sealed class ClientOptions
   /// <summary><see cref="InitializeAsync"/> の期限。過ぎると、処理が戻らなくても接続を閉じて、作り直す。</summary>
   public TimeSpan InitializationTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
+  /// <summary>
+  /// 何も受信しないまま、この時間が過ぎたら接続を作り直す。null(既定)は無効。
+  /// こちらから照会せず、機器が一定の間隔で送ってくる電文(生存確認の要求や通知)で、機器が動いていることを確かめる場合に使う。
+  /// </summary>
+  /// <remarks>
+  /// <para>
+  /// 接続直後の処理が終わってから数え始め、何か受信するたびに数え直す。電文の途中まででも、1 バイト届けば数え直す。
+  /// こちらから送信しても数え直さない。
+  /// </para>
+  /// <para>
+  /// 過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗し、
+  /// まだ送っていない操作は、<see cref="QueueTimeout"/> まで次の接続を待つ。
+  /// </para>
+  /// <para>こちらから照会できる機器では、<see cref="DenbunClient.Poll"/> を使う。応答が届かなければ、それで接続を作り直す。</para>
+  /// </remarks>
+  public TimeSpan? ReceiveIdleTimeout { get; set; }
+
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
@@ -124,6 +141,11 @@ public sealed class ClientOptions
     Timeouts.Validate(InitializationTimeout, nameof(InitializationTimeout));
     Timeouts.Validate(ReconnectInitialDelay, nameof(ReconnectInitialDelay));
     Timeouts.Validate(ReconnectMaxDelay, nameof(ReconnectMaxDelay));
+    if (ReceiveIdleTimeout is { } idle)
+    {
+      Timeouts.Validate(idle, nameof(ReceiveIdleTimeout));
+    }
+
     if (ReconnectMaxDelay < ReconnectInitialDelay)
     {
       throw new ArgumentException($"{nameof(ReconnectMaxDelay)} は {nameof(ReconnectInitialDelay)} 以上にしてください。");

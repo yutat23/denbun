@@ -207,6 +207,7 @@ public class HostingTests
 
     Assert.Contains("クライアント a", error.Message);
   }
+
   [Fact]
   public void サーバーの接続数の上限と無受信の期限を設定ファイルから読める()
   {
@@ -224,5 +225,23 @@ public class HostingTests
 
     Assert.Equal(1, options.MaxConnections);
     Assert.Equal(TimeSpan.FromMinutes(1), options.ReceiveIdleTimeout);
+  }
+
+  [Fact]
+  public void クライアントの無受信の期限を設定ファイルから読める()
+  {
+    var section = Section("""
+        {
+          "Denbun": {
+            "Clients": {
+              "sds": { "Host": "127.0.0.1", "Port": 10300, "Framing": { "Send": "\r" }, "ReceiveIdleTimeout": "00:01:30" }
+            }
+          }
+        }
+        """);
+
+    var options = ClientOptions.FromConfiguration(section.GetSection("Clients:sds"));
+
+    Assert.Equal(TimeSpan.FromSeconds(90), options.ReceiveIdleTimeout);
   }
 }

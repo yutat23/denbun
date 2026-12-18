@@ -517,4 +517,116 @@ public class ClientTests
     await client.StopAsync();
     Assert.False(client.IsConnected);
   }
+
+  [Fact]
+  public async Task 受信した順番は_同じ読み取りの電文でも_再接続の後でも_後の方が大きい()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(
+        device.Port,
+        o => o.Classify = f => f.Text.StartsWith('N') ? FrameKind.Notification : FrameKind.Response);
+    var notified = new System.Collections.Concurrent.ConcurrentQueue<Frame>();
+    client.OnNotification((f, _) =>
+    {
+      notified.Enqueue(f);
+      return Task.CompletedTask;
+    });
+
+    long before;
+    using (var link = await device.AcceptAsync())
+    {
+      var request = client.RequestAsync("Q");
+      await link.ReadAsync();
+      await link.WriteAsync("r\rN1\r");
+      var response = await request.WaitAsync(Wait.Limit);
+      await Wait.UntilAsync(() => notified.Count == 1, "通知");
+      Assert.True(notified.Single().Sequence > response.Sequence);
+      before = notified.Single().Sequence;
+    }
+
+    using var again = await device.AcceptAsync();
+    await again.WriteAsync("N2\r");
+    await Wait.UntilAsync(() => notified.Count == 2, "つなぎ直した後の通知");
+    Assert.True(notified.Last().Sequence > before);
+  }
+
+  [Fact]
+  public async Task 状態変化の購読者が例外を投げても_後の購読者には全て届く()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var states = new System.Collections.Concurrent.ConcurrentQueue<ConnectionState>();
+    client.StateChanged += (_, _) => throw new InvalidOperationException("bug");
+    client.StateChanged += (_, e) => states.Enqueue(e.Current);
+    client.Start();
+    (await device.AcceptAsync()).Dispose();
+    using var link = await device.AcceptAsync();
+    await Wait.UntilAsync(() => states.Count >= 4, "再接続");
+    await client.StopAsync();
+    await Wait.UntilAsync(() => states.Count >= 5, "停止");
+
+    Assert.Equal(
+        [
+          ConnectionState.Connecting, ConnectionState.Connected, ConnectionState.Connecting,
+          ConnectionState.Connected, ConnectionState.Stopped,
+        ],
+        states);
+  }
+
+  [Fact]
+  public async Task 定期照会に渡したトークンのキャンセル処理が戻らなくても_停止は終わる()
+  {
+    using var device = new FakeDevice();
+    using var blocker = new ManualResetEventSlim();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var registered = new TaskCompletionSource();
+    client.Poll(Request.Create("Q").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, token) =>
+    {
+      token.Register(() => blocker.Wait());
+      registered.TrySetResult();
+      return Task.CompletedTask;
+    });
+    client.Start();
+    try
+    {
+      using var link = await device.AcceptAsync();
+      Assert.Equal("Q", await link.ReadAsync());
+      await link.WriteAsync("q\r");
+      await registered.Task.WaitAsync(Wait.Limit);
+
+      await Task.Run(client.StopAsync).WaitAsync(TimeSpan.FromSeconds(10));
+      Assert.Equal(ConnectionState.Stopped, client.State);
+    }
+    finally
+    {
+      blocker.Set();
+    }
+  }
+
+  [Fact]
+  public async Task 通知に渡したトークンのキャンセル処理が戻らなくても_破棄は終わる()
+  {
+    using var device = new FakeDevice();
+    using var blocker = new ManualResetEventSlim();
+    var client = Create.Started(device.Port);
+    var registered = new TaskCompletionSource();
+    client.OnNotification((_, token) =>
+    {
+      token.Register(() => blocker.Wait());
+      registered.TrySetResult();
+      return Task.CompletedTask;
+    });
+    try
+    {
+      using var link = await device.AcceptAsync();
+      await link.WriteAsync("n\r");
+      await registered.Task.WaitAsync(Wait.Limit);
+
+      await Task.Run(async () => await client.DisposeAsync()).WaitAsync(TimeSpan.FromSeconds(10));
+    }
+    finally
+    {
+      blocker.Set();
+    }
+  }
 }

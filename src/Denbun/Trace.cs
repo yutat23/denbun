@@ -62,6 +62,12 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>送信したバイト列。終端を含む。</summary>
   public ReadOnlyMemory<byte> Data { get; internal set; }
 
+  /// <summary>
+  /// 送信した電文に、組み立て済みのバイト列(<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/> など)が含まれるか。
+  /// true のとき、<see cref="Messages"/> のその電文は読める形に直したもので、文字列として送り直しても同じバイト列にはならない。
+  /// </summary>
+  public bool IsRaw { get; internal set; }
+
   /// <summary>受信した電文。</summary>
   public Frame? Frame { get; internal set; }
 

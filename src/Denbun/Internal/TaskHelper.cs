@@ -36,6 +36,13 @@ internal static class TaskHelper
   }
 
   /// <summary>
+  /// 利用者に渡したトークンのキャンセルを、別の流れで伝える。
+  /// 登録された処理が戻らなくても、こちらの後始末や、他の接続の停止を止めないため。
+  /// </summary>
+  public static void CancelInBackground(this CancellationTokenSource source, ILogger logger)
+      => Task.Run(() => source.CancelSafely(logger)).Forget();
+
+  /// <summary>
   /// 期限内に終われば true。
   /// netstandard2.0 のソケット API はキャンセルを受け付けないため、期限は常に外側で管理し、
   /// 超えた場合は呼び出し側がソケットを閉じて処理を終わらせる。

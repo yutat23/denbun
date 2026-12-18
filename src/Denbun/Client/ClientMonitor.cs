@@ -224,7 +224,8 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   /// <param name="text">ログに書く形。</param>
   /// <param name="data">送るバイト列。</param>
-  public void SendingReply(string text, byte[] data)
+  /// <param name="isRaw">組み立て済みのバイト列や文字列を、そのまま送るか。</param>
+  public void SendingReply(string text, byte[] data, bool isRaw)
   {
     if (logger.IsEnabled(MessageLevel))
     {
@@ -233,7 +234,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
     if (trace.IsEnabled)
     {
-      trace.Publish(new TraceEventArgs(TraceKind.Sending) { Messages = [text], Data = data });
+      trace.Publish(new TraceEventArgs(TraceKind.Sending) { Messages = [text], Data = data, IsRaw = isRaw });
     }
   }
 
@@ -309,6 +310,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         IsPoll = operation.IsPoll,
         Messages = operation.Messages,
         Data = operation.Data,
+        IsRaw = operation.IsRaw,
         Elapsed = elapsed,
       };
 

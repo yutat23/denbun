@@ -35,6 +35,10 @@ internal sealed class Poller<T>(
   {
     using var stopping = CancellationTokenSource.CreateLinkedTokenSource(supervisor.Stopping, Removed);
     var token = stopping.Token;
+
+    // 利用者の処理に渡すトークン。登録された処理が戻らなくても、停止や登録の解除を止めないよう、別の流れでキャンセルする
+    var forUser = new CancellationTokenSource();
+    using var forward = token.Register(() => forUser.CancelInBackground(_logger));
     var entered = false;
     try
     {
@@ -44,7 +48,7 @@ internal sealed class Poller<T>(
       {
         // つながるたびに、間隔を待たずに最新の状態を取る
         var connection = await supervisor.WaitForConnectionAsync(token).ConfigureAwait(false);
-        await PollOnceAsync(supervisor, connection, token).ConfigureAwait(false);
+        await PollOnceAsync(supervisor, connection, token, forUser.Token).ConfigureAwait(false);
         await connection.Closed.CompletesWithinAsync(interval, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
       }
@@ -66,7 +70,11 @@ internal sealed class Poller<T>(
     }
   }
 
-  private async Task PollOnceAsync(ConnectionSupervisor supervisor, Connection connection, CancellationToken token)
+  /// <param name="supervisor">接続の管理。</param>
+  /// <param name="connection">照会する接続。</param>
+  /// <param name="token">停止か登録の解除で、すぐにキャンセルされる。</param>
+  /// <param name="userToken">利用者の処理に渡す。<paramref name="token"/> の後に、別の流れでキャンセルされる。</param>
+  private async Task PollOnceAsync(ConnectionSupervisor supervisor, Connection connection, CancellationToken token, CancellationToken userToken)
   {
     try
     {
@@ -82,7 +90,7 @@ internal sealed class Poller<T>(
         return;
       }
 
-      await onResult(result, token).ConfigureAwait(false);
+      await onResult(result, userToken).ConfigureAwait(false);
     }
     catch (Exception ex) when (!token.IsCancellationRequested)
     {
@@ -94,7 +102,7 @@ internal sealed class Poller<T>(
 
       try
       {
-        await onError(ex, token).ConfigureAwait(false);
+        await onError(ex, userToken).ConfigureAwait(false);
       }
       catch (Exception handlerError) when (!token.IsCancellationRequested)
       {

@@ -91,6 +91,41 @@ public class DeviceRequestTests
   }
 
   [Fact]
+  public async Task 処理を待つ間に接続が切れた要求も処理に渡し_トークンはキャンセル済みで_返信は捨てる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var release = new SemaphoreSlim(0);
+    var handled = new ConcurrentQueue<(string Text, bool Canceled)>();
+    client.OnRequest(async (f, ct) =>
+    {
+      if (f.Text == "REQ1")
+      {
+        await release.WaitAsync();
+      }
+
+      handled.Enqueue((f.Text, ct.IsCancellationRequested));
+      return Reply.Text("ACK" + f.Text[3..]);
+    });
+    client.Start();
+    using (var old = await device.AcceptAsync())
+    {
+      await old.WriteAsync("REQ1\r");
+      await Task.Delay(50);
+      await old.WriteAsync("REQ2\r");
+      await Wait.UntilAsync(() => client.GetSnapshot().MessagesReceived == 2, "2 件目の要求の受信");
+    }
+
+    using var fresh = await device.AcceptAsync();
+    await client.WaitForConnectionAsync();
+    release.Release();
+    await Wait.UntilAsync(() => handled.Count == 2, "2 件の処理");
+
+    Assert.Equal([("REQ1", true), ("REQ2", true)], handled);
+    await fresh.AssertSilentAsync(300);
+  }
+
+  [Fact]
   public async Task 返信は先に送る電文の間に入らない()
   {
     using var device = new FakeDevice();

@@ -13,6 +13,7 @@ internal sealed class CallbackPump<T>
   private readonly string _description;
   private readonly ILogger _logger;
   private readonly CancellationTokenSource _stopping = new();
+  private volatile bool _stopped;
   private long _dropped;
 
   public CallbackPump(string description, int capacity, Func<T, CancellationToken, Task> callback, ILogger logger)
@@ -28,7 +29,7 @@ internal sealed class CallbackPump<T>
 
   public void Post(T item)
   {
-    if (!_channel.Writer.TryWrite(item) && !_stopping.IsCancellationRequested)
+    if (!_channel.Writer.TryWrite(item) && !_stopped)
     {
       var dropped = Interlocked.Increment(ref _dropped);
       _logger.LogWarning("{Description}の処理が追いつかず、破棄しました(累計 {Dropped} 件)", _description, dropped);
@@ -37,12 +38,13 @@ internal sealed class CallbackPump<T>
 
   /// <summary>
   /// 受け付けを終える。残りは処理し、実行中の処理にはキャンセルを伝える。
-  /// 処理の中から呼ばれても止まらないよう、完了は待たない。
+  /// 処理の中から呼ばれても止まらないよう、完了は待たない。キャンセルに登録された処理が戻らなくても止まらないよう、別の流れで伝える。
   /// </summary>
   public void Stop()
   {
+    _stopped = true;
     _channel.Writer.TryComplete();
-    _stopping.CancelSafely(_logger);
+    _stopping.CancelInBackground(_logger);
   }
 
   private async Task RunAsync()

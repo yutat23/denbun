@@ -167,6 +167,19 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
 
+Some devices are never queried and instead show they are alive by sending something at regular intervals, such as a keep-alive request. For these, set `ReceiveIdleTimeout`. If nothing is received for that long, the connection is replaced.
+
+```csharp
+var options = new ClientOptions
+{
+    // ...
+    ReceiveIdleTimeout = TimeSpan.FromSeconds(90),   // A few times the device's interval, e.g. every 30 seconds
+};
+```
+
+- The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it.
+- Only the connection is replaced. A request waiting for its response fails with `PossiblySent`; requests not yet sent wait for the next connection until `QueueTimeout`.
+
 ### Notifications from the device
 
 ```csharp
@@ -251,7 +264,8 @@ client.Start();
 
 - The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
 - Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, both sides wait forever.
-- Requests are handled one at a time, in order of arrival. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
+- Requests are handled one at a time, in order of arrival on each connection. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
+- Requests that arrived before the connection was lost are still passed to the handler. In that case the token is already canceled and the reply is discarded. Decide from the request whether to only record it or to carry on with the work.
 
 ### Logging in after connecting
 
@@ -441,7 +455,7 @@ To build your own log or page, subscribe to `Traced` on `DenbunClient` and `Denb
 - **Terminators in Shift_JIS**: The second byte of a double-byte character can equal a letter or `|`. Use control characters or symbols such as `#`, `?` and `!` as terminators.
 - **CR and CRLF**: `receive: ["\r", "\r\n"]` accepts both. `Frame.Terminator` is always the shorter one, CR.
 - **Threads**: Notification, state change and polling callbacks do not run on the UI thread.
-- **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare the receive times (`Frame.ReceivedAt`) so that an older result does not overwrite a newer one. Notifications themselves are handled one at a time, in the order received.
+- **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare the receive order (`Frame.Sequence`) so that an older message does not overwrite a newer one. For polling, include `response.Last.Sequence` in the result returned from `Parse`. Do not compare receive times (`Frame.ReceivedAt`): messages that arrive in the same read can have the same time. Notifications themselves are handled one at a time, in the order received.
 - **Security**: Traffic is not encrypted and the server does not authenticate peers. Use it inside a trusted network.
 
 ## Samples
