@@ -585,8 +585,21 @@ internal sealed class Connection
     }
 
     // 初期化中のバイトは先頭にあるので、それを使い切るまでの電文が対象になる。
-    // 電文を返さずに読み捨てた分(長い終端の続きなど)も数える
+    // 電文の前で読み捨てた分(長い終端の続きなど)は先に数える。同じ読み取りに続く応答まで捨てないため
     var before = _decoder.Buffered;
+    var isSkipped = _decoder.SkipLeading();
+    _hiddenBytes = Math.Max(0, _hiddenBytes - (before - _decoder.Buffered));
+    if (!isSkipped)
+    {
+      return false;
+    }
+
+    if (_hiddenBytes == 0)
+    {
+      return TryReadFrame(out frame);
+    }
+
+    before = _decoder.Buffered;
     bool isRead;
     try
     {

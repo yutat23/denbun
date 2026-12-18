@@ -161,6 +161,8 @@ internal sealed class DelimitedFraming : Framing
       return false;
     }
 
+    public override bool SkipLeading() => SkipRestOfLongerTerminator();
+
     public override int Buffered => _end - _start;
 
     public override byte[] TakeRemaining()

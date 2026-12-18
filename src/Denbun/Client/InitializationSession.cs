@@ -103,6 +103,9 @@ public sealed class InitializationSession
   /// <remarks>利用側の送受信がまだ動いているかもしれないので、受け取ったデータには触れない。</remarks>
   internal void Abandon() => Volatile.Write(ref _state, Ended);
 
+  /// <summary>処理が戻った時点で届いている分を回収する上限。続けて送り続ける機器で、いつまでも終わらないのを防ぐ。</summary>
+  private const int MaxCollectedBytes = 1024 * 1024;
+
   /// <summary>戻った処理を終える。以後の送受信は例外になる。</summary>
   /// <returns>送受信の途中だったか。</returns>
   internal bool End()
@@ -125,7 +128,7 @@ public sealed class InitializationSession
     // 認証の結果に続けて送られた内容が、最初の操作の応答や通知に見えるのを防ぐ
     try
     {
-      for (var remaining = _framing.MaxFrameBytes; remaining > 0;)
+      for (var collected = 0; ;)
       {
         var count = _wire.ReadAvailable(_buffer);
         if (count == 0)
@@ -135,12 +138,19 @@ public sealed class InitializationSession
 
         _monitor.InitializationTransfer("受信", count);
         Decoder.Append(_buffer, count);
-        remaining -= count;
+        collected += count;
+        if (collected >= MaxCollectedBytes)
+        {
+          // 残りを通常の受信に回すと、初期化中の内容が現れる。この接続は使わない
+          MarkBroken("処理が戻った時点で届いていたデータが多すぎました");
+          break;
+        }
       }
     }
     catch (Exception ex) when (ex is ObjectDisposedException or SocketException)
     {
-      // 切断は、通常の受信で分かる
+      // 回収できなかった分を通常の受信に回さない
+      MarkBroken("処理が戻った後の受信");
     }
 
     return false;
@@ -182,8 +192,9 @@ public sealed class InitializationSession
     {
       cancellationToken.ThrowIfCancellationRequested();
 
-      // 読み書きは途中でやめられない。キャンセルされたら接続を閉じて終わらせる
-      using (cancellationToken.Register(_wire.Dispose))
+      // 読み書きは途中でやめられない。キャンセルされたら接続を閉じて終わらせる。
+      // 閉じた時点で失敗にする。受信が読み終えた分から電文を返して成功しても、閉じた接続は使えない
+      using (cancellationToken.Register(() => _ = Break()))
       {
         return await action().ConfigureAwait(false);
       }
@@ -215,9 +226,16 @@ public sealed class InitializationSession
   private bool Break()
   {
     Volatile.Write(ref _stepFailed, true);
-    Interlocked.CompareExchange(ref _brokenAt, DescribePosition(isFailure: true), null);
-    _wire.Dispose();
+    MarkBroken(DescribePosition(isFailure: true));
     return false;
+  }
+
+  /// <summary>この接続を使わないと決め、閉じる。</summary>
+  /// <param name="position">失敗した場所。最初の 1 つだけを残す。</param>
+  private void MarkBroken(string position)
+  {
+    Interlocked.CompareExchange(ref _brokenAt, position, null);
+    _wire.Dispose();
   }
 
   private Task RunAsync(string name, CancellationToken cancellationToken, Func<Task> action)
@@ -348,6 +366,8 @@ internal static class Initialization
       var stoppedAt = session.DescribePosition();
       session.Abandon();
       wire.Dispose();
+      // 遅れて投げられた例外は、受信内容を含み得るので、未観測のまま残さない
+      task.Forget();
       Task.Run(async () =>
       {
         monitor.CancelInitialization(cancel);

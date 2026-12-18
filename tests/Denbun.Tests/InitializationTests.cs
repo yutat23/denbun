@@ -13,7 +13,7 @@ public class InitializationTests
       FakeDevice device,
       Func<InitializationSession, CancellationToken, Task> initialize,
       Action<ClientOptions>? configure = null,
-      ListLogger<DenbunClient>? logger = null)
+      Microsoft.Extensions.Logging.ILogger<DenbunClient>? logger = null)
       => new(
           Tests.Create.Options(device.Port, o =>
           {
@@ -530,8 +530,10 @@ public class InitializationTests
     Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(Secret, StringComparison.Ordinal));
   }
 
-  [Fact]
-  public async Task 長い終端の続きだけを読み捨てても_次の応答は捨てない()
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 長い終端の続きだけを読み捨てても_次の応答は捨てない(bool together)
   {
     using var device = new FakeDevice();
     await using var client = Create(
@@ -545,9 +547,16 @@ public class InitializationTests
     // 初期化は「\r」で OK を受け取り、「\n」を残す。続きの「>」が後から届くと、終端の続きとして読み捨てる
     await link.WriteAsync("OK\r\n");
     Assert.Equal("A", await link.ReadAsync());
-    await link.WriteAsync(">");
-    await Task.Delay(50);
-    await link.WriteAsync("a\r");
+    if (together)
+    {
+      await link.WriteAsync(">a\r");
+    }
+    else
+    {
+      await link.WriteAsync(">");
+      await Task.Delay(50);
+      await link.WriteAsync("a\r");
+    }
 
     Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
   }
@@ -594,4 +603,81 @@ public class InitializationTests
     await link.WaitForCloseAsync();
     Assert.Contains("受信データを解釈できませんでした。", await WaitForErrorAsync(client, "解釈"));
   }
+  [Fact]
+  public async Task 受信が成功する直前にキャンセルされて接続を閉じたら_成功にしない()
+  {
+    using var device = new FakeDevice();
+    using var cancel = new CancellationTokenSource();
+
+    // 受信したバイト数を記録する時点は、電文を返す直前にあたる
+    var logger = new CallbackLogger<DenbunClient>(message =>
+    {
+      if (message.Contains("受信", StringComparison.Ordinal))
+      {
+        cancel.Cancel();
+      }
+    });
+    await using var client = Create(device, async (s, _) => await s.ReceiveAsync(cancel.Token), logger: logger);
+    client.Start();
+    var request = client.SendAsync("A");
+    using (var link = await device.AcceptAsync())
+    {
+      await link.WriteAsync("OK\r");
+      await link.WaitForCloseAsync();
+    }
+
+    Assert.Contains("1 番目の処理 ReceiveAsync の途中で送受信に失敗した後に", await WaitForErrorAsync(client, "使いません"));
+    Assert.False(request.IsCompleted);
+  }
+
+  [Fact]
+  public async Task 戻る前に電文の上限を超えるほど届いても_通常の受信に流さない()
+  {
+    using var device = new FakeDevice();
+    using var arrived = new SemaphoreSlim(0);
+    await using var client = Create(
+        device,
+        async (s, ct) =>
+        {
+          Assert.Equal("OK", (await s.ReceiveAsync(ct)).Text);
+          await arrived.WaitAsync(ct);
+        },
+        o => o.Framing = Framing.Delimited(Encoding.ASCII, "\r", maxFrameBytes: 256));
+    var notifications = new ConcurrentQueue<string>();
+    client.OnNotification((f, _) =>
+    {
+      notifications.Enqueue(f.Text);
+      return Task.CompletedTask;
+    });
+    client.Start();
+    var request = client.RequestAsync("A");
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("OK\r");
+    await Task.Delay(50);
+    await link.WriteAsync(string.Concat(Enumerable.Repeat("STATUS 0123456789\r", 300)) + $"{Secret}\r");
+    await Task.Delay(100);
+    arrived.Release();
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("a\r");
+
+    Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
+    Assert.Empty(notifications);
+  }
+}
+
+/// <summary>ログが出た時点で、指定した処理を呼ぶ。</summary>
+internal sealed class CallbackLogger<T>(Action<string> onLog) : Microsoft.Extensions.Logging.ILogger<T>
+{
+  public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+  public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+  public void Log<TState>(
+      Microsoft.Extensions.Logging.LogLevel logLevel,
+      Microsoft.Extensions.Logging.EventId eventId,
+      TState state,
+      Exception? exception,
+      Func<TState, Exception?, string> formatter)
+      => onLog(formatter(state, exception));
 }

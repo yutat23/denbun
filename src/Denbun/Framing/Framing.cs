@@ -86,6 +86,13 @@ internal abstract class FrameDecoder
   /// <exception cref="FramingException">電文の境界を決められない場合。</exception>
   public abstract bool TryRead(out Frame frame);
 
+  /// <summary>
+  /// 次の電文の前にある、電文に属さないバイト(直前の電文の、長い終端の続きなど)を読み捨てる。
+  /// <see cref="TryRead"/> も同じことをするが、電文の前で読み捨てた量を分けて数えるために使う。
+  /// </summary>
+  /// <returns>読み捨て終えたか。続きが届かないと決められなければ false。</returns>
+  public virtual bool SkipLeading() => true;
+
   /// <summary>受け取ったが、まだ電文として切り出していないバイト数。</summary>
   public abstract int Buffered { get; }
 
