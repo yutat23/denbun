@@ -103,6 +103,14 @@ public class CustomFramingTests
   }
 
   [Fact]
+  public void 空のバイト列は_送る前に断る()
+  {
+    Assert.Throws<ArgumentException>(() => Request.Raw([]));
+    Assert.Throws<ArgumentException>(() => Request.Raw([1]).PrecededByRaw([]));
+    Assert.Throws<ArgumentException>(() => Reply.Raw(Array.Empty<byte>()));
+  }
+
+  [Fact]
   public void 文字列は送れず_直し方が分かる()
   {
     var exception = Assert.Throws<ArgumentException>(() => TypeD.Encode("A"));

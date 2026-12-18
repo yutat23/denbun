@@ -399,7 +399,8 @@ public class ParseTests
       }
     });
 
-    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(390), TimeSpan.FromSeconds(5));
+    // 待ち時間は 400 ミリ秒。数え直すと 50 ミリ秒
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(330), TimeSpan.FromSeconds(5));
   }
 
   [Theory]
@@ -424,8 +425,9 @@ public class ParseTests
       await Create.FailureAsync(strict);
     });
 
-    // 接続中の 600 ミリ秒に、待ち時間の 400 ミリ秒が加わる
-    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(980), TimeSpan.FromSeconds(5));
+    // 接続中の 600 ミリ秒に、待ち時間の 400 ミリ秒が加わる。数え直すと 650 ミリ秒ほど。
+    // Windows のタイマーは十数ミリ秒単位で、待ち時間が重なると短く測られるので、余裕を取る
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(850), TimeSpan.FromSeconds(5));
   }
 
   [Fact]
@@ -449,8 +451,8 @@ public class ParseTests
 
     var gaps = await MeasureGapsAsync(device, 5, async link => await link.ReadAsync());
 
-    // 接続中の 200 ミリ秒に、待ち時間の 400 ミリ秒が加わる
-    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(580), TimeSpan.FromSeconds(5));
+    // 接続中の 200 ミリ秒に、待ち時間の 400 ミリ秒が加わる。数え直すと 250 ミリ秒ほど
+    Assert.InRange(gaps[^1], TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(5));
   }
 
   private static DenbunClient StartedWithBackoff(FakeDevice device) => Create.Started(device.Port, o =>

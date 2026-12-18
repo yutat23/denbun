@@ -67,7 +67,7 @@ public sealed class Session
   /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
   {
-    var copy = (byte[])(data ?? throw new ArgumentNullException(nameof(data))).Clone();
+    var copy = OutgoingMessage.CopyNonEmpty(data ?? throw new ArgumentNullException(nameof(data)), nameof(data));
     return SendAsync(copy, _options.Framing!.Describe(copy), cancellationToken);
   }
 

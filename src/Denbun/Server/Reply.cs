@@ -43,9 +43,9 @@ public sealed class Reply
       => new(data ?? throw new ArgumentNullException(nameof(data)), isRaw: true);
 
   /// <summary>組み立て済みのバイト列を、そのまま返す。<see cref="Framing.Custom"/> で使う。</summary>
-  /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。</param>
+  /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。返信しない場合は、空にせず <see cref="None"/> を使う。</param>
   public static Reply Raw(byte[] data)
-      => new(null, data: (byte[])(data ?? throw new ArgumentNullException(nameof(data))).Clone());
+      => new(null, data: OutgoingMessage.CopyNonEmpty(data ?? throw new ArgumentNullException(nameof(data)), nameof(data)));
 
   /// <summary>送るバイト列と、ログに書く形を作る。</summary>
   /// <exception cref="ArgumentException">本文に終端が含まれる場合や、文字列を送れない切り出し方の場合。</exception>

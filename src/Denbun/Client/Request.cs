@@ -16,7 +16,11 @@ internal sealed class OutgoingMessage
   public static OutgoingMessage FromText(string text) => new(text, null);
 
   /// <summary>呼び出し側が後から配列を書き換えても影響しないよう、写しを持つ。</summary>
-  public static OutgoingMessage FromData(byte[] data) => new(null, (byte[])data.Clone());
+  /// <exception cref="ArgumentException">空の場合。何も届かないのに、届いた可能性ありと報告することになるため。</exception>
+  public static OutgoingMessage FromData(byte[] data) => new(null, CopyNonEmpty(data, nameof(data)));
+
+  public static byte[] CopyNonEmpty(byte[] data, string parameterName)
+      => data.Length > 0 ? (byte[])data.Clone() : throw new ArgumentException("空のバイト列は送れません。", parameterName);
 }
 
 /// <summary>

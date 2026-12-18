@@ -184,6 +184,62 @@ public class SendIntervalTests
   }
 
   [Fact]
+  public async Task 期限より長い間隔でも_電文の間で期限切れにならない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.SendInterval = TimeSpan.FromMilliseconds(500));
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("A").WithResponseTimeout(TimeSpan.FromMilliseconds(200)));
+    Assert.Equal("A", await link.ReadAsync());
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("ok\r");
+
+    Assert.Equal("ok", (await request).Last.Text);
+  }
+
+  [Fact]
+  public async Task 最後の電文を送る前に読み取った応答は_処理が遅れても完了に使わない()
+  {
+    using var device = new FakeDevice();
+
+    // 通知のログが遅れている間に、最後の電文の送信が始まる
+    var logger = new SlowLogger<DenbunClient>("(通知) N", 600);
+    await using var client = Create.Started(
+        device.Port,
+        o =>
+        {
+          o.SendInterval = TimeSpan.FromMilliseconds(300);
+          o.Classify = f => f.Text == "N" ? FrameKind.Notification : FrameKind.Response;
+        },
+        logger);
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("X"));
+    Assert.Equal("X", await link.ReadAsync());
+    await link.WriteAsync("N\rERR\r");
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("ok\r");
+
+    Assert.Equal(["ERR", "ok"], (await request).Frames.Select(f => f.Text));
+  }
+
+  [Fact]
+  public async Task 分けて送る途中で切れても_書き込めた電文は数える()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.SendInterval = TimeSpan.FromMilliseconds(300));
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("X"));
+    Assert.Equal("X", await link.ReadAsync());
+    link.Dispose();
+
+    await Create.FailureAsync(request);
+    Assert.Equal(1, client.GetSnapshot().MessagesSent);
+  }
+
+  [Fact]
   public void 負の間隔は設定の誤り()
       => Assert.Throws<ArgumentException>(() => new DenbunClient(Create.Options(1, o => o.SendInterval = TimeSpan.FromSeconds(-1))));
 }
