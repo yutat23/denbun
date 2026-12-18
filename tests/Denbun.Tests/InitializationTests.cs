@@ -839,6 +839,41 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 型J_操作の応答を待つ間に届いた折衝と案内の行は_応答にせず_折衝には答える()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(
+        device,
+        MeetingLoginAsync,
+        o =>
+        {
+          o.Framing = Framing.Custom(MeetingLength);
+          // 折衝は機器からの要求として答え、「*r」で始まらない行は読み捨てる
+          o.Classify = frame => frame.Payload.Span[0] == 0xFF
+              ? FrameKind.Request
+              : frame.Text.StartsWith("*r", StringComparison.Ordinal) ? FrameKind.Response : FrameKind.Ignore;
+        });
+    // ECHO などの申し出は、どれも断る
+    client.OnRequest((frame, _) => Task.FromResult(
+        Reply.Raw([0xFF, frame.Payload.Span[1] == 0xFD ? (byte)0xFC : (byte)0xFE, frame.Payload.Span[2]])));
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.ReadAsync("\r\n");
+    await link.WriteAsync("*r ok\r\n**end\r\n\r\n");
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+
+    var request = client.RequestAsync(Request.Raw("*s status\r\n"u8.ToArray()));
+    Assert.Equal("*s status", await link.ReadAsync("\r\n"));
+    await link.WriteBytesAsync([0xFF, 0xFD, 0x01, .. "Note: call waiting\r\n"u8]);
+    Assert.Equal(new byte[] { 0xFF, 0xFC, 0x01 }, await link.ReadBytesAsync(3));
+    Assert.False(request.IsCompleted);
+
+    await link.WriteAsync("*r ok\r\npower on\r\n**end\r\n\r\n");
+    var response = await request.WaitAsync(Wait.Limit);
+    Assert.Equal("*r ok\r\npower on\r\n**end\r\n\r\n", Assert.Single(response.Frames).Text);
+  }
+
+  [Fact]
   public async Task 型J_ログインを拒否されたら_操作を送らずにつなぎ直す()
   {
     using var device = new FakeDevice();

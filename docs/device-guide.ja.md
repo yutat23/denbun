@@ -1280,6 +1280,8 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 | G 録画機 | 接続すると、終端のないパスワード要求が届く | `InitializeAsync` / `OnInitialize`、`ReceiveUntilAsync` | 4、7 |
 | H 音声機器 | 応答の間に、通知や意味のない断片が混ざる | `Classify`、`OnNotification`、`FrameKind.Ignore`、`Frame.Sequence` | 5、6 |
 | I カメラ | STX…ETX の後に、チェックサムが 2 バイト付く | `Framing.Custom`、`Request.Raw`、`Classify` | 3 |
-| J 会議端末 | 制御用の 3 バイトと行が混ざる。接続直後にログインする | `Framing.Custom`、`InitializeAsync` / `OnInitialize` | 3、4 |
+| J 会議端末 | 制御用の 3 バイトと行単位の電文が混ざる。応答は複数行。接続直後にログインする | `Framing.Custom`、`Classify`、`OnRequest`、`InitializeAsync` / `OnInitialize` | 3、4、6 |
 
 型 D と I の切り出し方は、README の「長さで区切る電文とバイナリの電文」に例があります。
+
+型 J は、長さの欄がない電文にも `Framing.Custom` を使う例です。先頭が 0xFF なら 3 バイトの制御データ、`*` なら `**end` に続く空行まで、それ以外は CRLF までを 1 電文として切り出します。1 電文分がまだそろっていなければ `null` を返します。操作の途中にも制御データや案内の行が届く場合は、`Classify` で制御データを `FrameKind.Request`(`OnRequest` で返信する)、案内の行を `FrameKind.Ignore` にします。切り出しとログインの例は、テストのコード(`tests/Denbun.Tests/InitializationTests.cs`)にある `MeetingLength` と `MeetingLoginAsync` です。
