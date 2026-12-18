@@ -16,6 +16,8 @@ internal sealed class SwitcherStub(IConfiguration configuration, ILogger<DenbunS
   /// <summary>次の切替を実行した後、その応答だけが失われる故障を再現する。</summary>
   public bool LoseNextSwitchResponse { get; set; }
 
+  public int Port => _server.Port;
+
   public Task StartAsync(CancellationToken cancellationToken)
   {
     _server.Handle((_, frame, _) => Task.FromResult(Respond(frame.Text)));
