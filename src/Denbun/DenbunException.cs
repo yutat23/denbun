@@ -18,7 +18,7 @@ public enum DenbunFailure
   /// <summary>期限内に応答がそろわなかった。接続は作り直される。</summary>
   ResponseTimeout,
 
-  /// <summary>操作の途中で接続が切れた。</summary>
+  /// <summary>送信を待っている間、または操作の途中で接続が切れた。送信を待っている間の切断でこの失敗になるのは、<see cref="ClientOptions.FailPendingOnDisconnect"/> が true の場合。</summary>
   ConnectionLost,
 
   /// <summary>受信データを正しく解釈できなかった。接続は作り直される。</summary>

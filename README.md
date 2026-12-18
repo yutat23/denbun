@@ -170,6 +170,7 @@ catch (DenbunException ex)
 | The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Replaced |
 
 - Messages are never resent automatically.
+- By default, when the connection drops, requests not yet sent wait up to `QueueTimeout` for the next connection. If a device must not act on stale commands after reconnecting, set `ClientOptions.FailPendingOnDisconnect` to `true`. Requests waiting to be sent when the connection drops then fail with `ConnectionLost` / `NotSent`. Requests accepted after the drop, and requests accepted before the first connection, still wait for the next connection.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
 - If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). However, while a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
 - The reason `NotConnected` means the client could not connect before `ClientOptions.QueueTimeout` elapsed; the reason `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
@@ -272,7 +273,7 @@ var options = new ClientOptions
 ```
 
 - The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it.
-- Only the connection is replaced. A request waiting for its response fails with `PossiblySent`; requests not yet sent wait for the next connection until `QueueTimeout`.
+- Only the connection is replaced. A request waiting for its response fails with `PossiblySent`; requests not yet sent wait up to `QueueTimeout` for the next connection (or fail with `NotSent` if `FailPendingOnDisconnect` is `true`).
 - The idle time counts from the last receive, not from sending, so it is independent of the response timeout. For example, with `ReceiveIdleTimeout` at 90 seconds and `ResponseTimeout` at 5 seconds, a request sent 89 seconds after the last receive sees the connection replaced after about 1 second and fails with `ConnectionLost` / `PossiblySent`.
 
 ### Notifications from the device
@@ -608,7 +609,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
 
-To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete.
+To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete. Handlers may be called from several threads at once. Operation results do not necessarily arrive in the order the operations were accepted (when the connection drops, failures of operations waiting to be sent can arrive before the failure of the operation being sent). Match the events of one operation by `OperationId`.
 
 With `SendInterval` set and `PrecededBy` in use, a single operation emits a `TraceKind.Sending` trace for each write, all with the same `OperationId`. The operation's result trace includes the number of messages it planned to send (`PlannedMessages`) and the number of messages written (`WrittenMessages`). If the connection drops partway through, this shows how many writes completed. It does not show whether the device received them; use `Delivery` to decide whether to resend.
 

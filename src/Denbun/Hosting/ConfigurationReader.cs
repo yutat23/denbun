@@ -32,6 +32,7 @@ internal static class ConfigurationReader
         case "MAXRESPONSEFRAMES": options.MaxResponseFrames = ReadInt(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;
         case "LOGMESSAGES": options.LogMessages = ReadBool(item); break;
+        case "FAILPENDINGONDISCONNECT": options.FailPendingOnDisconnect = ReadBool(item); break;
         default: throw Unknown(item);
       }
     }

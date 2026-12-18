@@ -56,8 +56,15 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// 接続、送受信、操作の結果が、起きた順に伝わる。監視画面や独自の記録に使う。
   /// </summary>
   /// <remarks>
+  /// <para>
+  /// 操作の結果は、操作を受け付けた順に届くとは限らない。たとえば接続が切れたときは、送信を待っていた操作の失敗が、
+  /// 送信中だった操作の失敗より先に届くことがある。同じ操作の記録は <see cref="TraceEventArgs.OperationId"/> で対応付ける。
+  /// 複数の流れから同時に呼ばれることがある。
+  /// </para>
+  /// <para>
   /// 通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。
   /// この中で、送信、要求、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
+  /// </para>
   /// </remarks>
   public event EventHandler<TraceEventArgs>? Traced
   {

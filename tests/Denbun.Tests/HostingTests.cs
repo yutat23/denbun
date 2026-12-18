@@ -129,7 +129,8 @@ public class HostingTests
                 "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
                 "ResponseTimeout": "00:00:03",
                 "InitializationTimeout": "00:00:20",
-                "TcpKeepAlive": false
+                "TcpKeepAlive": false,
+                "FailPendingOnDisconnect": true
               },
               "selector": { "Host": "192.0.2.11", "Port": 1302, "Framing": { "Encoding": "Shift_JIS", "Send": "\r" } }
             }
@@ -152,12 +153,15 @@ public class HostingTests
     Assert.Equal(TimeSpan.FromSeconds(20), options.InitializationTimeout);
     Assert.Null(options.TcpKeepAlive);
     Assert.Equal(10159, options.Port);
+    Assert.True(options.FailPendingOnDisconnect);
+    Assert.False(ClientOptions.FromConfiguration(section.GetSection("Clients:selector")).FailPendingOnDisconnect);
   }
 
   [Theory]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r" }, "ResponseTimeOuts": "00:00:03" }""", "ResponseTimeOuts")]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r" }, "ResponseTimeout": "5" }""", "ResponseTimeout")]
   [InlineData("""{ "Host": "a", "Port": "x", "Framing": { "Send": "\r" } }""", "Port")]
+  [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r" }, "FailPendingOnDisconnect": "yes" }""", "FailPendingOnDisconnect")]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Receive": ["\r"] } }""", "Framing:Send")]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r", "Encoding": "Shift_JISS" } }""", "Framing")]
   public void 設定の誤りは_場所つきの例外になる(string client, string expected)

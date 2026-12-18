@@ -140,6 +140,40 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     }
   }
 
+  /// <summary>
+  /// 接続の終わりを確定する。確定と、そのとき送信を待っている操作の取り出しを、この待ち行列のロックの中で一緒に行う。
+  /// そのため、確定より前に並んだ操作だけが失敗の対象になり、後に並んだ操作は次の接続を待つ、という境目がはっきりする。
+  /// </summary>
+  /// <param name="end">
+  /// 接続の終わりを確定する処理。初めて確定し、かつ待っている操作を失敗させる設定のときだけ true を返す。既に確定していたときは false。
+  /// 接続のロックを取ってよい。
+  /// </param>
+  /// <returns>失敗させた操作。結果は確定済み。記録は、呼び出し側がロックの外で行う。</returns>
+  public IReadOnlyList<(Operation Operation, DenbunException Failure)> EndConnection(Func<bool> end)
+  {
+    lock (_gate)
+    {
+      if (!end() || _operations.Count == 0)
+      {
+        return [];
+      }
+
+      var failed = new List<(Operation, DenbunException)>();
+      foreach (var operation in _operations)
+      {
+        // 期限切れやキャンセルで取り下げた操作は、そちらで結果を確定する
+        var failure = new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信を待っている間に接続が切れました。");
+        if (!operation.IsWithdrawn && operation.Fail(failure))
+        {
+          failed.Add((operation, failure));
+        }
+      }
+
+      _operations.Clear();
+      return failed;
+    }
+  }
+
   public void Close()
   {
     Operation[] remaining;

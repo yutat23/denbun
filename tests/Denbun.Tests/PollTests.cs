@@ -106,11 +106,15 @@ public class PollTests
     await Task.WhenAll(first, second);
   }
 
-  [Fact]
-  public async Task 照会が並んでいる間に切れても_再接続後の照会は1回だけ()
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 照会が並んでいる間に切れても_再接続後の照会は1回だけ(bool failPending)
   {
     using var device = new FakeDevice();
-    await using var client = Create.Started(device.Port);
+
+    // 未送信の操作を失敗させる設定でも、並んでいた照会は失敗にせず、次の接続で 1 回だけ照会する
+    await using var client = Create.Started(device.Port, o => o.FailPendingOnDisconnect = failPending);
     using (var link = await device.AcceptAsync())
     {
       var blocker = client.RequestAsync("A");

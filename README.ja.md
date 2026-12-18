@@ -168,6 +168,7 @@ catch (DenbunException ex)
 | 応答を解釈できなかった | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
 - 電文を自動で送り直すことはありません。
+- 接続が切れたとき、まだ送信を始めていない要求は、既定では `QueueTimeout` まで次の接続を待って送ります。つながり直した後に古い指示で機器が動くと困る場合は、`ClientOptions.FailPendingOnDisconnect` を `true` にします。すると、切れた時点で送信を待っていた要求は、`ConnectionLost` / `NotSent` で失敗します。その場合でも、切れた後に受け付けた要求と、まだ一度もつながっていない間に受け付けた要求は、次の接続を待ちます。
 - 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
 - つなぎ直した後も期限切れや解釈できない応答が続く場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
 - 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。
@@ -270,7 +271,7 @@ var options = new ClientOptions
 ```
 
 - 接続直後の処理が終わってから数え、何か受信するたびに数え直します。電文の途中まででも、1 バイト届けば数え直します。こちらから送信しても数え直しません。
-- 作り直すのは接続だけです。応答を待っていた要求は `PossiblySent` で失敗し、まだ送っていない要求は `QueueTimeout` まで次の接続を待ちます。
+- 作り直すのは接続だけです。応答を待っていた要求は `PossiblySent` で失敗し、まだ送っていない要求は `QueueTimeout` まで次の接続を待ちます(`FailPendingOnDisconnect` が `true` なら、`NotSent` で失敗します)。
 - 無受信の時間は最後の受信から数えるので、応答の期限とは起点が違います。たとえば `ReceiveIdleTimeout` が 90 秒、`ResponseTimeout` が 5 秒で、最後の受信から 89 秒後に要求を送ると、約 1 秒で接続を作り直し、その要求は `ConnectionLost` / `PossiblySent` で失敗します。
 
 ### 機器からの通知
@@ -606,7 +607,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 `AddDenbun` で登録したクライアントと、DI に登録した `DenbunServer` が自動で並びます。要求と応答は 1 行にまとまり、かかった時間、失敗の理由、機器に届いた可能性があるかが分かります。
 既定では、同じコンピューターからしか開けず、画面からの送信もできません。ASP.NET Core のアプリに組み込む方法と設定は、[Denbun.WebUI の README](./src/Denbun.WebUI/README.md) にあります。
 
-独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、すぐに返し、その中で送信や停止の完了を待たないでください。
+独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、すぐに返し、その中で送信や停止の完了を待たないでください。複数の流れから同時に呼ばれることがあります。操作の結果は、操作を受け付けた順に届くとは限りません(接続が切れたときは、送信を待っていた操作の失敗が、送信中だった操作の失敗より先に届くことがあります)。同じ操作の記録は `OperationId` で対応付けてください。
 
 `SendInterval` を設定して `PrecededBy` を使うと、1 つの操作の送信の記録(`TraceKind.Sending`)が、書き込みごとに同じ `OperationId` で通知されます。操作の結果の記録には、送る予定だった電文数(`PlannedMessages`)と、書き込みを終えた電文数(`WrittenMessages`)が入ります。接続が途中で切れたときに、どこまで書いたかが分かります。ただし、機器が受け取ったかどうかは分かりません。送り直してよいかは、`Delivery` で判断してください。
 

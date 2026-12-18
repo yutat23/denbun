@@ -855,24 +855,33 @@ internal sealed class Connection
   /// <returns>期限と同時に操作が完了していた場合は、接続を終えずに false。</returns>
   private bool Expire(Exchange exchange, CloseReason reason)
   {
-    bool isClosing;
-    lock (_gate)
-    {
-      if (exchange.IsFinished)
-      {
-        return false;
-      }
+    var isFinished = false;
+    var isClosing = false;
 
-      // 完了していないと確かめた後に応答を受け付けないよう、同じロックの中で決める
-      isClosing = TryEnd(reason, exchange);
-    }
+    // 列のロックを先に取る。操作を始めるときと同じ順(列 → 接続)にして、互いに待ち合わないようにする
+    var failed = _queue.EndConnection(() =>
+    {
+      lock (_gate)
+      {
+        if (exchange.IsFinished)
+        {
+          isFinished = true;
+          return false;
+        }
+
+        // 完了していないと確かめた後に応答を受け付けないよう、同じロックの中で決める
+        isClosing = TryEnd(reason, exchange);
+        return isClosing && _options.FailPendingOnDisconnect;
+      }
+    });
 
     if (isClosing)
     {
       Shutdown();
     }
 
-    return true;
+    TraceFailed(failed);
+    return !isFinished;
   }
 
   /// <summary>接続を終える。理由は最初のものだけが残る。</summary>
@@ -880,15 +889,32 @@ internal sealed class Connection
   /// <param name="cause">原因になった操作。操作のせいでなければ null。</param>
   private void Close(CloseReason reason, Exchange? cause = null)
   {
-    bool isClosing;
-    lock (_gate)
+    var isClosing = false;
+    var failed = _queue.EndConnection(() =>
     {
-      isClosing = TryEnd(reason, cause);
-    }
+      lock (_gate)
+      {
+        isClosing = TryEnd(reason, cause);
+
+        // 停止では、残った操作は停止の理由で失敗する
+        return isClosing && _options.FailPendingOnDisconnect && reason.Failure != DenbunFailure.Stopped;
+      }
+    });
 
     if (isClosing)
     {
       Shutdown();
+    }
+
+    TraceFailed(failed);
+  }
+
+  /// <summary>切断で失敗させた操作を記録する。結果は確定済みなので、利用側の処理が戻らなくても、呼び出し側は失敗を受け取れる。</summary>
+  private void TraceFailed(IReadOnlyList<(Operation Operation, DenbunException Failure)> failed)
+  {
+    foreach (var (operation, failure) in failed)
+    {
+      _monitor.Failed(operation, failure);
     }
   }
 

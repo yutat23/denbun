@@ -46,7 +46,7 @@ internal sealed class FakeDevice : IDisposable
           return text[..index];
         }
 
-        var count = await tcp.GetStream().ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit);
+        var count = await Stream.ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit);
         if (count == 0)
         {
           throw new EndOfStreamException("相手が切断しました。残り: " + text);
@@ -64,9 +64,9 @@ internal sealed class FakeDevice : IDisposable
       Assert.Equal(0, tcp.Available);
     }
 
-    public async Task WriteAsync(string text) => await tcp.GetStream().WriteAsync(Encoding.Latin1.GetBytes(text));
+    public async Task WriteAsync(string text) => await Stream.WriteAsync(Encoding.Latin1.GetBytes(text));
 
-    public async Task WriteBytesAsync(byte[] data) => await tcp.GetStream().WriteAsync(data);
+    public async Task WriteBytesAsync(byte[] data) => await Stream.WriteAsync(data);
 
     /// <summary>指定したバイト数だけ受信する。</summary>
     public async Task<byte[]> ReadBytesAsync(int count)
@@ -74,7 +74,7 @@ internal sealed class FakeDevice : IDisposable
       var buffer = new byte[256];
       while (_received.Count < count)
       {
-        var read = await tcp.GetStream().ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit);
+        var read = await Stream.ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit);
         if (read == 0)
         {
           throw new EndOfStreamException("相手が切断しました。");
@@ -96,7 +96,7 @@ internal sealed class FakeDevice : IDisposable
       var buffer = new byte[256];
       try
       {
-        while (await tcp.GetStream().ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit) is > 0 and var count)
+        while (await Stream.ReadAsync(buffer).AsTask().WaitAsync(Wait.Limit) is > 0 and var count)
         {
           _received.AddRange(buffer.AsSpan(0, count));
         }
@@ -107,6 +107,18 @@ internal sealed class FakeDevice : IDisposable
       }
 
       return Encoding.Latin1.GetString([.. _received]);
+    }
+
+    // 送信だけを閉じた後は GetStream が使えないので、最初に取ったものを使い続ける
+    private NetworkStream Stream => _stream ??= tcp.GetStream();
+
+    private NetworkStream? _stream;
+
+    /// <summary>こちらからの送信だけを閉じる。相手は切断されたとみなすが、こちらは相手が書いたものを読み続けられる。</summary>
+    public void ShutdownSend()
+    {
+      _ = Stream;
+      tcp.Client.Shutdown(SocketShutdown.Send);
     }
 
     public void Dispose() => tcp.Dispose();

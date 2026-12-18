@@ -93,8 +93,8 @@ public sealed class ClientOptions
   /// こちらから送信しても数え直さない。
   /// </para>
   /// <para>
-  /// 過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗し、
-  /// まだ送っていない操作は、<see cref="QueueTimeout"/> まで次の接続を待つ。
+  /// 過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
+  /// まだ送っていない操作は、<see cref="QueueTimeout"/> まで次の接続を待つ(<see cref="FailPendingOnDisconnect"/> が true なら、<see cref="DeliveryState.NotSent"/> で失敗する)。
   /// </para>
   /// <para>こちらから照会できる機器では、<see cref="DenbunClient.Poll"/> を使う。応答が届かなければ、それで接続を作り直す。</para>
   /// </remarks>
@@ -105,6 +105,22 @@ public sealed class ClientOptions
 
   /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
   public bool LogMessages { get; set; }
+
+  /// <summary>
+  /// 接続が切れたとき、まだ送信を始めていない操作を失敗させるか。既定は false で、<see cref="QueueTimeout"/> まで次の接続を待って送る。
+  /// </summary>
+  /// <remarks>
+  /// <para>
+  /// true にすると、切断した時点で送信を待っていた操作は、<see cref="DenbunFailure.ConnectionLost"/>、<see cref="DeliveryState.NotSent"/> で失敗する。
+  /// つながり直した後に、古い指示で機器が動くと困る場合に使う(カメラの移動など)。
+  /// </para>
+  /// <para>
+  /// 切断した後に受け付けた操作と、まだ一度も接続していない間に受け付けた操作は、次の接続を待って送る。
+  /// 接続を試みて失敗したことや、接続直後の処理(<see cref="InitializeAsync"/>)の途中で切れたことは、ここでいう切断に含めない。
+  /// 既に送信を始めた操作の成否の判定、定期照会、<see cref="DenbunClient.StopAsync"/> による停止の扱いは、この設定によらず変わらない。
+  /// </para>
+  /// </remarks>
+  public bool FailPendingOnDisconnect { get; set; }
 
   /// <summary>
   /// 受信した電文の種類を返す。機器が自発的に送る通知や意味のない電文を、応答と取り違えないために使う。
