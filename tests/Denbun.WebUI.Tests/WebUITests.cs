@@ -242,12 +242,52 @@ public class WebUITests
 
     var logs = site.Logs.Messages;
     Assert.Contains(logs, m => m.Contains("127.0.0.1", StringComparison.Ordinal) && m.Contains(site.Client.Name, StringComparison.Ordinal)
-        && m.Contains("成功しました", StringComparison.Ordinal));
+        && m.Contains("応答を受信しました", StringComparison.Ordinal));
     Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains(record ? "応答" : "ResponseTimeout", StringComparison.Ordinal));
     Assert.Equal(record, logs.Any(m => m.Contains("SECRETCMD", StringComparison.Ordinal)));
     Assert.Equal(record, logs.Any(m => m.Contains("SILENT", StringComparison.Ordinal)));
     Assert.Equal(!record, logs.Any(m => m.Contains("9 文字", StringComparison.Ordinal)));
     Assert.Equal(record, logs.Any(m => m.Contains("3042", StringComparison.Ordinal)));
+  }
+
+  [Theory]
+  [InlineData(false, "応答を受信しました")]
+  [InlineData(true, "書き込みを終えました")]
+  public async Task 送った後のログが失敗しても_送っていないとは返さない(bool noResponse, string log)
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    using var http = site.CreateHttp();
+    site.Logs.ThrowOn = log;
+
+    using var response = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "A", noResponse });
+
+    Assert.DoesNotContain("notSent", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    for (var i = 0; i < 400 && !site.ReceivedByDevice.Contains("A"); i++)
+    {
+      await Task.Delay(25);
+    }
+
+    Assert.Contains("A", site.ReceivedByDevice);
+  }
+
+  [Fact]
+  public async Task 文字列を送れない接続先には_画面から送れない()
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    var options = CreateOptions(site.DevicePort);
+    options.Name = "独自の形式";
+    options.Framing = Framing.Custom(static received => received.Length);
+    await using var client = new DenbunClient(options);
+    site.UI.Add(client);
+    using var http = site.CreateHttp();
+
+    Assert.Equal([true, false], site.UI.GetStatuses().Select(static s => s.CanSendText));
+
+    using var response = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c1", message = "A" });
+    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Contains("Framing.Custom", result.GetProperty("error").GetString(), StringComparison.Ordinal);
+    Assert.Equal("notSent", result.GetProperty("outcome").GetString());
   }
 
   [Theory]
@@ -383,10 +423,22 @@ public class WebUITests
 
     using var failed = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT" });
     Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
-    Assert.Contains("応答", (await failed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    var failure = await failed.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Contains("応答", failure.GetProperty("error").GetString());
+
+    // 書いた後に応答が来なかったので、届いたかどうか分からない
+    Assert.Equal("unknown", failure.GetProperty("outcome").GetString());
 
     using var noResponse = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT", noResponse = true });
-    Assert.False((await noResponse.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("error", out _));
+    var written = await noResponse.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.False(written.TryGetProperty("error", out _));
+    Assert.Equal("written", written.GetProperty("outcome").GetString());
+
+    using var answered = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "A" });
+    Assert.Equal("answered", (await answered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outcome").GetString());
+
+    using var unencodable = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "\u3042" });
+    Assert.Equal("notSent", (await unencodable.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outcome").GetString());
 
     using var unknown = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c9", message = "A" });
     Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
@@ -633,8 +685,19 @@ internal sealed class LogCollector : ILoggerFactory, ILogger
 
   public bool IsEnabled(LogLevel logLevel) => true;
 
+  /// <summary>この文字列を含むログを書こうとしたら、ArgumentException を投げる。</summary>
+  public string? ThrowOn { get; set; }
+
   public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-      => _messages.Enqueue(formatter(state, exception));
+  {
+    var message = formatter(state, exception);
+    if (ThrowOn is { } text && message.Contains(text, StringComparison.Ordinal))
+    {
+      throw new ArgumentException("ログを書けません。");
+    }
+
+    _messages.Enqueue(message);
+  }
 
   public void Dispose()
   {

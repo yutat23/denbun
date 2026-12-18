@@ -57,6 +57,13 @@ public abstract class Framing
   public static Framing Custom(FrameLengthReader readLength, Encoding? encoding = null, int maxFrameBytes = DefaultMaxFrameBytes)
       => new CustomFraming(readLength, encoding, maxFrameBytes);
 
+  /// <summary>
+  /// 文字列の電文を送れるか。<see cref="Custom"/> では false で、組み立てたバイト列だけを送れる
+  /// (<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/> など)。
+  /// </summary>
+  /// <remarks>true でも、個々の電文を送れるとは限らない。文字コードで表せない文字や、本文中に終端を含む電文は、送るときに例外になる。</remarks>
+  public virtual bool CanSendText => true;
+
   /// <summary>本文を送信用のバイト列にする。</summary>
   /// <param name="text">本文。終端は含めない。</param>
   /// <param name="terminator">既定と異なる終端を使う場合に指定する。</param>

@@ -208,6 +208,13 @@ internal static class Endpoints
       return;
     }
 
+    if (!client.Framing.CanSendText)
+    {
+      // 画面は送信欄を出さないが、直接送られた要求も、通信を始めずに断る
+      await WriteAsync(StatusCodes.Status400BadRequest, "この送信先は、文字列の電文を送れない設定(Framing.Custom)です。").ConfigureAwait(false);
+      return;
+    }
+
     // 誰がどこへ送ったかは、監査のために必ず残す。内容は、記録する設定のときだけ残す
     var remote = context.Connection.RemoteIpAddress;
     var record = ui.Options.RecordMessages;
@@ -222,40 +229,59 @@ internal static class Endpoints
           "監視画面({RemoteAddress})から {Name} へ {Length} 文字の電文を送信します(内容は記録しない設定です)", remote, client.Name, message.Length);
     }
 
+    // 結果の種類は、送信の呼び出しだけで決める。後のログや応答の書き込みの失敗を、送っていないと取り違えない
+    SendOutcome outcome;
+    string? error = null;
+    string? logged = null;
     try
     {
       if (request.NoResponse)
       {
         await client.SendAsync(message, context.RequestAborted).ConfigureAwait(false);
+        outcome = SendOutcome.Written;
       }
       else
       {
         await client.RequestAsync(message, context.RequestAborted).ConfigureAwait(false);
+        outcome = SendOutcome.Answered;
       }
-
-      ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} への送信が成功しました", remote, client.Name);
-      await WriteAsync(StatusCodes.Status200OK, null).ConfigureAwait(false);
     }
     catch (Exception ex) when (ex is DenbunException or ArgumentException)
     {
-      var error = record ? ex.Message : DescribeWithoutContent(ex);
-      ui.Logger.LogWarning(
-          "監視画面({RemoteAddress})から {Name} への送信が失敗しました: {Error}",
-          remote, client.Name, record || ex is not DenbunException denbun ? error : denbun.Reason.ToString());
-
       // 電文の誤りと通信の失敗は、画面の操作としては正常な結果
-      await WriteAsync(StatusCodes.Status200OK, error).ConfigureAwait(false);
+      outcome = ex is DenbunException { Delivery: DeliveryState.PossiblySent } ? SendOutcome.Unknown : SendOutcome.NotSent;
+      error = record ? ex.Message : DescribeWithoutContent(ex);
+      logged = record || ex is not DenbunException denbun ? error : denbun.Reason.ToString();
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
     {
       // 画面が閉じられた
       ui.Logger.LogInformation("監視画面({RemoteAddress})が閉じられたため、{Name} への送信の結果を待つのをやめました", remote, client.Name);
+      return;
     }
 
-    Task WriteAsync(int status, string? error)
+    switch (outcome)
+    {
+      case SendOutcome.Written:
+        ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} への書き込みを終えました(応答は待っていません)", remote, client.Name);
+        break;
+      case SendOutcome.Answered:
+        ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} へ送信し、応答を受信しました", remote, client.Name);
+        break;
+      default:
+        // 内容を記録しない設定でも、送っていないのか届いたか分からないのかは、後から見分けられるようにする
+        ui.Logger.LogWarning(
+            "監視画面({RemoteAddress})から {Name} への送信が失敗しました(結果: {Outcome}): {Error}",
+            remote, client.Name, outcome == SendOutcome.Unknown ? "届いたかどうか分からない" : "送っていない", logged);
+        break;
+    }
+
+    await WriteAsync(StatusCodes.Status200OK, error, outcome).ConfigureAwait(false);
+
+    Task WriteAsync(int status, string? error, SendOutcome outcome = SendOutcome.NotSent)
     {
       context.Response.StatusCode = status;
-      return context.Response.WriteAsJsonAsync(new SendResult(error), Json, context.RequestAborted);
+      return context.Response.WriteAsJsonAsync(new SendResult(outcome, error), Json, context.RequestAborted);
     }
   }
 
@@ -324,5 +350,23 @@ internal static class Endpoints
 
   private sealed record SendRequest(string? Instance, string? Target, string? Message, bool NoResponse);
 
-  private sealed record SendResult(string? Error);
+  /// <param name="Outcome">画面が表示を決めるための結果の種類。例外の説明を画面で解釈しなくて済むようにする。</param>
+  /// <param name="Error">失敗の説明。成功なら null。</param>
+  private sealed record SendResult([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] SendOutcome Outcome, string? Error);
+
+  /// <summary>画面からの送信の結果。応答を受け取っても、機器が操作に成功したとは限らない(手動の送信は応答を解釈しない)。</summary>
+  private enum SendOutcome
+  {
+    /// <summary>送っていない。画面やアプリが断った場合、電文を組み立てられなかった場合、送り始める前に失敗した場合。</summary>
+    NotSent,
+
+    /// <summary>書き込みを終えた。応答は待っていない。</summary>
+    Written,
+
+    /// <summary>応答を受け取った。</summary>
+    Answered,
+
+    /// <summary>送った後に期限切れや切断になった。機器に届いたかどうか分からない。</summary>
+    Unknown,
+  }
 }

@@ -34,6 +34,8 @@ internal sealed class CustomFraming : Framing
     _maxFrameBytes = maxFrameBytes;
   }
 
+  public override bool CanSendText => false;
+
   internal override byte[] Encode(string text, string? terminator = null) => throw TextNotSupported();
 
   internal override byte[] EncodeRaw(string data) => throw TextNotSupported();

@@ -11,7 +11,7 @@ const REASONS = {
   QueueTimeout: '順番待ちのまま期限切れ',
   QueueFull: '待ちが多すぎる',
   ResponseTimeout: '応答なし',
-  ConnectionLost: '途中で切断',
+  ConnectionLost: '接続が切れた',
   ProtocolViolation: '解釈できない受信データ',
 };
 const STATES = { connected: '接続中', connecting: '接続しています', failing: 'つながっていません', stopped: '停止中', running: '待ち受け中' };
@@ -114,13 +114,14 @@ function searchText(item) {
   return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, e.incomplete, e.remote, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
 }
 
+/** 件数の上限で、結果だけが残った操作は出さない。応答を待たない電文と見分けられない。送信前に失敗した操作は、結果だけでも出す。 */
+const hasRecord = (item) => item.type !== 'op' || item.sent.length > 0 || item.received.length > 0 || isFailed(item);
+
 function visibleItems() {
   const lists = selected ? [logs.get(selected)?.items ?? []] : [...logs.values()].map((log) => log.items);
   let items = lists.length === 1 ? lists[0] : lists.flat().sort((x, y) => x.date - y.date || x.seq - y.seq);
   const query = ui.search.value.trim().toLowerCase();
-  items = items.filter((item) =>
-    // 件数の上限で、結果だけが残った操作は出さない
-    (item.type !== 'op' || requestsOf(item).length || item.received.length || isFailed(item))
+  items = items.filter((item) => hasRecord(item)
     // 終わっていない定期照会は、すぐに結果が出るので、出てから見せる
     && !(item.poll && !item.result)
     && !(ui.hidePolls.checked && item.poll && !isFailed(item))
@@ -135,7 +136,18 @@ function visibleItems() {
  */
 const answerOf = (item) => item.received.some((e) => e.hex == null || e.truncated)
   ? null
-  : item.received.map((e) => `${e.hex}/${e.terminator ?? ''}`).join('\n');
+  : JSON.stringify(item.received.map((e) => [e.hex, e.terminator ?? '']));
+
+/**
+ * 定期照会を見分けるための値。送る予定の電文数と、送ったバイト列を書き込みごとに比べる。表示の文字列は、文字にできないバイトや終端の違いを表さない。
+ * 内容を記録していない場合、長くて一部を省いた場合、書き込みの記録が欠けている場合は、確実に見分けられないので null。
+ */
+function pollQuestion(item) {
+  const { sent } = item;
+  if (!sent.length || sent.some((e) => e.hex == null || e.truncated)) return null;
+  if (sent.reduce((count, e) => count + (e.messages?.length ?? 0), 0) !== sent[0].planned) return null;
+  return JSON.stringify([item.target, sent[0].planned, ...sent.map((e) => e.hex)]);
+}
 
 /**
  * 成功した同じ定期照会が続くところを 1 行にする。応答が変わったところでは分ける。
@@ -158,7 +170,13 @@ function groupPolls(items) {
       rows.push(item);
       continue;
     }
-    const question = `${item.target}\n${item.sent.flatMap((e) => e.messages ?? []).join('\n')}`;
+    const question = pollQuestion(item);
+    if (question === null) {
+      // 別の照会を同じ行にまとめると、応答の変化を見落とすので、まとめずに 1 件ずつ出す
+      flush();
+      rows.push(item);
+      continue;
+    }
     const answer = answerOf(item);
     const previous = answers.get(question);
     const split = previous !== undefined && previous !== answer;
@@ -582,7 +600,7 @@ function reveal(item) {
 
 /* ---- 送信 ---- */
 
-const canSendTo = (id) => sendMode !== 'off' && targets.some((t) => t.id === id && t.kind === 'client');
+const canSendTo = (id) => sendMode !== 'off' && targets.some((t) => t.id === id && t.kind === 'client' && t.canSendText);
 
 function renderSend() {
   ui.send.hidden = !canSendTo(selected);
@@ -592,49 +610,112 @@ function renderSend() {
 
 async function send(event) {
   event.preventDefault();
-  // 途中でアプリが再起動しても、残りの行を別の機器に送らない
-  const destination = { instance, target: selected };
-  const messages = ui.sendText.value.replace(/\n+$/, '').split('\n');
   if (ui.sendButton.disabled) return;
-  if (sendMode === 'token' && !ui.sendToken.value) {
-    showResult('合言葉を入力してください。');
+  // 送り始めた時点の設定で最後まで送る。途中で送信先、応答を待つか、合言葉を変えても、残りの行の送り方は変えない。
+  // アプリが再起動したら、番号が別の機器を指すかもしれないので、アプリ側で断られる
+  const plan = {
+    destination: { instance, target: selected },
+    name: nameOf(selected),
+    noResponse: !ui.sendWait.checked,
+    token: sendMode === 'token' ? ui.sendToken.value : null,
+    messages: ui.sendText.value.replace(/\n+$/, '').split('\n'),
+  };
+  if (plan.token === '') {
+    showResult('合言葉を入力してください。', 'bad');
     ui.sendToken.focus();
     return;
   }
-  if (messages.length === 1 && !messages[0]) {
-    showResult('電文を入力してください。');
+  if (plan.messages.length === 1 && !plan.messages[0]) {
+    showResult('電文を入力してください。', 'bad');
     return;
   }
   ui.sendButton.disabled = true;
   ui.sendResult.hidden = true;
   following = true;
-  // 1 行ずつ、前の結果を待ってから送る。まとめて送ると、どの応答がどの電文のものか分からなくなる
-  for (const [index, message] of messages.entries()) {
-    const error = await sendOne(destination, message, !ui.sendWait.checked);
-    if (error) {
-      showResult(messages.length > 1 ? `${index + 1}行目: ${error}${index + 1 < messages.length ? ' 残りの行は送っていません。' : ''}` : error);
-      break;
-    }
+  try {
+    const results = await sendAll(plan, sendOne);
+    showResult(sendSummary(plan.name, plan.messages.length, results), sendTone(results));
+  } finally {
+    ui.sendButton.disabled = false;
   }
-  ui.sendButton.disabled = false;
 }
 
-async function sendOne(destination, message, noResponse) {
+/** 1 行ずつ、前の結果を待ってから送る。まとめて送ると、どの応答がどの電文のものか分からなくなる。届いたと確かめられなかった行で止める。 */
+async function sendAll(plan, sendOne) {
+  const results = [];
+  for (const message of plan.messages) {
+    const result = await sendOne(plan, message);
+    results.push(result);
+    if (!isDelivered(result)) break;
+  }
+  return results;
+}
+
+async function sendOne(plan, message) {
   try {
     const response = await fetch('api/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': sendMode === 'token' ? encodeURIComponent(ui.sendToken.value) : '1' },
-      body: JSON.stringify({ ...destination, message, noResponse }),
+      headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': plan.token !== null ? encodeURIComponent(plan.token) : '1' },
+      body: JSON.stringify({ ...plan.destination, message, noResponse: plan.noResponse }),
     });
-    return (await response.json()).error;
+    return readSendResult(response.ok, await response.json());
   } catch {
-    return '画面からアプリに送れませんでした。機器に届いたかどうかは、記録で確認してください。';
+    // アプリに届いたかどうか分からないので、送っていないとは言えない
+    return { outcome: 'lost' };
   }
 }
 
-function showResult(text) {
+const OUTCOMES = ['notSent', 'written', 'answered', 'unknown'];
+
+/**
+ * アプリの返事を確かめる。送っていないと確かめられたときだけ notSent にする。
+ * 中継サーバーの返事や、版の違うアプリの返事のように、結果の分からないものは lost にする。
+ */
+function readSendResult(ok, body) {
+  if (!OUTCOMES.includes(body?.outcome)) return { outcome: 'lost' };
+  if (!ok && body.outcome !== 'notSent') return { outcome: 'lost' };
+  return body;
+}
+
+const isDelivered = (result) => result.outcome === 'written' || result.outcome === 'answered';
+
+/** 1 件の送信の結果。手動の送信は応答を解釈しないので、応答を受け取っても「成功」とは書かない。 */
+function sendResultText(result) {
+  switch (result.outcome) {
+    case 'written': return '送信しました。応答は待っていません。';
+    case 'answered': return '応答を受信しました。機器が操作を受け付けたかどうかは判定していません。';
+    case 'unknown': return `結果が分かりません${result.error ? `: ${result.error}` : '。'}機器に届いた可能性があります。送り直す前に、機器の状態を確認してください。`;
+    case 'lost': return '結果が分かりません(画面とアプリの間の通信に失敗したか、アプリから予期しない返事が届きました)。機器に届いた可能性があります。送り直す前に、機器の状態を確認してください。';
+    default: return `送信できませんでした: ${result.error ?? '理由が分かりません。'}`;
+  }
+}
+
+/**
+ * 送信全体の結果。送信先の名前を付け、途中で送信先を選び直しても、別の機器の結果に見えないようにする。
+ * @param {string} name 送信先の名前。
+ * @param {number} total 送ろうとした行数。
+ * @param {object[]} results 送った行の結果。最後のものだけが失敗であり得る。
+ */
+function sendSummary(name, total, results) {
+  const last = results[results.length - 1];
+  if (total === 1) return `${name}: ${sendResultText(last)}`;
+  if (results.every(isDelivered)) {
+    return `${name}: ${total} 行を送信しました。${results.every((r) => r.outcome === 'answered') ? 'それぞれ応答を受信しました。機器が操作を受け付けたかどうかは判定していません。' : '応答は待っていません。'}`;
+  }
+  const rest = total - results.length;
+  return `${name}(${results.length} 行目): ${sendResultText(last)}${rest > 0 ? `残りの ${rest} 行は送っていません。` : ''}`;
+}
+
+/** 結果の色。届いた可能性のある失敗は、送っていない失敗と分けて注意の色にする。 */
+function sendTone(results) {
+  if (results.every(isDelivered)) return 'good';
+  const { outcome } = results[results.length - 1];
+  return outcome === 'unknown' || outcome === 'lost' ? 'warn' : 'bad';
+}
+
+function showResult(text, tone) {
   ui.sendResult.textContent = text;
-  ui.sendResult.className = 'send-result bad';
+  ui.sendResult.className = `send-result ${tone}`;
   ui.sendResult.hidden = false;
 }
 
@@ -701,7 +782,6 @@ function select(id) {
   limit = PAGE;
   following = true;
   unseen = 0;
-  ui.sendResult.hidden = true;
   hideTip();
   render();
 }

@@ -14,6 +14,9 @@ internal sealed record TargetStatus
 
   public required string Address { get; init; }
 
+  /// <summary>文字列の電文を送れる接続先か。画面の送信欄を出すかに使う。</summary>
+  public bool CanSendText { get; init; }
+
   /// <summary>connected / connecting / failing / stopped / running。</summary>
   public required string State { get; init; }
 
@@ -137,6 +140,7 @@ internal sealed class ClientTarget : Target
       Kind = "client",
       Name = _client.Name,
       Address = $"{_client.Host}:{_client.Port}",
+      CanSendText = _client.Framing.CanSendText,
       State = state,
       Since = snapshot.ConnectedAt ?? since,
       Problem = state == "failing" ? WithDeviceMessage(snapshot.LastError, snapshot.LastDeviceMessage, _recordMessages) : null,

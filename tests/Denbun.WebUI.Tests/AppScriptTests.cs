@@ -34,6 +34,151 @@ public class AppScriptTests
     Assert.True(expected is null ? actual.IsNull() : actual.AsString() == expected, $"{name}: {actual}");
   }
 
+  public static TheoryData<string, int, string[], string, string> SendResults => new()
+  {
+    { "1 行を、応答を待たずに送った", 1, ["written"], "機器: 送信しました。応答は待っていません。", "good" },
+    { "3 行を送り、それぞれ応答があった", 3, ["answered", "answered", "answered"], "機器: 3 行を送信しました。それぞれ応答を受信しました。機器が操作を受け付けたかどうかは判定していません。", "good" },
+    { "3 行を、応答を待たずに送った", 3, ["written", "written", "written"], "機器: 3 行を送信しました。応答は待っていません。", "good" },
+    { "2 行目で、届いたかどうか分からなくなった", 3, ["answered", "unknown"], "機器(2 行目): 結果が分かりません: 理由。機器に届いた可能性があります。送り直す前に、機器の状態を確認してください。残りの 1 行は送っていません。", "warn" },
+    { "最後の行を送れなかった", 2, ["answered", "notSent"], "機器(2 行目): 送信できませんでした: 理由。", "bad" },
+    { "1 行目を送れなかった", 3, ["notSent"], "機器(1 行目): 送信できませんでした: 理由。残りの 2 行は送っていません。", "bad" },
+    { "画面とアプリの間の通信が失敗した", 1, ["lost"], "機器: 結果が分かりません(画面とアプリの間の通信に失敗したか、アプリから予期しない返事が届きました)。機器に届いた可能性があります。送り直す前に、機器の状態を確認してください。", "warn" },
+  };
+
+  [Theory]
+  [MemberData(nameof(SendResults))]
+  public void 送信の結果は_送信先の名前と_どこまで送ったかを示す(string name, int total, string[] outcomes, string text, string tone)
+  {
+    var engine = Load("isDelivered", "sendResultText", "sendSummary", "sendTone");
+    var results = JsonSerializer.Serialize(outcomes.Select(static o => o is "written" or "answered" or "lost" ? (object)new { outcome = o } : new { outcome = o, error = "理由。" }));
+    Assert.Equal(text, engine.Evaluate($"sendSummary('機器', {total}, {results})").AsString());
+    Assert.Equal(tone, engine.Evaluate($"sendTone({results})").AsString());
+    _ = name;
+  }
+
+  /// <summary>成功した定期照会。sent は (16 進, 電文数, 予定の電文数) の並び。</summary>
+  private static object Poll(int seq, string? answer, params (string? Hex, int Messages, int Planned, bool Truncated)[] sent) => new
+  {
+    type = "op",
+    key = $"c0/{seq}",
+    seq,
+    date = seq,
+    version = 1,
+    target = "c0",
+    poll = true,
+    sent = sent.Select(static e => new { kind = "sending", hex = e.Hex, messages = Enumerable.Repeat("ST", e.Messages), planned = e.Planned, truncated = e.Truncated }),
+    received = new[] { new { kind = "received", hex = answer, terminator = "\r" } },
+    result = new { kind = "completed" },
+  };
+
+  public static TheoryData<string, object[], int[]> Polls => new()
+  {
+    { "同じ照会と同じ応答は、1 行にまとめる", [Poll(1, "4F4B", ("5354", 1, 1, false)), Poll(2, "4F4B", ("5354", 1, 1, false)), Poll(3, "4F4B", ("5354", 1, 1, false))], [3] },
+    { "内容を記録していない照会は、まとめない", [Poll(1, null, (null, 0, 1, false)), Poll(2, null, (null, 0, 1, false))], [0, 0] },
+    { "一部を省いた長い照会は、先頭が同じでもまとめない", [Poll(1, "4F4B", ("5354", 1, 1, true)), Poll(2, "4F4B", ("5354", 1, 1, true))], [0, 0] },
+    { "表示が同じでも、バイト列の違う照会は分ける", [Poll(1, "4F4B", ("5354", 1, 1, false)), Poll(2, "4F4B", ("53540A", 1, 1, false)), Poll(3, "4F4B", ("5354", 1, 1, false))], [2, 1] },
+    { "書き込みの記録が欠けた照会は、まとめない", [Poll(1, "4F4B", ("5354", 1, 2, false)), Poll(2, "4F4B", ("5354", 1, 2, false))], [0, 0] },
+    { "同じバイト列でも、予定の電文数の違う照会は分ける", [Poll(1, "4F4B", ("4142", 1, 1, false)), Poll(2, "4F4B", ("4142", 2, 2, false))], [1, 1] },
+    { "応答のバイト列が変わったら分ける", [Poll(1, "4F4B", ("5354", 1, 1, false)), Poll(2, "4E47", ("5354", 1, 1, false))], [1, 1] },
+    { "見分けられない照会を挟んだら、前後をまとめない", [Poll(1, "4F4B", ("5354", 1, 1, false)), Poll(2, null, (null, 0, 1, false)), Poll(3, "4F4B", ("5354", 1, 1, false))], [1, 0, 1] },
+    { "間隔を空けて送った照会は、書き込みの区切りも比べる", [Poll(1, "4F4B", ("53", 1, 2, false), ("54", 1, 2, false)), Poll(2, "4F4B", ("5354", 2, 2, false)), Poll(3, "4F4B", ("53", 1, 2, false), ("54", 1, 2, false))], [2, 1] },
+  };
+
+  [Theory]
+  [MemberData(nameof(Polls))]
+  public void 定期照会は_確実に同じと分かるものだけを1行にまとめる(string name, object[] items, int[] counts)
+  {
+    var engine = Load("isFailed", "answerOf", "pollQuestion", "groupPolls");
+    engine.Execute("var runs = new WeakMap();");
+    var rows = engine.Evaluate($"JSON.stringify(groupPolls({JsonSerializer.Serialize(items)}).map((r) => r.type === 'group' ? r.count : 0))").AsString();
+
+    // まとめた行は回数、まとめなかった照会は 0
+    Assert.True(JsonSerializer.Serialize(counts) == rows, $"{name}: {rows}");
+  }
+
+  [Fact]
+  public void 応答の終端が変わったら_定期照会を分ける()
+  {
+    var engine = Load("isFailed", "answerOf", "pollQuestion", "groupPolls");
+    engine.Execute("var runs = new WeakMap();");
+    var items = JsonSerializer.Serialize(new[] { Poll(1, "4F4B", ("5354", 1, 1, false)), Poll(2, "4F4B", ("5354", 1, 1, false)) });
+    engine.Execute($"var items = {items}; items[1].received[0].terminator = '!';");
+    var rows = engine.Evaluate("JSON.stringify(groupPolls(items).map((r) => [r.count, r.changed]))").AsString();
+    Assert.Equal("[[1,false],[1,true]]", rows);
+  }
+
+  [Theory]
+  [InlineData("""{ "type": "op", "sent": [], "received": [], "result": { "kind": "completed", "messages": ["S"] } }""", false)]
+  [InlineData("""{ "type": "op", "sent": [], "received": [], "result": { "kind": "failed", "messages": ["S"] } }""", true)]
+  [InlineData("""{ "type": "op", "sent": [{ "kind": "sending" }], "received": [], "result": { "kind": "completed" } }""", true)]
+  [InlineData("""{ "type": "event" }""", true)]
+  public void 送信の記録が消えて結果だけが残った成功は_応答を待たない電文に見えないよう出さない(string item, bool expected)
+  {
+    var engine = Load("isFailed", "hasRecord");
+    Assert.Equal(expected, engine.Evaluate($"hasRecord({item})").AsBoolean());
+  }
+
+  public static TheoryData<string, string[], int, string, string> Sending => new()
+  {
+    { "3 行とも応答があった", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "answered" } }"""], 3, "good", "機器A: 3 行を送信しました。" },
+    { "2 行目が、届いたかどうか分からない", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "unknown", "error": "応答がありません。" } }"""], 2, "warn", "機器A(2 行目): 結果が分かりません: 応答がありません。" },
+    { "2 行目を送れなかった", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "notSent", "error": "接続していません。" } }"""], 2, "bad", "機器A(2 行目): 送信できませんでした: 接続していません。" },
+    { "2 行目を、アプリが断った", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": false, "body": { "outcome": "notSent", "error": "合言葉が違います。" } }"""], 2, "bad", "機器A(2 行目): 送信できませんでした: 合言葉が違います。" },
+    { "2 行目で、画面とアプリの間の通信が失敗した", ["""{ "ok": true, "body": { "outcome": "answered" } }""", "throw"], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
+    { "2 行目で、結果の種類のない返事が届いた", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": {} }"""], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
+    { "2 行目で、null が届いた", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": null }"""], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
+    { "2 行目で、知らない結果の種類が届いた", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "maybe" } }"""], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
+    { "2 行目で、中継サーバーの誤りとともに成功の返事が届いた", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": false, "body": { "outcome": "answered" } }"""], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
+  };
+
+  [Theory]
+  [MemberData(nameof(Sending))]
+  public void 複数行の送信は_最初の設定のまま1行ずつ送り_届いたと確かめられない行で止める(string name, string[] replies, int calls, string tone, string text)
+  {
+    var engine = Load(
+        "nameOf", "OUTCOMES", "isDelivered", "readSendResult", "sendResultText", "sendSummary", "sendTone", "showResult", "sendAll", "sendOne", "send");
+    engine.Execute($$"""
+        var instance = 'i1', selected = 'c0', sendMode = 'token', following = false;
+        var targets = [{ id: 'c0', name: '機器A' }, { id: 'c1', name: '機器B' }];
+        var ui = {
+          sendButton: { disabled: false },
+          sendResult: { hidden: true, textContent: '', className: '' },
+          sendText: { value: 'X\nY\nZ' },
+          sendWait: { checked: true },
+          sendToken: { value: 't1', focus() {} },
+        };
+        var replies = [{{string.Join(", ", replies.Select(static r => r == "throw" ? "'throw'" : r))}}];
+        var calls = [];
+        async function fetch(url, init) {
+          calls.push({ token: init.headers['X-Denbun-Send'], body: JSON.parse(init.body) });
+          if (calls.length === 1) {
+            // 1 行目の結果を待つ間に、アプリの再起動を知り、送信先、合言葉、応答を待つか、電文を変える
+            instance = 'i2';
+            selected = 'c1';
+            ui.sendToken.value = 't2';
+            ui.sendWait.checked = false;
+            ui.sendText.value = 'Q';
+          }
+          const reply = replies.shift();
+          if (reply === 'throw') throw new TypeError('Failed to fetch');
+          return { ok: reply.ok, json: async () => reply.body };
+        }
+        """);
+    engine.Evaluate("send({ preventDefault() {} })").UnwrapIfPromise();
+
+    var sent = engine.Evaluate("JSON.stringify(calls)").AsString();
+    var expected = JsonSerializer.Serialize(new[] { "X", "Y", "Z" }.Take(calls).Select(static m => new
+    {
+      token = "t1",
+      body = new { instance = "i1", target = "c0", message = m, noResponse = false },
+    }));
+    Assert.True(expected == sent, $"{name}: {sent}");
+    Assert.StartsWith(text, engine.Evaluate("ui.sendResult.textContent").AsString(), StringComparison.Ordinal);
+    Assert.Equal($"send-result {tone}", engine.Evaluate("ui.sendResult.className").AsString());
+    Assert.False(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
+    Assert.False(engine.Evaluate("ui.sendResult.hidden").AsBoolean());
+  }
+
   /// <summary>指定した最上位の宣言だけを取り出して実行する。</summary>
   private static Engine Load(params string[] names)
   {
@@ -49,8 +194,8 @@ public class AppScriptTests
   private static string Extract(string name)
   {
     var source = Source.Value.Replace("\r\n", "\n", StringComparison.Ordinal);
-    var function = Regex.Matches(source, $@"^function {Regex.Escape(name)}\(.*?^\}}$", RegexOptions.Multiline | RegexOptions.Singleline);
-    var constant = Regex.Matches(source, $@"^const {Regex.Escape(name)} = .*?;$", RegexOptions.Multiline);
+    var function = Regex.Matches(source, $@"^(?:async )?function {Regex.Escape(name)}\(.*?^\}}$", RegexOptions.Multiline | RegexOptions.Singleline);
+    var constant = Regex.Matches(source, $@"^const {Regex.Escape(name)} = .*?;$", RegexOptions.Multiline | RegexOptions.Singleline);
     var matches = function.Concat(constant).ToArray();
     Assert.True(matches.Length == 1, $"app.js の最上位に {name} がちょうど 1 つ見つかりません({matches.Length} 個)");
     return matches[0].Value;

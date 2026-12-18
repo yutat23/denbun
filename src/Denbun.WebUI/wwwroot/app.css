@@ -314,8 +314,10 @@ input[type=search], input[type=password], textarea {
 .send textarea::placeholder { font-family: var(--text); }
 .send-side { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; align-self: end; }
 .send-side input[type=password] { width: 8rem; }
-.send-result { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.send-result { margin: 0; padding: .5rem 1.25rem; border-top: 1px solid var(--line); background: var(--ground); overflow-wrap: anywhere; }
 .send-result.bad { color: var(--bad); }
+.send-result.warn { color: var(--warn); }
+.send-result.good { color: var(--ok); }
 
 @media (max-width: 60rem) {
   body { grid-template-columns: 13.5rem minmax(0, 1fr); }
@@ -352,6 +354,7 @@ input[type=search], input[type=password], textarea {
   .day { padding-inline: .5rem; }
   .detail, .detail .detail { padding-left: .5rem; }
   .send { grid-template-columns: minmax(0, 1fr); padding: .625rem .75rem; }
+  .send-result { padding: .5rem .75rem; }
   .send-side { justify-content: space-between; }
 }
 

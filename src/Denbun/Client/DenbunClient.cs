@@ -74,6 +74,9 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>接続先のポート。</summary>
   public int Port => _options.Port;
 
+  /// <summary>電文の組み立て方と切り出し方。</summary>
+  public Framing Framing => _options.Framing!;
+
   /// <summary>現在の接続の状態。</summary>
   public ConnectionState State => _monitor.State;
 
