@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Denbun;
 
 /// <summary>
@@ -51,8 +53,19 @@ internal sealed class ConnectionSupervisor
   public Exception? LastConnectError => _lastConnectError;
 
   /// <summary>接続するまで待つ。停止した場合は <see cref="DenbunException"/>。</summary>
-  public Task<Connection> WaitForConnectionAsync(CancellationToken cancellationToken)
-      => Volatile.Read(ref _connected).Task.WaitAsync(cancellationToken);
+  public async Task<Connection> WaitForConnectionAsync(CancellationToken cancellationToken)
+  {
+    while (true)
+    {
+      var signal = Volatile.Read(ref _connected);
+      var connection = await signal.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+      // 完了の通知を受けて処理を再開するまでに切れた場合も、次の接続を待つ
+      if (signal == Volatile.Read(ref _connected))
+      {
+        return connection;
+      }
+    }
+  }
 
   /// <summary>操作が来たことを伝え、再接続の待ち時間を短縮する。</summary>
   public void Wake() => Volatile.Read(ref _wake).TrySetResult(true);
@@ -82,7 +95,7 @@ internal sealed class ConnectionSupervisor
         try
         {
           wire = await Wire.ConnectAsync(
-              _options.Host, _options.Port, _options.ConnectTimeout, _options.TcpKeepAlive, Stopping).ConfigureAwait(false);
+              _options.Host, _options.Port, _options.ConnectTimeout, _options.TcpKeepAlive, _monitor.Logger, Stopping).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -120,8 +133,9 @@ internal sealed class ConnectionSupervisor
 
         _lastConnectError = null;
         _monitor.Connected(failures);
-        var connectedAt = DateTime.UtcNow;
+        var connected = Stopwatch.StartNew();
         var result = await UseAsync(wire, suspect, initialized).ConfigureAwait(false);
+        connected.Stop();
         _monitor.Disconnected(result.Reason, result.IncompleteData);
 
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
@@ -129,7 +143,7 @@ internal sealed class ConnectionSupervisor
         // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、長く使えていた場合に限る。
         // ただし、前回失敗した操作が今回はしばらく成功していたなら、繰り返しではないので数え直す
         var stable = result.IsFaulty ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
-        failures = DateTime.UtcNow - connectedAt >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;
+        failures = connected.Elapsed >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;
         if (result.IsFaulty)
         {
           suspect = result.Culprit;
@@ -162,13 +176,15 @@ internal sealed class ConnectionSupervisor
 
   private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect, Initialization.State? initialized)
   {
-    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, _getRequestHandler, suspect, initialized);
+    // 受信や操作の後始末が終わる前に、切断を決めた時点で待ち先を切り替える
+    void OnClosing() => Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
+
+    var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _onNotification, _getRequestHandler, suspect, initialized);
     ChangeState(ConnectionState.Connected);
     _connected.TrySetResult(connection);
 
     var result = await connection.RunAsync(Stopping).ConfigureAwait(false);
 
-    Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
     if (!Stopping.IsCancellationRequested)
     {
       ChangeState(ConnectionState.Connecting);

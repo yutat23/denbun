@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
 
 namespace Denbun;
 
@@ -31,7 +32,7 @@ public sealed class TcpKeepAliveOptions
     }
   }
 
-  internal void Apply(Socket socket)
+  internal void Apply(Socket socket, ILogger logger)
   {
     socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
 
@@ -39,12 +40,12 @@ public sealed class TcpKeepAliveOptions
     const SocketOptionName keepAliveTime = (SocketOptionName)3;
     const SocketOptionName keepAliveInterval = (SocketOptionName)17;
     const SocketOptionName keepAliveRetryCount = (SocketOptionName)16;
-    TrySet(socket, keepAliveTime, (int)Time.TotalSeconds);
-    TrySet(socket, keepAliveInterval, (int)Interval.TotalSeconds);
-    TrySet(socket, keepAliveRetryCount, RetryCount);
+    TrySet(socket, keepAliveTime, (int)Time.TotalSeconds, nameof(Time), logger);
+    TrySet(socket, keepAliveInterval, (int)Interval.TotalSeconds, nameof(Interval), logger);
+    TrySet(socket, keepAliveRetryCount, RetryCount, nameof(RetryCount), logger);
   }
 
-  private static void TrySet(Socket socket, SocketOptionName name, int value)
+  private static void TrySet(Socket socket, SocketOptionName name, int value, string setting, ILogger logger)
   {
     try
     {
@@ -52,7 +53,8 @@ public sealed class TcpKeepAliveOptions
     }
     catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException)
     {
-      // 詳細を設定できない環境では、KeepAlive の有効化だけで続行する
+      logger.LogDebug(ex, "{Remote}: TcpKeepAlive の {Setting} に {Value} を設定できません。OS の既定値で続けます",
+          socket.RemoteEndPoint, setting, value);
     }
   }
 }

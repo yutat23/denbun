@@ -98,7 +98,14 @@ internal sealed class Poller<T>(
     {
       if (onError is null)
       {
-        _logger.LogWarning(ex, "{Name}: 定期照会に失敗しました", _client.Name);
+        if (ex is DenbunException { InnerException: FramingException })
+        {
+          _logger.LogWarning("{Name}: 定期照会に失敗しました: {Reason}", _client.Name, ex.Message);
+        }
+        else
+        {
+          _logger.LogWarning(ex, "{Name}: 定期照会に失敗しました", _client.Name);
+        }
         return;
       }
 

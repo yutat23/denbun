@@ -14,7 +14,7 @@ public enum TraceKind
   /// <summary>接続が終わった。理由は <see cref="TraceEventArgs.Error"/>。</summary>
   Disconnected,
 
-  /// <summary>送信を始めた。</summary>
+  /// <summary>送信を始める。間隔を空けて複数の電文を送る操作では、書き込みごとに同じ操作番号で通知する。</summary>
   Sending,
 
   /// <summary>電文を受信した。</summary>
@@ -56,14 +56,30 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>定期照会による操作か。</summary>
   public bool IsPoll { get; internal set; }
 
-  /// <summary>送信した、または送信しようとした電文の本文。</summary>
+  /// <summary>
+  /// クライアントの操作で送る予定の電文数(<see cref="Request.PrecededBy(string[])"/> などで先に送る電文を含む)。
+  /// 操作の <see cref="TraceKind.Sending"/>、<see cref="TraceKind.Completed"/>、<see cref="TraceKind.Rejected"/>、<see cref="TraceKind.Failed"/> に入る。
+  /// 受信、機器の要求への返信、サーバーの出来事では null。
+  /// </summary>
+  public int? PlannedMessages { get; internal set; }
+
+  /// <summary>
+  /// 書き込みを終えた電文数。操作の <see cref="TraceKind.Completed"/>、<see cref="TraceKind.Rejected"/>、<see cref="TraceKind.Failed"/> にだけ入り、
+  /// <see cref="TraceKind.Sending"/> とそれ以外の記録では null。
+  /// 送信の間隔を空けない操作は全電文をまとめて書き込むので、書き込みが成功すれば全件、失敗すれば 0 件と数える。
+  /// 機器が受け取った件数や実行した件数は分からない。0 件でも、一部が機器に届いた可能性がある。
+  /// 送り直してよいかは、この値ではなく <see cref="DenbunException.Delivery"/> で判断する。
+  /// </summary>
+  public int? WrittenMessages { get; internal set; }
+
+  /// <summary>電文の本文。送信では今回書き込む分、操作の結果では送る予定だった全電文。</summary>
   public IReadOnlyList<string> Messages { get; internal set; } = [];
 
-  /// <summary>送信したバイト列。終端を含む。</summary>
+  /// <summary>終端を含むバイト列。送信では今回書き込む分、操作の結果では送る予定だった全電文。</summary>
   public ReadOnlyMemory<byte> Data { get; internal set; }
 
   /// <summary>
-  /// 送信した電文に、組み立て済みのバイト列(<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/> など)か、
+  /// 対象の電文(送信では今回書き込む分、操作の結果では送る予定だった全電文)に、組み立て済みのバイト列(<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/> など)か、
   /// 終端を付けずにそのまま送った文字列(<see cref="Reply.Raw(string)"/>)が含まれるか。
   /// true のとき、<see cref="Messages"/> の内容を通常の文字列として送り直しても、元の電文になるとは限らない。
   /// </summary>

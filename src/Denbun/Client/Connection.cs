@@ -45,6 +45,7 @@ internal sealed class Connection
   private readonly ClientOptions _options;
   private readonly OperationQueue _queue;
   private readonly ClientMonitor _monitor;
+  private readonly Action _onClosing;
   private readonly Action<Frame> _onNotification;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
@@ -86,6 +87,7 @@ internal sealed class Connection
   /// <param name="options">設定。</param>
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
+  /// <param name="onClosing">切断を確定するときに、ロックの中で接続待ちの通知先を切り替える。</param>
   /// <param name="onNotification">応答ではない電文の渡し先。</param>
   /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
@@ -95,6 +97,7 @@ internal sealed class Connection
       ClientOptions options,
       OperationQueue queue,
       ClientMonitor monitor,
+      Action onClosing,
       Action<Frame> onNotification,
       Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
       OperationSignature? suspect = null,
@@ -104,6 +107,7 @@ internal sealed class Connection
     _options = options;
     _queue = queue;
     _monitor = monitor;
+    _onClosing = onClosing;
     _onNotification = onNotification;
     _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
@@ -148,7 +152,7 @@ internal sealed class Connection
     while (await _queue.WaitForOperationAsync(_closing.Token).ConfigureAwait(false))
     {
       // 間隔を待ち終えてから、列の先頭を取り出す。待っている間の取り下げは、送っていないことになる
-      if (await AcquireWriterAsync().ConfigureAwait(false) is null)
+      if (!await AcquireWriterAsync().ConfigureAwait(false))
       {
         return;
       }
@@ -170,8 +174,8 @@ internal sealed class Connection
   }
 
   /// <summary>書き込みの権利を得て、送信の間隔を空ける。</summary>
-  /// <returns>間隔として待った時間。接続が終わった場合は null で、権利は持たない。</returns>
-  private async Task<TimeSpan?> AcquireWriterAsync()
+  /// <returns>接続が終わった場合は false で、権利は持たない。</returns>
+  private async Task<bool> AcquireWriterAsync()
   {
     try
     {
@@ -179,25 +183,24 @@ internal sealed class Connection
     }
     catch (OperationCanceledException)
     {
-      return null;
+      return false;
     }
 
     try
     {
-      return await WaitForIntervalAsync().ConfigureAwait(false);
+      await WaitForIntervalAsync().ConfigureAwait(false);
+      return true;
     }
     catch (OperationCanceledException)
     {
       _writing.Release();
-      return null;
+      return false;
     }
   }
 
   /// <summary>最後の書き込みか応答から、<see cref="ClientOptions.SendInterval"/> が過ぎるまで待つ。</summary>
-  /// <returns>待った時間。</returns>
-  private async Task<TimeSpan> WaitForIntervalAsync()
+  private async Task WaitForIntervalAsync()
   {
-    var waited = TimeSpan.Zero;
     while (true)
     {
       TimeSpan remaining;
@@ -209,13 +212,11 @@ internal sealed class Connection
 
       if (remaining <= TimeSpan.Zero)
       {
-        return waited;
+        return;
       }
 
       // 待っている間に応答が届くと、さらに延びる
-      var started = _age.Elapsed;
       await Task.Delay(remaining, _closing.Token).ConfigureAwait(false);
-      waited += _age.Elapsed - started;
     }
   }
 
@@ -249,14 +250,20 @@ internal sealed class Connection
 
       lock (_gate)
       {
+        if (_reason is not null)
+        {
+          throw new OperationCanceledException();
+        }
+
         if (GetRemainingInterval() > TimeSpan.Zero)
         {
           continue;
         }
 
-        if (isLast)
+        if (exchange is not null)
         {
-          exchange!.IsLastMessageStarted = true;
+          exchange.Logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+          exchange.IsLastMessageStarted = isLast;
         }
 
         return _wire.WriteAsync(data);
@@ -288,7 +295,11 @@ internal sealed class Connection
         }
         else
         {
+          // 最初の送信の記録は、待ち行列のロックを抜けた ExecuteAsync で行う
+          await exchange.Logged.Task.ConfigureAwait(false);
           write = await StartWriteAsync(parts[i], exchange, isLast).ConfigureAwait(false);
+          _monitor.Sending(exchange.Operation, i);
+          exchange.Logged.TrySetResult(true);
         }
 
         await write.ConfigureAwait(false);
@@ -297,6 +308,7 @@ internal sealed class Connection
           Touch();
         }
 
+        exchange.Operation.WrittenMessages += exchange.IsSplit ? 1 : exchange.Operation.Messages.Count;
         if (exchange.IsSplit)
         {
           // 途中で切れても、書き込めた電文は数える
@@ -339,7 +351,7 @@ internal sealed class Connection
   {
     var operation = exchange.Operation;
     var write = exchange.Write;
-    _monitor.Sending(operation);
+    _monitor.Sending(operation, exchange.IsSplit ? 0 : null);
     exchange.Logged.TrySetResult(true);
 
     var isExpired = false;
@@ -525,17 +537,16 @@ internal sealed class Connection
         // 処理している間に次の操作が始まっても、その応答にはしない
         // 最後の電文を書き始めたかも、ここで決める。後から読むと、その前に届いた電文で操作が終わることがある
         bool canComplete;
+        Task logged;
         lock (_gate)
         {
           exchange = _current;
           canComplete = exchange is { IsLastMessageStarted: true };
+          logged = exchange?.Logged.Task ?? Task.CompletedTask;
         }
 
-        if (exchange is not null)
-        {
-          // ログに、送信より先に応答が現れないようにする
-          await exchange.Logged.Task.ConfigureAwait(false);
-        }
+        // 読み取った時点の書き込みの記録が終わるまで、応答を記録しない
+        await logged.ConfigureAwait(false);
 
         _decoder.Append(buffer, count);
         while (TryReadFrame(out var frame))
@@ -897,6 +908,7 @@ internal sealed class Connection
       return false;
     }
 
+    _onClosing();
     _reason = reason;
     return true;
   }
@@ -972,7 +984,7 @@ internal sealed class Connection
 
     public List<Frame> Frames { get; } = [];
 
-    public TaskCompletionSource<bool> Logged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<bool> Logged { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>応答がそろい、一緒に届いた電文の処理も終わると完了する。</summary>
     public TaskCompletionSource<bool> Answered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

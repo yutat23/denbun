@@ -119,6 +119,24 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 送る予定の電文数と_書き込みを終えた電文数が画面に届く()
+  {
+    await using var site = await Site.StartAsync();
+    // 先に送る電文には応答しない。照会の応答で操作が終わる
+    var response = await site.Client.RequestAsync(Request.Create("TEXT").PrecededBy("SILENT"));
+    Assert.Equal("re:TEXT", response.Last.Text);
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var entries = (await stream.ReadAsync()).Data.GetProperty("entries").EnumerateArray().ToArray();
+    var sending = Assert.Single(entries, static e => e.GetProperty("kind").GetString() == "sending");
+    var completed = Assert.Single(entries, static e => e.GetProperty("kind").GetString() == "completed");
+
+    Assert.Equal(2, sending.GetProperty("planned").GetInt32());
+    Assert.False(sending.TryGetProperty("written", out _));
+    Assert.Equal((2, 2), (completed.GetProperty("planned").GetInt32(), completed.GetProperty("written").GetInt32()));
+  }
+
+  [Fact]
   public async Task 内容を記録しない設定では_電文が画面に届かない()
   {
     await using var site = await Site.StartAsync(o => o.RecordMessages = false);

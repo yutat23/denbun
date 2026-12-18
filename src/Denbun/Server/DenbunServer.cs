@@ -258,7 +258,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   private void Accept(Socket listener, Socket socket, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
-    var wire = new Wire(socket, _options.TcpKeepAlive);
+    var wire = new Wire(socket, _options.TcpKeepAlive, _logger);
     var isFull = false;
     lock (_gate)
     {

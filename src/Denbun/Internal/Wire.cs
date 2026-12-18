@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
 
 namespace Denbun;
 
@@ -11,12 +13,12 @@ internal sealed class Wire : IDisposable
   private readonly Socket _socket;
   private readonly NetworkStream _stream;
 
-  public Wire(Socket socket, TcpKeepAliveOptions? keepAlive)
+  public Wire(Socket socket, TcpKeepAliveOptions? keepAlive, ILogger logger)
   {
     _socket = socket;
     // 短い電文をすぐに送る
     socket.NoDelay = true;
-    keepAlive?.Apply(socket);
+    keepAlive?.Apply(socket, logger);
     RemoteEndPoint = (IPEndPoint)socket.RemoteEndPoint!;
     _stream = new NetworkStream(socket, ownsSocket: true);
   }
@@ -56,9 +58,10 @@ internal sealed class Wire : IDisposable
       int port,
       TimeSpan timeout,
       TcpKeepAliveOptions? keepAlive,
+      ILogger logger,
       CancellationToken cancellationToken)
   {
-    var deadline = DateTime.UtcNow + timeout;
+    var watch = Stopwatch.StartNew();
     var addresses = IPAddress.TryParse(host, out var address)
         ? [address]
         : await ResolveAsync(host, timeout, cancellationToken).ConfigureAwait(false);
@@ -66,7 +69,7 @@ internal sealed class Wire : IDisposable
     Exception? last = null;
     foreach (var candidate in addresses)
     {
-      var remaining = deadline - DateTime.UtcNow;
+      var remaining = timeout - watch.Elapsed;
       if (remaining <= TimeSpan.Zero)
       {
         break;
@@ -80,7 +83,7 @@ internal sealed class Wire : IDisposable
         {
           await connect.ConfigureAwait(false);
           cancellationToken.ThrowIfCancellationRequested();
-          return new Wire(socket, keepAlive);
+          return new Wire(socket, keepAlive, logger);
         }
 
         connect.Forget();

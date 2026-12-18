@@ -7,6 +7,206 @@ namespace Denbun.Tests;
 public class TraceTests
 {
   [Fact]
+  public async Task 分けて送る途中で切断したら_未送信の電文は送信記録に入らず_次の操作は新しい接続で送る()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.SendInterval = TimeSpan.FromSeconds(2)), logger);
+    var traces = Collect(client);
+    client.Start();
+    using var link = await device.AcceptAsync();
+    var first = client.RequestAsync(Request.Create("STATUS").PrecededBy("SET"));
+    var next = client.RequestAsync("MOVE");
+    Assert.Equal("SET", await link.ReadAsync());
+    link.Dispose();
+    Assert.Equal(DeliveryState.PossiblySent, (await Create.FailureAsync(first)).Delivery);
+    using var fresh = await device.AcceptAsync();
+    Assert.Equal("MOVE", await fresh.ReadAsync());
+    await fresh.WriteAsync("OK\r");
+    Assert.Equal("OK", (await next).Text);
+    var sent = traces.Where(e => e.Kind == TraceKind.Sending).ToArray();
+    Assert.Equal(["SET", "MOVE"], sent.SelectMany(e => e.Messages));
+    Assert.Equal("SET\r", Encoding.ASCII.GetString(sent[0].Data.Span));
+    var failed = Assert.Single(traces, e => e.Kind == TraceKind.Failed);
+    Assert.Equal((2, 1), (failed.PlannedMessages, failed.WrittenMessages));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("STATUS", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task 間隔を空けた電文は_書き込みごとに同じ操作番号で記録する()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.SendInterval = TimeSpan.FromMilliseconds(50)));
+    var traces = Collect(client);
+    client.Start();
+    using var link = await device.AcceptAsync();
+    var request = client.RequestAsync(Request.Create("P").PrecededByRaw("X\r"u8.ToArray()));
+    Assert.Equal("X", await link.ReadAsync());
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("OK\r");
+    await request;
+    var events = traces.Where(e => e.OperationId is not null).ToArray();
+    Assert.Equal([TraceKind.Sending, TraceKind.Sending, TraceKind.Received, TraceKind.Completed], events.Select(e => e.Kind));
+    Assert.Single(events.Select(e => e.OperationId).Distinct());
+    Assert.Equal((2, 2), (events[^1].PlannedMessages, events[^1].WrittenMessages));
+    Assert.Equal(["X\r", "P\r"], events.Take(2).Select(e => Encoding.ASCII.GetString(e.Data.Span)));
+    Assert.Equal([true, false, true], new[] { events[0], events[1], events[^1] }.Select(e => e.IsRaw));
+  }
+
+  [Fact]
+  public async Task 分けて送る電文の記録が終わるまで_その後に届いた応答を記録しない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.SendInterval = TimeSpan.FromMilliseconds(50)));
+    var kinds = new ConcurrentQueue<TraceKind>();
+    var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var release = new ManualResetEventSlim();
+    client.Traced += (_, e) =>
+    {
+      if (e.OperationId is null)
+      {
+        return;
+      }
+
+      kinds.Enqueue(e.Kind);
+      if (e.Kind == TraceKind.Sending && e.Messages[0] == "P")
+      {
+        // 2 件目の送信の記録を止めている間に、機器が応答する
+        holding.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    client.Start();
+    using var link = await device.AcceptAsync();
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("X"));
+    try
+    {
+      Assert.Equal("X", await link.ReadAsync());
+      Assert.Equal("P", await link.ReadAsync());
+      await holding.Task.WaitAsync(Wait.Limit);
+      await link.WriteAsync("OK\r");
+      await Task.Delay(300);
+      Assert.DoesNotContain(TraceKind.Received, kinds);
+    }
+    finally
+    {
+      release.Set();
+    }
+
+    await request.WaitAsync(Wait.Limit);
+    Assert.Equal([TraceKind.Sending, TraceKind.Sending, TraceKind.Received, TraceKind.Completed], kinds);
+  }
+
+  [Fact]
+  public async Task 操作の結果には_送る予定の電文数と書き込みを終えた電文数が入る()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300)));
+    var traces = Collect(client);
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    // 間隔を空けない操作は、まとめて 1 回で書き込む
+    var batch = client.RequestAsync(Request.Create("B").PrecededBy("A"));
+    Assert.Equal("A", await link.ReadAsync());
+    Assert.Equal("B", await link.ReadAsync());
+    await link.WriteAsync("OK\r");
+    await batch;
+
+    var rejected = client.RequestAsync(Request.Create("R").Parse<int>(static r => throw new DeviceException("拒否")));
+    Assert.Equal("R", await link.ReadAsync());
+    await link.WriteAsync("NG\r");
+    await Assert.ThrowsAsync<DeviceException>(() => rejected.WaitAsync(Wait.Limit));
+
+    var silent = client.RequestAsync("S");
+    Assert.Equal("S", await link.ReadAsync());
+    Assert.Equal(DenbunFailure.ResponseTimeout, (await Create.FailureAsync(silent)).Reason);
+
+    var sending = traces.Where(e => e.Kind == TraceKind.Sending).ToArray();
+    Assert.Equal([2, 1, 1], sending.Select(e => e.PlannedMessages));
+    Assert.All(sending, e => Assert.Null(e.WrittenMessages));
+    var results = traces.Where(e => e.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed).ToArray();
+    Assert.Equal([TraceKind.Completed, TraceKind.Rejected, TraceKind.Failed], results.Select(e => e.Kind));
+    Assert.Equal([(2, 2), (1, 1), (1, 1)], results.Select(e => (e.PlannedMessages!.Value, e.WrittenMessages!.Value)));
+    Assert.All(traces.Where(e => e.Kind is TraceKind.Received or TraceKind.Connected), e => Assert.Equal((null, null), (e.PlannedMessages, e.WrittenMessages)));
+  }
+
+  [Fact]
+  public async Task 定期照会で長さの判定が例外を投げても_ログには型だけを残す()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    var exception = new FormatException("POLL_DETAIL");
+    await using var client = Create.Started(device.Port, o => o.Framing = Framing.Custom(_ => throw exception), logger);
+    using var link = await device.AcceptAsync();
+    using var poll = client.Poll(
+        Request.Raw("Q"u8.ToArray()).Parse(static _ => 0), TimeSpan.FromSeconds(10), static (_, _) => Task.CompletedTask);
+    await link.ReadBytesAsync(1);
+    await link.WriteAsync("ABCD");
+    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("定期照会に失敗", StringComparison.Ordinal)), "定期照会の失敗");
+    await client.StopAsync();
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(exception.Message, StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(exception.Message, StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task 切断が確定した後は_後始末の途中でも_古い接続で接続待ちを完了させない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(200)));
+    var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var release = new ManualResetEventSlim();
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Failed)
+      {
+        // 期限切れで接続を閉じた後、操作の後始末を止める
+        holding.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    var request = client.RequestAsync("P");
+    Task waiting;
+    try
+    {
+      Assert.Equal("P", await link.ReadAsync());
+      await holding.Task.WaitAsync(Wait.Limit);
+      waiting = client.WaitForConnectionAsync();
+      Assert.False(waiting.IsCompleted);
+    }
+    finally
+    {
+      release.Set();
+    }
+
+    Assert.Equal(DenbunFailure.ResponseTimeout, (await Create.FailureAsync(request)).Reason);
+    using var fresh = await device.AcceptAsync();
+    await waiting.WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
+  public async Task 電文の長さの判定で投げた例外は_呼び出し側に渡し_ログには型だけを残す()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    var exception = new FormatException("TEST_DETAIL");
+    await using var client = Create.Started(device.Port, o => o.Framing = Framing.Custom(_ => throw exception), logger);
+    using var link = await device.AcceptAsync();
+    var request = client.RequestAsync(Request.Raw("Q"u8.ToArray()));
+    await link.ReadBytesAsync(1);
+    await link.WriteAsync("ABCD");
+    var error = await Create.FailureAsync(request);
+    Assert.Same(exception, error.GetBaseException());
+    await client.StopAsync();
+    Assert.Contains(logger.Entries, e => e.Message.Contains(nameof(FormatException), StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(exception.Message, StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(exception.Message, StringComparison.Ordinal));
+  }
+
+  [Fact]
   public async Task クライアントの出来事は_起きた順に操作と対応付けて伝わる()
   {
     using var device = new FakeDevice();
@@ -79,6 +279,7 @@ public class TraceTests
     Assert.Equal([DenbunFailure.NotConnected, null, DenbunFailure.Stopped], failed.Select(e => e.Reason));
     Assert.Equal([false, true, false], failed.Select(e => e.IsCanceled));
     Assert.All(failed, e => Assert.Equal((DeliveryState.NotSent, (TimeSpan?)null), (e.Delivery!.Value, e.Elapsed)));
+    Assert.All(failed, e => Assert.Equal((1, 0), (e.PlannedMessages!.Value, e.WrittenMessages!.Value)));
   }
 
   [Fact]

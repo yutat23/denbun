@@ -24,6 +24,24 @@ public class HistoryTests
   }
 
   [Fact]
+  public void 書き込みごとに送信を記録した定期照会も_送信の記録を残さずに間引く()
+  {
+    var history = new History(1000);
+    for (var op = 1; op <= History.PollCapacity + 1; op++)
+    {
+      history.Add(Entry(TraceKind.Sending) with { Op = op, Poll = true, Planned = 2 });
+      history.Add(Entry(TraceKind.Sending) with { Op = op, Poll = true, Planned = 2 });
+      history.Add(Entry(TraceKind.Received) with { Op = op, Poll = true });
+      history.Add(Entry(TraceKind.Completed) with { Op = op, Poll = true, Planned = 2, Written = 2 });
+    }
+
+    var entries = history.GetAfter(0).Entries;
+
+    Assert.DoesNotContain(entries, e => e.Op == 1);
+    Assert.Equal(History.PollCapacity * 4, entries.Length);
+  }
+
+  [Fact]
   public void 続けて失敗した接続は_最初の時刻と回数を持つ1件にする()
   {
     var history = new History(10);

@@ -120,7 +120,10 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   public Task StopAsync() => _supervisor?.StopAsync() ?? Task.CompletedTask;
 
   /// <summary>接続するまで待つ。期限は <paramref name="cancellationToken"/> で指定する。</summary>
-  /// <remarks>送信や要求は自分で接続を待つため、先に呼ぶ必要はない。</remarks>
+  /// <remarks>
+  /// 送信や要求は内部で接続を待つため、先に呼ぶ必要はない。切断が確定した接続では完了せず、次の接続を待つ。
+  /// 接続を確保するものではないので、完了した直後に切れることがある。
+  /// </remarks>
   /// <exception cref="DenbunException">開始していない、または待っている間に停止した場合。</exception>
   public async Task WaitForConnectionAsync(CancellationToken cancellationToken = default)
       => await GetSupervisor().WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);

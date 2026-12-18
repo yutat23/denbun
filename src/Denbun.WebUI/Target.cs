@@ -60,6 +60,8 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       At = e.Timestamp,
       Op = e.OperationId,
       Poll = e.IsPoll,
+      Planned = e.PlannedMessages,
+      Written = e.WrittenMessages,
       Messages = recordMessages && e.Messages.Count > 0 ? [.. e.Messages.Select(Shorten)] : null,
       Truncated = recordMessages
           && (payload.Length > MaxHexBytes || e.Messages.Any(static m => m.Length > MaxTextLength) || e.Frame?.Text.Length > MaxTextLength),

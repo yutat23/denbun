@@ -221,10 +221,12 @@ internal sealed class ListLogger<T> : ILogger<T>
   public void Log<TState>(
       LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
   {
-    Entries.Enqueue((logLevel, formatter(state, exception)));
+    // 本文を見つけたテストが例外も確かめられるよう、例外を先に入れる
     if (exception is not null)
     {
       Exceptions.Enqueue(exception);
     }
+
+    Entries.Enqueue((logLevel, formatter(state, exception)));
   }
 }

@@ -37,7 +37,8 @@ internal sealed class Operation
     // 変換できない文字などの誤りは、並ぶ前に呼び出し側へ返す
     Parts = messages.Select(message => message.Data ?? framing.Encode(message.Text!)).ToArray();
     Messages = messages.Select(message => message.Text ?? framing.Describe(message.Data!)).ToArray();
-    IsRaw = messages.Any(static message => message.Data is not null);
+    RawParts = messages.Select(static message => message.Data is not null).ToArray();
+    IsRaw = RawParts.Contains(true);
     Data = new byte[Parts.Sum(static f => f.Length)];
     var offset = 0;
     foreach (var part in Parts)
@@ -56,11 +57,17 @@ internal sealed class Operation
   /// <summary>バイト列で渡された電文を含むか。</summary>
   public bool IsRaw { get; }
 
+  /// <summary>電文ごとの、バイト列で渡されたか。分けて書き込むときの記録に使う。</summary>
+  public IReadOnlyList<bool> RawParts { get; }
+
   /// <summary>電文ごとの、送信するバイト列。</summary>
   public IReadOnlyList<byte[]> Parts { get; }
 
-  /// <summary>送信するバイト列。途中に何も挟まらないよう、1 回で書き込む。</summary>
+  /// <summary>全電文を連結したバイト列。送信間隔が不要なら 1 回で書き込む。</summary>
   public byte[] Data { get; }
+
+  /// <summary>書き込みを終えた電文数。まとめて書き込んだ場合は、成功なら全件、失敗なら 0 件と数える。</summary>
+  public int WrittenMessages { get; set; }
 
   public bool ExpectsResponse { get; init; }
 

@@ -366,12 +366,13 @@ function buildDetail(row) {
  * 先に送る電文がある操作は、送信欄では 1 行ずつ応答を待って送るので、元と同じ送り方にならない。
  * バイト列で送った電文は、読める形に直してあるので、文字列として送ると別のバイト列になる。
  * 改行を含む電文や空の電文も除く。送信欄は 1 行を 1 件として送るので、別々の電文に分かれたり、消えたりする。
+ * 間隔を空けて送る操作は、書き込みごとに記録が分かれる。記録が 1 件でも、操作が送る予定の電文数(planned)で確かめる。
  */
 function resendableOf(item) {
   const requests = requestsOf(item);
   if (requests.length !== 1) return null;
   const [request] = requests;
-  const message = request.messages?.length === 1 && !request.raw && !request.truncated ? request.messages[0] : null;
+  const message = request.planned === 1 && request.messages?.length === 1 && !request.raw && !request.truncated ? request.messages[0] : null;
   return message && !/[\r\n]/.test(message) ? message : null;
 }
 

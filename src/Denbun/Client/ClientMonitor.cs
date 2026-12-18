@@ -18,6 +18,8 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   private LogLevel MessageLevel { get; } = options.LogMessages ? LogLevel.Information : LogLevel.Debug;
 
+  public ILogger Logger => logger;
+
   public ConnectionState State
   {
     get
@@ -144,7 +146,9 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
 
     RecordError(reason.Message);
-    logger.LogWarning(reason.Exception, "{Name}: 接続を失いました: {Reason}", options.Name, reason.Message);
+    // 長さを読む処理の例外には受信内容が入り得る。呼び出し側にだけ元の例外を渡す
+    logger.LogWarning(reason.Exception is FramingException ? null : reason.Exception,
+        "{Name}: 接続を失いました: {Reason}", options.Name, reason.Message);
     if (incompleteData is not null)
     {
       logger.LogWarning(
@@ -158,11 +162,12 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   public void Cancel(CancellationTokenSource source) => source.CancelSafely(logger);
 
-  public void Sending(Operation operation)
+  public void Sending(Operation operation, int? part)
   {
+    IReadOnlyList<string> messages = part is int index ? [operation.Messages[index]] : operation.Messages;
     if (logger.IsEnabled(MessageLevel))
     {
-      foreach (var message in operation.Messages)
+      foreach (var message in messages)
       {
         logger.Log(MessageLevel, "{Name}: 送信 {Message}", options.Name, ControlText.Escape(message));
       }
@@ -170,7 +175,11 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
     if (trace.IsEnabled)
     {
-      trace.Publish(CreateTrace(TraceKind.Sending, operation, null));
+      var e = CreateTrace(TraceKind.Sending, operation, null);
+      e.Messages = messages;
+      e.Data = part is int i ? operation.Parts[i] : operation.Data;
+      e.IsRaw = part is int j ? operation.RawParts[j] : operation.IsRaw;
+      trace.Publish(e);
     }
   }
 
@@ -314,6 +323,8 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       {
         OperationId = operation.Id,
         IsPoll = operation.IsPoll,
+        PlannedMessages = operation.Messages.Count,
+        WrittenMessages = kind == TraceKind.Sending ? null : operation.WrittenMessages,
         Messages = operation.Messages,
         Data = operation.Data,
         IsRaw = operation.IsRaw,

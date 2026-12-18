@@ -18,6 +18,10 @@ internal sealed record Entry
 
   public bool Poll { get; init; }
 
+  public int? Planned { get; init; }
+
+  public int? Written { get; init; }
+
   public string[]? Messages { get; init; }
 
   /// <summary>長いため、文字列または 16 進の一部を省いたか。</summary>
@@ -137,7 +141,7 @@ internal sealed class History(int capacity)
 
   private void ThinOutPolls(Log log, long op, LinkedListNode<Entry> node)
   {
-    if (node.Value.Kind == TraceKind.Sending)
+    if (node.Value.Kind == TraceKind.Sending && !log.Polls.ContainsKey(op))
     {
       log.Polls[op] = [];
     }
