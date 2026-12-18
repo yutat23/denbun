@@ -246,7 +246,17 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
 
-The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle screen or database failures inside the result handler.
+`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. To send a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
+
+The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle screen or database failures inside the result handler. If it is omitted, failures are logged as warnings.
+
+```csharp
+client.Poll(GetRouting, TimeSpan.FromSeconds(30),
+    (routing, token) => UpdateScreenAsync(routing, token),
+    onError: (exception, token) => ShowOfflineAsync(exception, token));
+```
+
+When registering with dependency injection, each handler takes an `IServiceProvider` as its first argument (`(services, exception, token) => ...`).
 
 Some devices are never queried and instead show they are alive by sending something at regular intervals, such as a keep-alive request. For these, set `ReceiveIdleTimeout`. If nothing is received for that long, the connection is replaced.
 
@@ -313,7 +323,7 @@ Checksums are best verified in `Classify`, which sees every message. Throwing th
 
 ### Send interval
 
-For a device that misses messages sent back to back, set `SendInterval`. denbun waits this long after the last write or response before starting the next message.
+For a device that misses messages sent back to back, set `SendInterval`. denbun waits this long after the last message was sent or the last response arrived, whichever is later, before sending the next message.
 
 ```csharp
 var options = new ClientOptions
@@ -328,6 +338,7 @@ var options = new ClientOptions
 - It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, replies to device requests, and sends in `InitializeAsync`. The first message on a new connection is not delayed, unless `InitializeAsync` (see [Logging in after connecting](#logging-in-after-connecting)) sent or received something.
 - Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
 - With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
+- If the device also needs the interval before the first message on a new connection, wait in initialization (`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`).
 
 ### Replying to requests from the device
 
@@ -511,6 +522,31 @@ builder.Services.AddDenbun(denbun =>
 ```
 
 The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
+
+```csharp
+// Program.cs (a Generic Host console app)
+using Denbun;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddDenbun(denbun => denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun")));
+builder.Services.AddSingleton(services => new Switcher(services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher")));
+
+using var host = builder.Build();
+await host.StartAsync(); // Clients start here as well
+try
+{
+    var switcher = host.Services.GetRequiredService<Switcher>();
+    await switcher.SwitchAsync(output: 1, input: 9);
+}
+finally
+{
+    await host.StopAsync();
+}
+```
+
+The configuration is read from `appsettings.json` in the working directory (the project folder with `dotnet run`). For an application that keeps running, put the work in a `BackgroundService` and run the host with `host.RunAsync()`.
 Configuration mistakes throw at startup. So does a missing or empty `Clients` section, and a `Name` inside `Clients` (the key is the name). The host starts even if the device is down.
 
 The handlers passed to `OnNotification`, `OnRequest`, `Poll` and `OnInitialize` can get services from `services`. The action passed to `Configure` runs while the client list (`IDenbunClientRegistry`) is being built. Getting a service that uses a client (such as a device class) there throws an exception. Get such services in the handlers that receive notifications and results instead.

@@ -244,7 +244,17 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 接続した直後と、その後は一定間隔で照会します。通常の要求を先に通し、応答がなければ接続を作り直すので、死活監視を兼ねます。
 
-4 つ目の引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。呼ばれただけで機器の故障とはみなさず、画面やデータベースの失敗は結果の処理の中で扱ってください。
+`Poll` は開始の前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。呼んだ時点でつながっていれば、すぐに 1 回照会します。起動時の操作(電源を入れるなど)を最初の照会より先に送りたい場合は、その操作を終えてから `Poll` を呼びます。
+
+4 つ目の引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。呼ばれただけで機器の故障とはみなさず、画面やデータベースの失敗は結果の処理の中で扱ってください。省略すると警告ログに残します。
+
+```csharp
+client.Poll(GetRouting, TimeSpan.FromSeconds(30),
+    (routing, token) => UpdateScreenAsync(routing, token),
+    onError: (exception, token) => ShowOfflineAsync(exception, token));
+```
+
+DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。
 
 こちらから照会せず、機器が一定の間隔で送ってくる電文(生存確認の要求など)で動いていることを確かめる機器では、`ReceiveIdleTimeout` を設定します。何も受信しないままこの時間が過ぎると、接続を作り直します。
 
@@ -311,7 +321,7 @@ await client.SendRawAsync(data, cancellationToken);
 
 ### 送信の間隔
 
-続けて送ると取りこぼす機器では、`SendInterval` を設定します。最後に書き込みを終えた時点と応答を受け取った時点の遅い方から、次の電文を書き始めるまで、この時間を空けます。
+続けて送ると取りこぼす機器では、`SendInterval` を設定します。最後に送り終えた時点と応答を受け取った時点の遅い方から、次の電文を送り始めるまで、この時間を空けます。
 
 ```csharp
 var options = new ClientOptions
@@ -326,6 +336,7 @@ var options = new ClientOptions
 - 要求、片道送信、`PrecededBy` の電文の間、機器からの要求への返信、接続直後の処理での送信の、すべての書き込みに適用します。新しい接続の最初の電文には適用しません。ただし、後で説明する[接続直後の処理](#接続直後の処理ログインなど)で送受信した場合は、その処理を終えた時点から数えます。
 - 要求を始める前に待った時間は `QueueTimeout` に含み、`PrecededBy` の電文の間で待った時間は `ResponseTimeout` に含めません。
 - `PrecededBy` を使う場合、最後の電文を書き始める前に届いた応答は `response.Frames` に残りますが、それで要求は終わりません。
+- 接続を作り直した後の最初の電文にも間隔が要る機器では、接続直後の処理で待ちます(`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`)。
 
 ### 機器からの要求に返信する
 
@@ -509,6 +520,31 @@ builder.Services.AddDenbun(denbun =>
 ```
 
 `Clients` のキーが名前になり、`IDenbunClientRegistry.GetRequired("switcher")` で取得できます。開始と停止はホストに連動します。
+
+```csharp
+// Program.cs(Generic Host のコンソールアプリ)
+using Denbun;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddDenbun(denbun => denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun")));
+builder.Services.AddSingleton(services => new Switcher(services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher")));
+
+using var host = builder.Build();
+await host.StartAsync(); // クライアントもここで開始する
+try
+{
+    var switcher = host.Services.GetRequiredService<Switcher>();
+    await switcher.SwitchAsync(output: 1, input: 9);
+}
+finally
+{
+    await host.StopAsync();
+}
+```
+
+設定ファイルは、実行したフォルダ(`dotnet run` ならプロジェクトのフォルダ)の `appsettings.json` から読みます。常駐するアプリでは、処理を `BackgroundService` に書き、`host.RunAsync()` で動かします。
 設定の誤りは起動時に例外になります。`Clients` が見つからないか空のときと、`Clients` の中に `Name` を書いたときも例外になります(名前はキーで決まります)。機器が止まっていても、ホストは起動します。
 
 `OnNotification`、`OnRequest`、`Poll` に渡す処理と `OnInitialize` では、`services` から DI のサービスを取り出せます。`Configure` に渡す処理は、クライアントの一覧(`IDenbunClientRegistry`)を作っている途中で呼ばれます。その中で、クライアントを使うサービス(機器クラスなど)を取り出すと、例外になります。そうしたサービスは、通知などを受け取る処理の中で取り出してください。
