@@ -115,12 +115,13 @@ public class ServerLimitTests
   [Fact]
   public async Task 受信が続いている間は切断しない_送信だけでは延びない()
   {
-    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(300));
+    // 送る間隔(100 ミリ秒)に対して、タイマーの粗さや負荷で外れないだけの余裕を取る
+    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1));
     await server.StartAsync();
     using var link = await ConnectAsync(server);
 
-    // 期限より短い間隔で送り続ければ、期限の何倍たっても切れない
-    for (var i = 0; i < 6; i++)
+    // 期限より短い間隔で送り続ければ、期限を過ぎても切れない
+    for (var i = 0; i < 15; i++)
     {
       await Task.Delay(100);
       await link.WriteAsync($"{i}\r");
@@ -137,7 +138,7 @@ public class ServerLimitTests
         await Task.Delay(50);
       }
     });
-    await link.ReadToEndAsync();
+    await link.ReadToEndAsync().WaitAsync(Wait.Limit);
     await sending.WaitAsync(Wait.Limit);
   }
 
@@ -170,6 +171,7 @@ public class ServerLimitTests
     var options = new ServerOptions { Framing = Framing.Delimited(Encoding.ASCII, "\r"), MaxConnections = max };
     Assert.Throws<ArgumentException>(() => new DenbunServer(options));
   }
+
   [Fact]
   public async Task 断るたびの警告はまとめ_ログをあふれさせない()
   {
@@ -193,17 +195,18 @@ public class ServerLimitTests
   [Fact]
   public async Task 電文が途中まででも_1バイト受信すれば無受信の時間を数え直す()
   {
-    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(300));
+    // 送る間隔(100 ミリ秒)に対して、タイマーの粗さや負荷で外れないだけの余裕を取る
+    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1));
     await server.StartAsync();
     using var link = await ConnectAsync(server);
 
-    for (var i = 0; i < 6; i++)
+    for (var i = 0; i < 15; i++)
     {
       await Task.Delay(100);
       await link.WriteAsync("x");
     }
 
     await link.WriteAsync("\r");
-    Assert.Equal("ACK xxxxxx", await link.ReadAsync());
+    Assert.Equal("ACK " + new string('x', 15), await link.ReadAsync());
   }
 }

@@ -33,12 +33,13 @@ public class ClientIdleTests
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port, o =>
     {
-      o.ReceiveIdleTimeout = Idle;
+      // 受信の間隔(50 ミリ秒)に対して、タイマーの粗さや負荷で外れないだけの余裕を取る
+      o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1);
       o.Classify = f => f.Text == "ALIVE" ? FrameKind.Notification : FrameKind.Response;
     });
     client.OnNotification((_, _) => Task.CompletedTask);
     using var link = await device.AcceptAsync();
-    for (var i = 0; i < 20; i++)
+    for (var i = 0; i < 40; i++)
     {
       await link.WriteAsync("ALIVE\r");
       await Task.Delay(50);

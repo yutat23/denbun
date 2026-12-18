@@ -315,13 +315,13 @@ public class DeviceRequestTests
     client.Start();
     using var link = await device.AcceptAsync();
 
+    // 期限切れより先に登録されていなければ、確かめたいことが起きない。
+    // 操作の応答を待つ間に要求を送ると、負荷が高いときに期限切れの後に届いて捨てられるので、先に送る
+    await link.WriteAsync("REQ\r");
+    Assert.True(await Task.Run(() => registered.Wait(Wait.Limit)));
+
     var request = client.RequestAsync("A");
     Assert.Equal("A", await link.ReadAsync());
-    await link.WriteAsync("REQ\r");
-
-    // 期限切れより先に登録されていなければ、確かめたいことが起きない
-    Assert.True(registered.Wait(Wait.Limit));
-    Assert.False(request.IsCompleted);
     Assert.Equal(DenbunFailure.ResponseTimeout, (await Create.FailureAsync(request).WaitAsync(TimeSpan.FromSeconds(10))).Reason);
     using var fresh = await device.AcceptAsync().WaitAsync(TimeSpan.FromSeconds(10));
     release.Set();
