@@ -80,7 +80,7 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Raw = e.IsRaw,
 
       // 拒否の説明は利用側が書くので、受信内容が入っていることがある
-      Error = recordMessages || e.Kind != TraceKind.Rejected ? e.Error : null,
+      Error = recordMessages || e.Kind != TraceKind.Rejected ? WithDeviceMessage(e.Error, e.DeviceMessage, recordMessages) : null,
       Incomplete = e.IncompleteData is null ? null : recordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,
       Remote = e.Session?.RemoteEndPoint.ToString(),
@@ -88,6 +88,10 @@ internal abstract class Target(string id, History history, bool recordMessages) 
   }
 
   private static string Shorten(string text) => text.Length <= MaxTextLength ? text : text[..MaxTextLength] + "…";
+
+  /// <summary>接続直後の処理で機器が拒否した場合の説明は、内容を記録する設定のときだけ加える。</summary>
+  protected static string? WithDeviceMessage(string? error, string? deviceMessage, bool recordMessages)
+      => recordMessages && deviceMessage is not null ? $"{error} 機器の説明: {deviceMessage}" : error;
 }
 
 internal sealed class ClientTarget : Target
@@ -97,10 +101,13 @@ internal sealed class ClientTarget : Target
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
   private bool _failed;
 
+  private readonly bool _recordMessages;
+
   public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
       : base(id, history, recordMessages)
   {
     _client = client;
+    _recordMessages = recordMessages;
     client.Traced += OnTraced;
   }
 
@@ -130,7 +137,7 @@ internal sealed class ClientTarget : Target
       Address = $"{_client.Host}:{_client.Port}",
       State = state,
       Since = snapshot.ConnectedAt ?? since,
-      Problem = state == "failing" ? snapshot.LastError : null,
+      Problem = state == "failing" ? WithDeviceMessage(snapshot.LastError, snapshot.LastDeviceMessage, _recordMessages) : null,
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
       Queued = snapshot.QueuedOperations,

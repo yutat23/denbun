@@ -327,6 +327,34 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 機器が拒否した説明は_トレースと状態では分けて渡し_ログと呼び出し側の内部の例外には含める()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create(device, (_, _) => throw new DeviceException("認証に失敗しました。"), o =>
+        {
+          o.ReconnectInitialDelay = TimeSpan.FromSeconds(30);
+          o.ReconnectMaxDelay = TimeSpan.FromSeconds(30);
+        },
+        logger);
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    client.Traced += (_, e) => traces.Enqueue(e);
+    client.Start();
+    var request = client.RequestAsync(Request.Create("A").WithQueueTimeout(TimeSpan.FromSeconds(1)));
+    (await device.AcceptAsync()).Dispose();
+
+    var failure = await Assert.ThrowsAsync<DenbunException>(() => request);
+    Assert.Equal(DenbunFailure.NotConnected, failure.Reason);
+    Assert.Contains("機器が拒否しました。機器の説明: 認証に失敗しました。", failure.InnerException?.Message, StringComparison.Ordinal);
+    Assert.Contains(logger.Entries, e => e.Message.Contains("機器の説明: 認証に失敗しました。", StringComparison.Ordinal));
+
+    var failed = Assert.Single(traces, t => t.Kind == TraceKind.ConnectFailed);
+    Assert.Equal("接続直後の処理に失敗しました。送受信を始める前で、機器が拒否しました。", failed.Error);
+    Assert.Equal("認証に失敗しました。", failed.DeviceMessage);
+    Assert.Equal(failed.Error, client.GetSnapshot().LastError);
+  }
+
+  [Fact]
   public async Task 機器が拒否した理由はDeviceExceptionのメッセージだけを残し_操作が待っていても間隔を切り上げない()
   {
     using var device = new FakeDevice();
@@ -356,7 +384,11 @@ public class InitializationTests
     // 3 回目の失敗の後は 400 ms 待つ。切り上げれば 100 ms ほどになる
     Assert.InRange(accepted[3] - accepted[2], TimeSpan.FromMilliseconds(350), TimeSpan.FromSeconds(5));
     Assert.False(request.IsCompleted);
-    Assert.Contains("機器が拒否しました: 認証に失敗しました。", client.GetSnapshot().LastError, StringComparison.Ordinal);
+    // 説明は利用側が書くので受信内容が入り得る。監視画面などが分けて扱えるよう、LastError には入れない
+    var snapshot = client.GetSnapshot();
+    Assert.Contains("機器が拒否しました。", snapshot.LastError, StringComparison.Ordinal);
+    Assert.DoesNotContain("認証に失敗しました。", snapshot.LastError, StringComparison.Ordinal);
+    Assert.Equal("認証に失敗しました。", snapshot.LastDeviceMessage);
     Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("認証に失敗しました。", StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("接続しました", StringComparison.Ordinal));
   }
@@ -820,7 +852,8 @@ public class InitializationTests
       Assert.Equal(string.Empty, await link.ReadToEndAsync());
     }
 
-    Assert.Contains("機器が拒否しました: ログインを拒否されました。", await WaitForErrorAsync(client, "拒否"));
+    Assert.Contains("機器が拒否しました。", await WaitForErrorAsync(client, "拒否"));
+    Assert.Equal("ログインを拒否されました。", client.GetSnapshot().LastDeviceMessage);
     Assert.False(request.IsCompleted);
   }
 }

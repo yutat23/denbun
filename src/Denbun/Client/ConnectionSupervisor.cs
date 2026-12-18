@@ -109,7 +109,7 @@ internal sealed class ConnectionSupervisor
               break;
             }
 
-            var error = _monitor.InitializationFailed(failure.Message, ++failures);
+            var error = _monitor.InitializationFailed(failure.Message, failure.DeviceMessage, ++failures);
             _lastConnectError = new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, error);
             await DelayAsync(failures, canShorten: false).ConfigureAwait(false);
             continue;

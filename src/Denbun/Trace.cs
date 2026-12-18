@@ -93,8 +93,14 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>呼び出し側のキャンセルによる失敗か。</summary>
   public bool IsCanceled { get; internal set; }
 
-  /// <summary>失敗、拒否、切断の説明。</summary>
+  /// <summary>
+  /// 失敗、拒否、切断の説明。<see cref="TraceKind.Rejected"/> では <see cref="DeviceException"/> のメッセージがそのまま入る。
+  /// 接続直後の処理で機器が拒否した場合は、その説明を含めず、<see cref="DeviceMessage"/> に分けて入れる。
+  /// </summary>
   public string? Error { get; internal set; }
+
+  /// <summary>接続直後の処理で機器が拒否した場合の、利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。それ以外は null。</summary>
+  public string? DeviceMessage { get; internal set; }
 
   /// <summary>
   /// 切断した時点で、終端が届かずに残っていた受信データ。なければ null。

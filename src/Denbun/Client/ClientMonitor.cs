@@ -11,6 +11,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   private DateTimeOffset? _lastReceivedAt;
   private DateTimeOffset? _lastErrorAt;
   private string? _lastError;
+  private string? _lastDeviceMessage;
   private long _connections;
   private long _sent;
   private long _received;
@@ -79,19 +80,23 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   /// <summary>接続直後の処理の失敗。待ち時間が延びていくので、毎回警告に残す。</summary>
   /// <param name="message">何番目の処理で何が起きたか。秘密を含まない。</param>
+  /// <param name="deviceMessage">機器の拒否として利用側が書いた説明。なければ null。</param>
   /// <param name="failures">続けて失敗した回数。</param>
-  /// <returns>記録した説明。</returns>
-  public string InitializationFailed(string message, int failures)
+  /// <returns>呼び出し側に返す説明。<paramref name="deviceMessage"/> も含む。</returns>
+  public string InitializationFailed(string message, string? deviceMessage, int failures)
   {
     var error = $"接続直後の処理に失敗しました。{message}";
-    RecordError(error);
-    logger.LogWarning("{Name}: {Error}({Failures} 回目)。接続を作り直します", options.Name, error, failures);
+    var detailed = deviceMessage is null ? error : $"{error}機器の説明: {deviceMessage}";
+
+    // 説明は利用側が書くので、受信内容が入っていることがある。監視画面などが別に扱えるよう、分けて残す
+    RecordError(error, deviceMessage);
+    logger.LogWarning("{Name}: {Error}({Failures} 回目)。接続を作り直します", options.Name, detailed, failures);
     if (trace.IsEnabled)
     {
-      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error });
+      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error, DeviceMessage = deviceMessage });
     }
 
-    return error;
+    return detailed;
   }
 
   /// <summary>接続直後の処理にキャンセルを伝える。登録された処理の例外は、秘密を含み得るので型名だけを残す。</summary>
@@ -298,6 +303,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         QueuedOperations = queuedOperations,
         DroppedNotifications = droppedNotifications,
         LastError = _lastError,
+        LastDeviceMessage = _lastDeviceMessage,
         LastErrorAt = _lastErrorAt,
       };
     }
@@ -314,11 +320,12 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         Elapsed = elapsed,
       };
 
-  private void RecordError(string message)
+  private void RecordError(string message, string? deviceMessage = null)
   {
     lock (_gate)
     {
       _lastError = message;
+      _lastDeviceMessage = deviceMessage;
       _lastErrorAt = DateTimeOffset.UtcNow;
     }
   }

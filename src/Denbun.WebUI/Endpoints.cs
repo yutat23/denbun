@@ -238,13 +238,16 @@ internal static class Endpoints
     }
     catch (Exception ex) when (ex is DenbunException or ArgumentException)
     {
-      // 電文の誤りのメッセージには、送ろうとした内容が入ることがある
+      // 文字コードで表せない文字の例外には、その文字が入る。denbun が投げる他の誤りは、決まった文
+      var error = record || ex is not EncoderFallbackException
+          ? ex.Message
+          : "文字コードで表せない文字が含まれています(内容を記録しない設定のため、文字は示しません)。";
       ui.Logger.LogWarning(
           "監視画面({RemoteAddress})から {Name} への送信が失敗しました: {Error}",
-          remote, client.Name, record ? ex.Message : ex is DenbunException denbun ? denbun.Reason.ToString() : "電文の誤り");
+          remote, client.Name, record || ex is not DenbunException denbun ? error : denbun.Reason.ToString());
 
       // 電文の誤りと通信の失敗は、画面の操作としては正常な結果
-      await WriteAsync(StatusCodes.Status200OK, ex.Message).ConfigureAwait(false);
+      await WriteAsync(StatusCodes.Status200OK, error).ConfigureAwait(false);
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
     {

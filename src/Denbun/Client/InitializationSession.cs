@@ -359,8 +359,9 @@ internal static class Initialization
   internal sealed record State(FrameDecoder Decoder, int HiddenBytes, bool HasExchanged);
 
   /// <summary>失敗した理由。秘密を含まない。元の例外は、内部の例外に受信内容を含み得るので残さない。</summary>
-  /// <param name="Message">何番目の処理で、何が起きたか。</param>
-  internal sealed record Failure(string Message);
+  /// <param name="Message">何番目の処理で、何が起きたか。利用側が書いた文は含まない。</param>
+  /// <param name="DeviceMessage">機器の拒否として利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。なければ null。</param>
+  internal sealed record Failure(string Message, string? DeviceMessage = null);
 
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
   public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor, CancellationToken stopping)
@@ -416,7 +417,9 @@ internal static class Initialization
 
     if (task.Exception?.InnerException is { } exception)
     {
-      return new Failure($"{position}で、{Describe(exception)}");
+      return exception is DeviceException device
+          ? new Failure($"{position}で、機器が拒否しました。", device.Message)
+          : new Failure($"{position}で、{Describe(exception)}");
     }
 
     if (task.IsCanceled)
@@ -443,10 +446,9 @@ internal static class Initialization
     return new State(session.Decoder, session.Decoder.Buffered, session.HasExchanged);
   }
 
-  /// <summary>例外の説明。待っていた文字列などを含み得るため、メッセージは利用側が意図して書く <see cref="DeviceException"/> だけに使う。</summary>
+  /// <summary>例外の説明。待っていた文字列などを含み得るため、例外のメッセージは使わない。<see cref="DeviceException"/> は呼び出し元で別に扱う。</summary>
   private static string Describe(Exception exception) => exception switch
   {
-    DeviceException device => $"機器が拒否しました: {device.Message}",
     DenbunException { Reason: DenbunFailure.ConnectionLost } => "接続が切れました。",
     DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
     _ => $"{exception.GetType().Name} が投げられました。",

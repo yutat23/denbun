@@ -146,6 +146,68 @@ public class WebUITests
   [Theory]
   [InlineData(true)]
   [InlineData(false)]
+  public async Task 接続直後の処理で機器が拒否したときの説明は_内容を記録する設定のときだけ画面に届く(bool record)
+  {
+    await using var site = await Site.StartAsync(o => o.RecordMessages = record);
+    var options = CreateOptions(site.DevicePort);
+    options.Name = "ログインする機器";
+    options.ReconnectInitialDelay = TimeSpan.FromSeconds(30);
+    options.ReconnectMaxDelay = TimeSpan.FromSeconds(30);
+    options.InitializeAsync = async (session, token) =>
+    {
+      await session.SendAsync("PW-4271", token);
+      var reply = await session.ReceiveAsync(token);
+
+      // 利用側が受信内容を説明に入れてしまった場合
+      throw new DeviceException("ログインを拒否されました: " + reply.Text);
+    };
+    await using var client = new DenbunClient(options);
+    site.UI.Add(client);
+    using var http = site.CreateHttp();
+
+    // 画面を開いている間に失敗する
+    using (var stream = await Updates.OpenAsync(http))
+    {
+      await stream.ReadAsync();
+      client.Start();
+      var texts = new List<string>();
+      JsonElement? failed = null;
+      while (failed is null)
+      {
+        var data = (await stream.ReadAsync()).Data;
+        texts.Add(data.GetRawText());
+        failed = data.TryGetProperty("entries", out var entries)
+            ? entries.EnumerateArray().Where(static e => e.GetProperty("kind").GetString() == "connectFailed").Cast<JsonElement?>().FirstOrDefault()
+            : null;
+      }
+
+      Assert.Equal(record, texts.Any(static t => t.Contains("re:PW-4271")));
+      Assert.Contains("機器が拒否しました", failed.Value.GetProperty("error").GetString());
+    }
+
+    // 失敗した後に画面を開く
+    var watch = Stopwatch.StartNew();
+    while (!site.UI.GetStatuses().Any(static s => s.Name == "ログインする機器" && s.State == "failing"))
+    {
+      Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "失敗の状態になりません");
+      await Task.Delay(20);
+    }
+
+    using (var stream = await Updates.OpenAsync(http))
+    {
+      var update = (await stream.ReadAsync()).Data;
+      var target = update.GetProperty("targets").EnumerateArray().Single(t => t.GetProperty("name").GetString() == "ログインする機器");
+      var failed = update.GetProperty("entries").EnumerateArray().Single(e => e.GetProperty("kind").GetString() == "connectFailed");
+      Assert.Contains("機器が拒否しました", target.GetProperty("problem").GetString());
+      Assert.Equal(record, target.GetProperty("problem").GetString()!.Contains("re:PW-4271"));
+      Assert.Equal(record, failed.GetProperty("error").GetString()!.Contains("re:PW-4271"));
+      Assert.Equal(record, update.GetRawText().Contains("re:PW-4271"));
+    }
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
   public async Task 画面からの送信は_送信元と送信先と結果を残し_内容は記録する設定のときだけ残す(bool record)
   {
     await using var site = await Site.StartAsync(o => (o.AllowSend, o.RecordMessages) = (true, record));
@@ -154,6 +216,12 @@ public class WebUITests
     using var sent = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SECRETCMD" });
     using var failed = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT" });
 
+    // 文字コードの誤りには、表せなかった文字が入る
+    using var unencodable = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SECRET\u3042" });
+    var unencodableError = (await unencodable.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()!;
+    Assert.Equal(record, unencodableError.Contains("3042", StringComparison.Ordinal));
+    Assert.Equal(!record, unencodableError.Contains("文字コードで表せない文字", StringComparison.Ordinal));
+
     var logs = site.Logs.Messages;
     Assert.Contains(logs, m => m.Contains("127.0.0.1", StringComparison.Ordinal) && m.Contains(site.Client.Name, StringComparison.Ordinal)
         && m.Contains("成功しました", StringComparison.Ordinal));
@@ -161,6 +229,7 @@ public class WebUITests
     Assert.Equal(record, logs.Any(m => m.Contains("SECRETCMD", StringComparison.Ordinal)));
     Assert.Equal(record, logs.Any(m => m.Contains("SILENT", StringComparison.Ordinal)));
     Assert.Equal(!record, logs.Any(m => m.Contains("9 文字", StringComparison.Ordinal)));
+    Assert.Equal(record, logs.Any(m => m.Contains("3042", StringComparison.Ordinal)));
   }
 
   [Theory]
@@ -404,6 +473,8 @@ public class WebUITests
     public DenbunWebUI UI { get; }
 
     public LogCollector Logs { get; } = new();
+
+    public int DevicePort => _device.Port;
 
     public DenbunClient Client { get; private set; } = null!;
 

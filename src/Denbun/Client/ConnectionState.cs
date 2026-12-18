@@ -62,8 +62,14 @@ public sealed class ConnectionSnapshot
   /// <summary>送信を待っている操作の数。</summary>
   public int QueuedOperations { get; internal set; }
 
-  /// <summary>最後に起きた接続の失敗または切断の理由。</summary>
+  /// <summary>最後に起きた接続の失敗または切断の理由。機器が拒否した場合も、利用側が書いた説明は含まない。</summary>
   public string? LastError { get; internal set; }
+
+  /// <summary>
+  /// <see cref="LastError"/> が、接続直後の処理で機器が拒否したことによる場合の、利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。
+  /// それ以外は null。受信内容を含めて書いた場合は、そのまま入る。
+  /// </summary>
+  public string? LastDeviceMessage { get; internal set; }
 
   /// <summary><see cref="LastError"/> が起きた時刻。</summary>
   public DateTimeOffset? LastErrorAt { get; internal set; }
