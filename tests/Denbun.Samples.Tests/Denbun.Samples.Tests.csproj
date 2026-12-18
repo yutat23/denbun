@@ -15,6 +15,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Denbun/Denbun.csproj" />
+    <ProjectReference Include="../../samples/Denbun.Guide/Denbun.Guide.csproj" />
   </ItemGroup>
 
   <!-- サンプルの機器クラスとスタブを、そのまま取り込んで確かめる -->
