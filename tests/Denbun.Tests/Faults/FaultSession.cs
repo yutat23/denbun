@@ -1,0 +1,247 @@
+using System.Collections.Concurrent;
+
+namespace Denbun.Tests.Faults;
+
+internal enum OutcomeKind
+{
+  Succeeded,
+  Rejected,
+  Failed,
+  Canceled,
+}
+
+/// <summary>1 回の呼び出しで、呼び出し側が受け取った結果。</summary>
+internal sealed record Outcome(int Number, string Message, OutcomeKind Kind, DenbunFailure? Reason, DeliveryState? Delivery, int? Value);
+
+/// <summary>
+/// 模擬機器と、それにつないだクライアントの組。要求に通し番号を振り、呼び出し側の結果とトレースを集めて、
+/// docs/fault-tests.ja.md の「毎回確かめること」を確かめる。
+/// </summary>
+internal sealed class FaultSession : IAsyncDisposable
+{
+  private readonly ConcurrentQueue<TraceEventArgs> _traces = new();
+  private readonly ConcurrentQueue<Outcome> _outcomes = new();
+  private int _number;
+
+  public FaultSession(Action<ClientOptions>? configure = null)
+  {
+    Client = new DenbunClient(Create.Options(Device.Port, options =>
+    {
+      options.Classify = frame => frame.Text.StartsWith("EVT ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response;
+      configure?.Invoke(options);
+    }));
+    Client.Traced += (_, e) => _traces.Enqueue(e);
+    Client.Start();
+  }
+
+  public FaultDevice Device { get; } = new();
+
+  public DenbunClient Client { get; }
+
+  public IReadOnlyList<TraceEventArgs> Traces => [.. _traces];
+
+  /// <summary>次に送る電文の番号を取る。</summary>
+  public int Next() => Interlocked.Increment(ref _number);
+
+  /// <summary>値を設定する要求。応答の番号と種類を確かめてから、拒否かどうかを判定する。</summary>
+  public static Request<bool> Set(int number, int value) => Request
+      .Create($"SET {number} {value}")
+      .Parse(response => Read(response.Last.Text, number) switch
+      {
+        ["OK"] => true,
+        ["NG"] => throw new DeviceException($"機器が {number} を拒否しました。"),
+        var words => throw new FormatException($"設定の応答ではありません: {string.Join(" ", words)}"),
+      });
+
+  /// <summary>値を照会する要求。</summary>
+  public static Request<int> Get(int number) => Request
+      .Create($"GET {number}")
+      .Parse(response => Read(response.Last.Text, number) switch
+      {
+        ["VAL", var value] => int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+        var words => throw new FormatException($"照会の応答ではありません: {string.Join(" ", words)}"),
+      });
+
+  /// <summary>値を設定する。番号は呼ぶたびに振る。</summary>
+  public Task<Outcome> SetAsync(int value, int? number = null, CancellationToken token = default)
+  {
+    var n = number ?? Next();
+    return RunAsync(n, $"SET {n} {value}", async () =>
+    {
+      await Client.RequestAsync(Set(n, value), token);
+      return null;
+    });
+  }
+
+  /// <summary>値を照会する。</summary>
+  public Task<Outcome> GetAsync(int? number = null, CancellationToken token = default)
+  {
+    var n = number ?? Next();
+    return RunAsync(n, $"GET {n}", async () => await Client.RequestAsync(Get(n), token));
+  }
+
+  public async ValueTask DisposeAsync()
+  {
+    await Client.DisposeAsync();
+    await Device.DisposeAsync();
+  }
+
+  /// <summary>応答の番号を確かめ、残りの語を返す。種類より先に番号を確かめる。</summary>
+  private static string[] Read(string text, int number)
+  {
+    var words = text.Split(' ');
+    if (words.Length < 2 || words[1] != number.ToString(System.Globalization.CultureInfo.InvariantCulture))
+    {
+      throw new FormatException($"{number} への応答ではありません: {text}");
+    }
+
+    return [words[0], .. words.Skip(2)];
+  }
+
+  /// <summary>呼び出し、結果を記録する。記録した結果は、<see cref="AssertAllRecordedAsync"/> でまとめて確かめる。</summary>
+  private async Task<Outcome> RunAsync(int number, string message, Func<Task<int?>> call)
+  {
+    Outcome outcome;
+    try
+    {
+      var value = await call().WaitAsync(Wait.Limit);
+      outcome = new Outcome(number, message, OutcomeKind.Succeeded, null, null, value);
+    }
+    catch (DeviceException)
+    {
+      outcome = new Outcome(number, message, OutcomeKind.Rejected, null, null, null);
+    }
+    catch (DenbunCanceledException ex)
+    {
+      outcome = new Outcome(number, message, OutcomeKind.Canceled, null, ex.Delivery, null);
+    }
+    catch (DenbunException ex)
+    {
+      outcome = new Outcome(number, message, OutcomeKind.Failed, ex.Reason, ex.Delivery, null);
+    }
+
+    _outcomes.Enqueue(outcome);
+    return outcome;
+  }
+
+  // --- 毎回確かめること(docs/fault-tests.ja.md) ---
+
+  /// <summary>1. 指定した故障が、指定した番号で 1 回だけ起きた。</summary>
+  public void AssertFaulted(int number, FaultKind kind)
+  {
+    var faults = Device.Of(DeviceEventKind.Faulted, number);
+    Assert.True(faults.Count == 1, $"{number} の故障の回数: {faults.Count}");
+    Assert.Equal(kind.ToString(), faults[0].Text);
+  }
+
+  /// <summary>1. 応答を書かなかった。無応答の故障が、実際に応答を止めたことを確かめる。</summary>
+  public void AssertNotAnswered(int number)
+      => Assert.Empty(Device.Of(DeviceEventKind.Writing, number));
+
+  /// <summary>1. 受信から応答を書き始めるまでに、少なくとも <paramref name="delay"/> だけ待った。</summary>
+  public void AssertDelayed(int number, TimeSpan delay)
+  {
+    // タイマーの粒度で、待ち時間が短く測られることがある(Windows では 15 ミリ秒ほど)。待たずに応答する誤りは、これでも見分けられる
+    var waited = Device.Between(number, DeviceEventKind.Received, DeviceEventKind.Writing);
+    Assert.True(waited >= delay - TimeSpan.FromMilliseconds(20), $"{number} の応答までの時間: {waited.TotalMilliseconds} ミリ秒");
+  }
+
+  /// <summary>1. 応答を書こうとした。書き込みの成否は問わず、どちらかがちょうど 1 回記録される。</summary>
+  public async Task AssertWriteAttemptedAsync(int number)
+  {
+    await Wait.UntilAsync(
+        () => Device.Of(DeviceEventKind.Sent, number).Count + Device.Of(DeviceEventKind.SendFailed, number).Count > 0,
+        $"{number} の応答の書き込み");
+    Assert.Single(Device.Of(DeviceEventKind.Writing, number));
+    Assert.Equal(1, Device.Of(DeviceEventKind.Sent, number).Count + Device.Of(DeviceEventKind.SendFailed, number).Count);
+  }
+
+  /// <summary>7. 接続を作り直していない。模擬機器が受け付けた接続は 1 本だけ。</summary>
+  public void AssertSingleConnection()
+      => Assert.Single(Device.Events, e => e.Kind == DeviceEventKind.Accepted);
+
+  /// <summary>2. 受信の回数と実行の回数が、どちらも期待どおり。</summary>
+  public void AssertCounts(int number, int received, int executed)
+  {
+    Assert.True(Device.Of(DeviceEventKind.Received, number).Count == received, $"{number} の受信の回数");
+    Assert.True(Device.Of(DeviceEventKind.Executed, number).Count == executed, $"{number} の実行の回数");
+  }
+
+  /// <summary>
+  /// 4 と 5。トレースの結果が操作ごとにちょうど 1 件あり、呼び出し側の結果と一致する。
+  /// 送っていない操作は、模擬機器に届かず、送信の記録もない。
+  /// </summary>
+  public async Task AssertRecordedAsync(Outcome outcome)
+  {
+    var results = new[] { TraceKind.Completed, TraceKind.Rejected, TraceKind.Failed };
+
+    // 呼び出し側に結果が届いた後に、記録が届くことがある
+    await Wait.UntilAsync(() => Traces.Any(t => results.Contains(t.Kind) && t.Messages.Contains(outcome.Message)), $"{outcome.Message} の結果の記録");
+    var operations = Traces.Where(t => t.Messages.Contains(outcome.Message)).Select(t => t.OperationId).Distinct().ToList();
+    Assert.Single(operations);
+    var recorded = Traces.Where(t => t.OperationId == operations[0] && results.Contains(t.Kind)).ToList();
+    Assert.Single(recorded);
+    var trace = recorded[0];
+
+    switch (outcome.Kind)
+    {
+      case OutcomeKind.Succeeded:
+        Assert.Equal(TraceKind.Completed, trace.Kind);
+        break;
+      case OutcomeKind.Rejected:
+        Assert.Equal(TraceKind.Rejected, trace.Kind);
+        break;
+      case OutcomeKind.Failed:
+        Assert.Equal(TraceKind.Failed, trace.Kind);
+        Assert.Equal(outcome.Reason, trace.Reason);
+        Assert.Equal(outcome.Delivery, trace.Delivery);
+        break;
+      case OutcomeKind.Canceled when outcome.Delivery == DeliveryState.NotSent:
+        Assert.Equal((TraceKind.Failed, true, DeliveryState.NotSent), (trace.Kind, trace.IsCanceled, trace.Delivery));
+        break;
+      case OutcomeKind.Canceled:
+        // 送った後の取り消しは、実際の結果が記録に残る。どの結果になるかは、試験ごとに確かめる
+        break;
+      default:
+        throw new ArgumentOutOfRangeException(nameof(outcome), outcome.Kind, "確かめ方が決まっていない結果です。");
+    }
+
+    if (outcome.Delivery == DeliveryState.NotSent)
+    {
+      Assert.Empty(Device.Of(DeviceEventKind.Received, outcome.Number));
+      Assert.DoesNotContain(Traces, t => t.OperationId == operations[0] && t.Kind == TraceKind.Sending);
+      Assert.Equal<int?>(0, trace.WrittenMessages);
+    }
+  }
+
+  /// <summary>4 と 5 を、この組で呼び出した全ての操作について確かめる。</summary>
+  public async Task AssertAllRecordedAsync()
+  {
+    Assert.NotEmpty(_outcomes);
+    foreach (var outcome in _outcomes)
+    {
+      await AssertRecordedAsync(outcome);
+    }
+  }
+
+  /// <summary>
+  /// 7. <paramref name="after"/> は、<paramref name="faulted"/> とは別の新しい接続で送られ、古い接続は閉じられた。
+  /// </summary>
+  public async Task AssertReconnectedAsync(int faulted, int after)
+  {
+    var old = Device.ConnectionOf(faulted);
+    var fresh = Device.ConnectionOf(after);
+    Assert.NotNull(old);
+    Assert.NotNull(fresh);
+    Assert.True(fresh > old, $"{after} が古い接続 {old} で送られた");
+    await Wait.UntilAsync(() => Device.IsClosed(old.Value), $"古い接続 {old} が閉じられる");
+  }
+
+  /// <summary>7. <paramref name="after"/> は、<paramref name="faulted"/> と同じ接続で送られた。</summary>
+  public void AssertSameConnection(int faulted, int after)
+  {
+    var first = Device.ConnectionOf(faulted);
+    Assert.NotNull(first);
+    Assert.Equal(first, Device.ConnectionOf(after));
+  }
+}
