@@ -718,6 +718,24 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task プロンプトを受け取ってから送るまでにも_送信の間隔を空ける()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) =>
+    {
+      await s.ReceiveUntilAsync("password:", ct);
+      await s.SendAsync("PASS", ct);
+    }, o => o.SendInterval = TimeSpan.FromMilliseconds(300));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("password:");
+    var watch = Stopwatch.StartNew();
+    Assert.Equal("PASS", await link.ReadAsync());
+    Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(5));
+  }
+
+  [Fact]
   public async Task InitializeAsyncがnullを返すと_成功にしない()
   {
     using var device = new FakeDevice();
