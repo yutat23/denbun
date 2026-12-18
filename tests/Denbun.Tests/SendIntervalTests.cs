@@ -199,6 +199,54 @@ public class SendIntervalTests
   }
 
   [Fact]
+  public async Task 期限より長い間隔でも_応答の記録が遅れて期限切れの判定に回ったときに_間隔を期限に数えない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.SendInterval = TimeSpan.FromMilliseconds(500)));
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Received)
+      {
+        // 応答はすぐ届くが、受信を記録している間に期限が過ぎ、期限切れの判定に回る
+        Thread.Sleep(400);
+      }
+    };
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("A").WithResponseTimeout(TimeSpan.FromMilliseconds(200)));
+    Assert.Equal("A", await link.ReadAsync());
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("ok\r");
+
+    Assert.Equal("ok", (await request.WaitAsync(Wait.Limit)).Last.Text);
+  }
+
+  [Fact]
+  public async Task 期限より長い間隔でも_間隔を除いて期限を過ぎた応答は_期限切れにする()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.SendInterval = TimeSpan.FromMilliseconds(500));
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync(Request.Create("P").PrecededBy("A").WithResponseTimeout(TimeSpan.FromMilliseconds(200)));
+    Assert.Equal("A", await link.ReadAsync());
+    Assert.Equal("P", await link.ReadAsync());
+    await Task.Delay(400);
+    try
+    {
+      await link.WriteAsync("ok\r");
+    }
+    catch (IOException)
+    {
+      // 期限切れで既に切断されている
+    }
+
+    var failure = await Create.FailureAsync(request);
+    Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
+  }
+
+  [Fact]
   public async Task 最後の電文を送る前に読み取った応答は_処理が遅れても完了に使わない()
   {
     using var device = new FakeDevice();

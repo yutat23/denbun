@@ -691,7 +691,7 @@ internal sealed class Connection
         exchange.IsAnswered = isLast;
         if (isLast)
         {
-          exchange.Stopwatch.Stop();
+          exchange.MarkAnswered();
         }
       }
     }
@@ -851,6 +851,17 @@ internal sealed class Connection
     }
   }
 
+  /// <summary>
+  /// 期限切れと判定した操作が、実は期限内に終わっていたか。
+  /// 応答は、完了条件が成り立った時点の経過時間で判定する。期限内にそろった応答は、その後の記録が遅れて期限を過ぎても成功にする。
+  /// 期限を過ぎてからそろった応答は、期限切れの判定より先に受け付けていても成功にしない。
+  /// </summary>
+  /// <param name="isFinished">書き込みが終わり、応答を待つ操作では応答もそろったか。</param>
+  /// <param name="answeredAt">応答がそろった時点の経過時間。応答を待たない操作では null。</param>
+  /// <param name="timeout">応答の期限。</param>
+  internal static bool IsFinishedInTime(bool isFinished, TimeSpan? answeredAt, TimeSpan timeout)
+      => isFinished && (answeredAt is not { } at || at < timeout);
+
   /// <summary>期限切れで接続を終える。</summary>
   /// <returns>期限と同時に操作が完了していた場合は、接続を終えずに false。</returns>
   private bool Expire(Exchange exchange, CloseReason reason)
@@ -863,7 +874,7 @@ internal sealed class Connection
     {
       lock (_gate)
       {
-        if (exchange.IsFinished)
+        if (IsFinishedInTime(exchange.IsFinished, exchange.AnsweredAt, exchange.Operation.ResponseTimeout))
         {
           isFinished = true;
           return false;
@@ -965,20 +976,31 @@ internal sealed class Connection
 
     public Task Write { get; set; } = Task.CompletedTask;
 
-    /// <summary>送信を始めてから応答がそろうまでを測る。記録の処理にかかる時間は含めない。</summary>
-    public Stopwatch Stopwatch { get; } = Stopwatch.StartNew();
+    /// <summary>
+    /// 送信を始めてから過ぎた時間。応答がそろった後は、そろった時点の値のまま変わらない。記録の処理にかかる時間は含めない。
+    /// </summary>
+    public TimeSpan Elapsed
+    {
+      get
+      {
+        lock (_timing)
+        {
+          return _elapsedAtAnswer ?? _running.Elapsed;
+        }
+      }
+    }
 
-    public TimeSpan Elapsed => Stopwatch.Elapsed;
-
-    /// <summary>送信を始めてから過ぎた時間のうち、電文の間で間隔として待った時間を除いたもの。期限と比べる。待っている間は進まない。</summary>
+    /// <summary>
+    /// 送信を始めてから過ぎた時間のうち、電文の間で間隔として待った時間を除いたもの。期限と比べる。待っている間は進まない。
+    /// 応答がそろった後も進み続けるので、応答の後に書き込みが止まった場合も期限切れにできる。
+    /// </summary>
     public TimeSpan ActiveTime
     {
       get
       {
         lock (_timing)
         {
-          var waiting = _waitStarted is { } started ? _running.Elapsed - started : TimeSpan.Zero;
-          return _running.Elapsed - _waited - waiting;
+          return (_waitStarted ?? _running.Elapsed) - _waited;
         }
       }
     }
@@ -986,10 +1008,13 @@ internal sealed class Connection
     /// <summary>最後の電文を書き始めたか。ロックの中で読み書きする。</summary>
     public bool IsLastMessageStarted { get; set; }
 
+    // 経過時間、期限と比べる時間、応答がそろった時点の時間は、すべてこの時計で測る。起点がずれると、期限の境界で判定が食い違う
     private readonly Stopwatch _running = Stopwatch.StartNew();
     private readonly object _timing = new();
     private TimeSpan _waited;
     private TimeSpan? _waitStarted;
+    private TimeSpan? _elapsedAtAnswer;
+    private TimeSpan? _answeredAt;
 
     public void BeginWait()
     {
@@ -1017,6 +1042,29 @@ internal sealed class Connection
 
     /// <summary>応答がそろったか。<see cref="Frames"/> は、これが true になった後は変わらない。</summary>
     public bool IsAnswered { get; set; }
+
+    /// <summary>応答がそろった時点の <see cref="ActiveTime"/>。まだそろっていなければ null。</summary>
+    public TimeSpan? AnsweredAt
+    {
+      get
+      {
+        lock (_timing)
+        {
+          return _answeredAt;
+        }
+      }
+    }
+
+    /// <summary>応答がそろった時点の時間を、1 回の計測から決める。<see cref="Elapsed"/> と <see cref="AnsweredAt"/> は、間隔を空けない操作では一致する。</summary>
+    public void MarkAnswered()
+    {
+      lock (_timing)
+      {
+        var now = _running.Elapsed;
+        _elapsedAtAnswer = now;
+        _answeredAt = (_waitStarted ?? now) - _waited;
+      }
+    }
 
     /// <summary>書き込みも応答も、無事に終わったか。</summary>
     public bool IsFinished => Write.Status == TaskStatus.RanToCompletion && (IsAnswered || !Operation.ExpectsResponse);
