@@ -86,7 +86,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   /// <summary>接続している相手の一覧。一斉に送るときに使う。</summary>
   /// <remarks>
   /// 相手が切断した後、既に届いている電文を処理しているセッションは含めない。
-  /// その処理の返信は、これまでどおり元のセッションに送る。
+  /// 一覧から外れた後も、その処理の返信はそのセッションに送る。
   /// </remarks>
   public IReadOnlyList<Session> Sessions
   {
@@ -264,7 +264,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     {
       if (_listener == listener)
       {
-        // 相手が切断した後、届いた電文を処理しているだけのセッションは数えない。端末がすぐにつなぎ直せるように
+        // 相手が切断した後、既に届いている電文を処理しているだけのセッションは数えない。端末がすぐにつなぎ直せるように
         isFull = _options.MaxConnections is { } max && _sessions.Values.Count(static s => s.Session.IsReceiving) >= max;
         if (!isFull)
         {

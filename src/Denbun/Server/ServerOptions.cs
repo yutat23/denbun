@@ -41,7 +41,7 @@ public sealed class ServerOptions
 
   /// <summary>
   /// 何も受信しないまま、この時間が過ぎたら切断する。null(既定)は無効。
-  /// 一定の間隔で電文を送ってくる相手で、電源断などで残った接続を片付けるのに使う。
+  /// 一定の間隔で電文を送ってくる相手について、電源断などで残った接続を片付けるのに使う。
   /// </summary>
   /// <remarks>何か受信するたびに数え直し、こちらから送信しても数え直さない。受信した電文の処理が詰まって受信を止めている間は、無受信の時間に含めない。</remarks>
   public TimeSpan? ReceiveIdleTimeout { get; set; }

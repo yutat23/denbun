@@ -338,11 +338,11 @@ var options = new ServerOptions
 };
 ```
 
-- When `MaxConnections` is reached, new connections are closed as soon as they are accepted, and a warning is logged. Existing connections are never closed to make room. The warning is logged at most once every 30 seconds.
+- When `MaxConnections` is reached, new connections are closed as soon as they are accepted, and a warning is logged. Existing connections are never closed to make room. Refusals are summarized in one warning at most every 30 seconds, with the number refused in that time.
 - **Set `ReceiveIdleTimeout` as well when you set `MaxConnections`.** If a terminal loses power, its old connection can remain, and the terminal cannot connect again until that connection is closed.
 - Only incoming data restarts the `ReceiveIdleTimeout` countdown, even a single byte of an unfinished message; sending to the terminal does not. It suits terminals that send something at regular intervals.
 - A session whose peer has disconnected is neither counted toward `MaxConnections` nor listed in `server.Sessions` while its remaining messages are being handled. So the old session's `SessionDisconnected` can come after the new session's `SessionConnected`; use `Session.Id` to tell them apart when you track each terminal.
-- When `DisconnectGracePeriod` passes, the token given to the handler is canceled, but the handler is not stopped. Stopping the server waits for a handler that ignores the token.
+- If handling those remaining messages is still running when `DisconnectGracePeriod` has passed since the peer disconnected, the token given to the handler is canceled, but the handler is not stopped. Stopping the server waits for a handler that ignores the token.
 
 ### Dependency injection and configuration
 
