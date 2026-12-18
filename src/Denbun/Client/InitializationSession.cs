@@ -305,6 +305,13 @@ public sealed class InitializationSession
 
   private async Task<string> ReadUntilAsync(byte[] pattern)
   {
+    // 行の直後で読み方を変えても、分割された CRLF の LF などをプロンプトに混ぜない
+    while (!Decoder.SkipLeading())
+    {
+      var count = await ReadMoreAsync().ConfigureAwait(false);
+      Decoder.Append(_buffer, count);
+    }
+
     // 電文として切り出す途中だった分も、続きとして探す
     _raw.InsertRange(0, Decoder.TakeRemaining());
     while (true)

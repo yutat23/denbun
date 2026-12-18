@@ -9,6 +9,37 @@ public class InitializationTests
 {
   private const string Secret = "s3cr3t-pass";
 
+  [Theory]
+  [InlineData("OK\r\nlogin:", "")]
+  [InlineData("OK\r", "\nlogin:")]
+  [InlineData("OK\r", "login:")]
+  [InlineData("OK\r\n", "login:")]
+  public async Task 行からプロンプトに切り替えても_長い終端の続きは含めない(string first, string rest)
+  {
+    using var device = new FakeDevice();
+    var line = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var prompt = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = Create(device, async (session, token) =>
+    {
+      line.TrySetResult((await session.ReceiveAsync(token)).Text);
+      try
+      {
+        prompt.TrySetResult(await session.ReceiveUntilAsync("login:", token));
+      }
+      catch (Exception ex)
+      {
+        prompt.TrySetException(ex);
+        throw;
+      }
+    }, o => o.Framing = Framing.Delimited(Encoding.ASCII, "\r", ["\r", "\r\n"], maxFrameBytes: 6));
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync(first);
+    Assert.Equal("OK", await line.Task.WaitAsync(Wait.Limit));
+    await link.WriteAsync(rest);
+    Assert.Equal("login:", await prompt.Task.WaitAsync(Wait.Limit));
+  }
+
   private static DenbunClient Create(
       FakeDevice device,
       Func<InitializationSession, CancellationToken, Task> initialize,
