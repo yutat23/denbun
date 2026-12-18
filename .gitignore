@@ -62,3 +62,6 @@ Desktop.ini
 /node_modules
 # Claude Code local settings
 .claude/
+
+## Local notes that must not be committed
+.local-memory/
