@@ -292,7 +292,7 @@ client.Start();
 `Notification` とした電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。空行のような意味のない電文は `FrameKind.Ignore` にすると捨てます。
 `Classify` は届いたすべての電文について呼ばれます。例外を投げると、その電文を使わずに接続を作り直します。
 
-通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。
+通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。捨てたときの警告ログは、最初の 1 件と、その後は 30 秒に 1 回にまとめ、その間に捨てた数を添えます。
 
 ### 長さで区切る電文とバイナリの電文
 

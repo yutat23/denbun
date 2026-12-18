@@ -294,7 +294,7 @@ Always set `Classify` if the device sends messages on its own. Without it, a not
 Messages classified as `Notification` go only to `OnNotification`, not to `response.Frames`. Meaningless messages, such as empty lines, can be dropped with `FrameKind.Ignore`.
 `Classify` is called for every message received. If it throws, the message is not used and the connection is replaced.
 
-If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` returns the number dropped.
+If the handler falls behind and 1000 notifications are waiting, further ones are dropped. `client.GetSnapshot().DroppedNotifications` returns the number dropped. The warning log for drops is written for the first one and then at most once every 30 seconds, with the number dropped since the previous warning.
 
 ### Length-prefixed and binary messages
 

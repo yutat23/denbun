@@ -16,6 +16,11 @@ internal sealed class CallbackPump<T>
   private volatile bool _stopped;
   private long _dropped;
 
+  /// <summary>破棄の警告は、最初の 1 件と、その後は 30 秒に 1 回にまとめる。遅いログ出力が受信をさらに遅らせないため。</summary>
+  internal static readonly TimeSpan DropWarningInterval = TimeSpan.FromSeconds(30);
+
+  private readonly WarningThrottle _dropWarning = new(DropWarningInterval);
+
   public CallbackPump(string description, int capacity, Func<T, CancellationToken, Task> callback, ILogger logger)
   {
     _description = description;
@@ -32,7 +37,12 @@ internal sealed class CallbackPump<T>
     if (!_channel.Writer.TryWrite(item) && !_stopped)
     {
       var dropped = Interlocked.Increment(ref _dropped);
-      _logger.LogWarning("{Description}の処理が追いつかず、破棄しました(累計 {Dropped} 件)", _description, dropped);
+      if (_dropWarning.Record() is > 0 and var since)
+      {
+        _logger.LogWarning(
+            "{Description}の処理が追いつかず、破棄しました(前回の警告から {Since} 件、累計 {Dropped} 件。以後 {Interval} 秒間に破棄した分は、次の警告でまとめて知らせます)",
+            _description, since, dropped, DropWarningInterval.TotalSeconds);
+      }
     }
   }
 

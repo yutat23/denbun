@@ -26,11 +26,11 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private long _lastSessionId;
 
   // 上限で拒否した接続の警告をまとめるための状態。_gate で守る
-  private long _refusedSinceWarning;
-  private DateTimeOffset? _lastRefusalWarning;
 
   /// <summary>上限で拒否した接続の警告を、この間隔に 1 回にまとめる。つなぎ直しを繰り返す端末で、ログをあふれさせない。</summary>
   internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
+
+  private readonly WarningThrottle _refusalWarning = new(RefusalWarningInterval);
   private volatile bool _disposed;
 
   /// <summary>サーバーを作る。待ち受けは <see cref="StartAsync"/> を呼ぶまで始めない。</summary>
@@ -287,23 +287,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   /// <summary>上限で接続を拒否したことを残す。警告は一定の間隔に 1 回にまとめ、その間に拒否した数を添える。</summary>
   private void WarnRefused(IPEndPoint remote)
   {
-    long refused;
-    lock (_gate)
-    {
-      _refusedSinceWarning++;
-      var now = DateTimeOffset.UtcNow;
-      if (_lastRefusalWarning is { } last && now - last < RefusalWarningInterval)
-      {
-        refused = 0;
-      }
-      else
-      {
-        refused = _refusedSinceWarning;
-        _refusedSinceWarning = 0;
-        _lastRefusalWarning = now;
-      }
-    }
-
+    var refused = _refusalWarning.Record();
     if (refused == 0)
     {
       _logger.LogDebug("{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を拒否しました", Name, _options.MaxConnections, remote);
