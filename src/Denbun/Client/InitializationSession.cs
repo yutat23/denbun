@@ -25,6 +25,7 @@ public sealed class InitializationSession
   private readonly ClientMonitor _monitor;
   private readonly byte[] _buffer = new byte[4096];
   private readonly TimeSpan _sendInterval;
+  private readonly TimeSpan _timeout;
   private readonly Stopwatch _age = Stopwatch.StartNew();
 
   // 最後に書き込みを終えた時刻か、電文を受け取った時刻の遅い方(_age で測る)。まだなければ null
@@ -40,9 +41,15 @@ public sealed class InitializationSession
   // この接続を使わない理由。送受信が失敗した接続は、処理が例外を捕まえて戻っても使わない
   private string? _brokenReason;
 
-  internal InitializationSession(Wire wire, Framing framing, TimeSpan sendInterval, ClientMonitor monitor)
+  /// <param name="wire">接続。</param>
+  /// <param name="framing">切り出し方。</param>
+  /// <param name="sendInterval">送信の間隔。</param>
+  /// <param name="timeout">接続直後の処理の期限。この session を作った時点から測る。</param>
+  /// <param name="monitor">ログと記録。</param>
+  internal InitializationSession(Wire wire, Framing framing, TimeSpan sendInterval, TimeSpan timeout, ClientMonitor monitor)
   {
     _sendInterval = sendInterval;
+    _timeout = timeout;
     _wire = wire;
     _framing = framing;
     _monitor = monitor;
@@ -260,15 +267,46 @@ public sealed class InitializationSession
 
   private async Task WriteAsync(byte[] data, CancellationToken cancellationToken)
   {
-    // 通常の操作と同じ間隔を空ける。待つ時間は InitializationTimeout に含む
-    if (_lastActivity is { } last && last + _sendInterval - _age.Elapsed is var wait && wait > TimeSpan.Zero)
+    // 通常の操作と同じ間隔を空ける。待つ時間は InitializationTimeout に含む。
+    // 待った後も、期限、停止、間隔を確かめ直してから書く。外側の期限の監視と競っても、期限の後には書き始めない
+    while (true)
     {
-      await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
+      if (Volatile.Read(ref _state) == Ended)
+      {
+        throw new ObjectDisposedException(nameof(InitializationSession));
+      }
+
+      var delay = GetWriteDelay(_lastActivity, _sendInterval, _age.Elapsed, _timeout)
+          ?? throw new DenbunException(
+              DenbunFailure.QueueTimeout, DeliveryState.NotSent, "送信の間隔を空けると、接続直後の処理の期限までに送り始められません。");
+      if (delay <= TimeSpan.Zero)
+      {
+        break;
+      }
+
+      await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
     }
 
     _monitor.InitializationTransfer("送信", data.Length);
     await _wire.WriteAsync(data).ConfigureAwait(false);
     _lastActivity = _age.Elapsed;
+  }
+
+  /// <summary>書き始める前に待つ時間。</summary>
+  /// <param name="lastActivity">最後に書き込みを終えたか、電文を受け取った時刻。まだなければ null。</param>
+  /// <param name="interval">送信の間隔。</param>
+  /// <param name="elapsed">接続直後の処理を始めてからの時間。</param>
+  /// <param name="timeout">接続直後の処理の期限。</param>
+  /// <returns>待つ時間(0 ならすぐに書く)。期限までに書き始められなければ null。</returns>
+  internal static TimeSpan? GetWriteDelay(TimeSpan? lastActivity, TimeSpan interval, TimeSpan elapsed, TimeSpan timeout)
+  {
+    var wait = lastActivity is { } last ? last + interval - elapsed : TimeSpan.Zero;
+    if (wait < TimeSpan.Zero)
+    {
+      wait = TimeSpan.Zero;
+    }
+
+    return elapsed + wait < timeout ? wait : null;
   }
 
   private async Task<int> ReadMoreAsync()
@@ -373,7 +411,7 @@ internal static class Initialization
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
   public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor, CancellationToken stopping)
   {
-    var session = new InitializationSession(wire, options.Framing!, options.SendInterval, monitor);
+    var session = new InitializationSession(wire, options.Framing!, options.SendInterval, options.InitializationTimeout, monitor);
     var initialize = options.InitializeAsync!;
 
     // 停止用のトークンにはつながない。つなぐと、利用側が登録した処理が戻らないとき、停止を呼んだ側まで止まる
@@ -458,6 +496,7 @@ internal static class Initialization
   {
     DenbunException { Reason: DenbunFailure.ConnectionLost } => "接続が切れました。",
     DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
+    DenbunException { Reason: DenbunFailure.QueueTimeout } => "送信の間隔を空けると、期限までに送り始められないため、送りませんでした。",
     _ => $"{exception.GetType().Name} が投げられました。",
   };
 }

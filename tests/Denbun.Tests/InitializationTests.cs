@@ -780,6 +780,70 @@ public class InitializationTests
     await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
   }
 
+  [Theory]
+  [InlineData(null, 500, 100, 1000, 0)]
+  [InlineData(0, 500, 100, 1000, 400)]
+  [InlineData(0, 500, 600, 1000, 0)]
+  [InlineData(0, 500, 100, 200, null)]
+  [InlineData(0, 500, 100, 500, null)]
+  [InlineData(0, 0, 1000, 1000, null)]
+  public void 書き始めるまでの待ち時間は_期限までに書き始められなければ待たずに諦める(
+      int? last, int interval, int elapsed, int timeout, int? expected)
+  {
+    static TimeSpan Ms(int value) => TimeSpan.FromMilliseconds(value);
+    var actual = InitializationSession.GetWriteDelay(last is { } l ? Ms(l) : null, Ms(interval), Ms(elapsed), Ms(timeout));
+    Assert.Equal(expected is { } e ? Ms(e) : null, actual);
+  }
+
+  [Fact]
+  public async Task 送信の間隔を空けると期限に間に合わない電文は_送らずに初期化を失敗させる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) =>
+    {
+      await s.SendAsync("USER", ct);
+      await s.SendAsync("PASS", ct);
+    }, o =>
+    {
+      o.SendInterval = TimeSpan.FromSeconds(2);
+      o.InitializationTimeout = TimeSpan.FromSeconds(1);
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var watch = Stopwatch.StartNew();
+    Assert.Equal("USER", await link.ReadAsync());
+    var error = await WaitForErrorAsync(client, "送信の間隔");
+    Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(900));
+    Assert.Contains("2 番目の処理 SendAsync の中で、送信の間隔を空けると", error);
+    Assert.Equal("", await link.ReadToEndAsync());
+  }
+
+  [Fact]
+  public async Task 送信の間隔を待っている間に停止すると_次の電文を送らずに止まる()
+  {
+    using var device = new FakeDevice();
+    var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = Create(device, async (s, ct) =>
+    {
+      await s.SendAsync("USER", ct);
+      waiting.TrySetResult();
+      // 停止の知らせを受け取らない処理でも、送らずに止まる
+      await s.SendAsync("PASS", CancellationToken.None);
+    }, o =>
+    {
+      o.SendInterval = TimeSpan.FromSeconds(1);
+      o.InitializationTimeout = TimeSpan.FromSeconds(10);
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+    Assert.Equal("USER", await link.ReadAsync());
+    await waiting.Task.WaitAsync(Wait.Limit);
+
+    await client.StopAsync().WaitAsync(TimeSpan.FromMilliseconds(500));
+    Assert.Equal("", await link.ReadToEndAsync());
+  }
+
   [Fact]
   public async Task プロンプトを受け取ってから送るまでにも_送信の間隔を空ける()
   {
