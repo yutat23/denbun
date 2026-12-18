@@ -59,6 +59,26 @@ public sealed class ClientOptions
   /// </remarks>
   public TimeSpan SendInterval { get; set; }
 
+  /// <summary>
+  /// 接続するたびに、通常の操作を始める前に行う処理。ログインなどを書く。
+  /// 終わるまで、操作も定期照会も送らず、状態は <see cref="ConnectionState.Connecting"/> のままにする。
+  /// </summary>
+  /// <remarks>
+  /// <para>つなぎ直すたびに繰り返されるので、繰り返してよい処理だけを書く。認証の結果まで受け取ってから戻ること。</para>
+  /// <para>
+  /// 例外を投げるか、<see cref="InitializationTimeout"/> を過ぎると、接続を作り直す。続けて失敗すると、待ち時間を延ばしていく。
+  /// 誤った認証情報を送り続けて機器に締め出されないよう、操作が待っていても、この待ち時間は切り上げない。
+  /// </para>
+  /// <para>
+  /// ここでの送受信の内容は、ログ、トレース、監視画面のどこにも残らない。失敗の記録には、何番目の処理で止まったかと例外の型だけを残す。
+  /// メッセージまで残すのは <see cref="DeviceException"/> だけ。
+  /// </para>
+  /// </remarks>
+  public Func<InitializationSession, CancellationToken, Task>? InitializeAsync { get; set; }
+
+  /// <summary><see cref="InitializeAsync"/> の期限。過ぎると、処理が戻らなくても接続を閉じて、作り直す。</summary>
+  public TimeSpan InitializationTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
@@ -101,6 +121,7 @@ public sealed class ClientOptions
     Timeouts.Validate(ConnectTimeout, nameof(ConnectTimeout));
     Timeouts.Validate(QueueTimeout, nameof(QueueTimeout));
     Timeouts.Validate(ResponseTimeout, nameof(ResponseTimeout));
+    Timeouts.Validate(InitializationTimeout, nameof(InitializationTimeout));
     Timeouts.Validate(ReconnectInitialDelay, nameof(ReconnectInitialDelay));
     Timeouts.Validate(ReconnectMaxDelay, nameof(ReconnectMaxDelay));
     if (ReconnectMaxDelay < ReconnectInitialDelay)

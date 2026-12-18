@@ -97,10 +97,32 @@ internal sealed class ConnectionSupervisor
           continue;
         }
 
+        Initialization.State? initialized = null;
+        if (_options.InitializeAsync is not null)
+        {
+          var outcome = await Initialization.RunAsync(wire, _options, _monitor, Stopping).ConfigureAwait(false);
+          if (outcome is not Initialization.State state)
+          {
+            wire.Dispose();
+            if (outcome is not Initialization.Failure failure)
+            {
+              break;
+            }
+
+            _lastConnectError = (Exception?)failure.Exception
+                ?? new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, $"接続直後の処理に失敗しました。{failure.Message}");
+            _monitor.InitializationFailed(failure.Message, failure.Exception, ++failures);
+            await DelayAsync(failures, canShorten: false).ConfigureAwait(false);
+            continue;
+          }
+
+          initialized = state;
+        }
+
         _lastConnectError = null;
         _monitor.Connected(failures);
         var connectedAt = DateTime.UtcNow;
-        var result = await UseAsync(wire, suspect).ConfigureAwait(false);
+        var result = await UseAsync(wire, suspect, initialized).ConfigureAwait(false);
         _monitor.Disconnected(result.Reason, result.IncompleteData);
 
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
@@ -139,9 +161,9 @@ internal sealed class ConnectionSupervisor
     }
   }
 
-  private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect)
+  private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect, Initialization.State? initialized)
   {
-    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, _getRequestHandler, suspect);
+    var connection = new Connection(wire, _options, Queue, _monitor, _onNotification, _getRequestHandler, suspect, initialized);
     ChangeState(ConnectionState.Connected);
     _connected.TrySetResult(connection);
 
@@ -156,7 +178,9 @@ internal sealed class ConnectionSupervisor
     return result;
   }
 
-  private async Task DelayAsync(int failures)
+  /// <param name="failures">続けて失敗した回数。</param>
+  /// <param name="canShorten">操作が待っていれば、最初の待ち時間を超える分を切り上げるか。</param>
+  private async Task DelayAsync(int failures, bool canShorten = true)
   {
     if (failures == 0)
     {
@@ -171,7 +195,17 @@ internal sealed class ConnectionSupervisor
     var wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     Volatile.Write(ref _wake, wake);
     var rest = GetDelay(failures) - initial;
-    if (rest > TimeSpan.Zero && !Queue.HasOperations)
+    if (rest <= TimeSpan.Zero)
+    {
+      return;
+    }
+
+    if (!canShorten)
+    {
+      // 接続直後の処理の失敗では切り上げない。誤ったパスワードを短い間隔で送り続けないため
+      await Task.Delay(rest, Stopping).ConfigureAwait(false);
+    }
+    else if (!Queue.HasOperations)
     {
       await wake.Task.CompletesWithinAsync(rest, Stopping).ConfigureAwait(false);
       Stopping.ThrowIfCancellationRequested();

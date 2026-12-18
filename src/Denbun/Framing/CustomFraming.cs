@@ -37,6 +37,10 @@ internal sealed class CustomFraming : Framing
 
   internal override string Describe(byte[] data) => ControlText.EscapeBytes(data);
 
+  internal override Encoding TextEncoding => _encoding;
+
+  internal override int MaxFrameBytes => _maxFrameBytes;
+
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 
   private static ArgumentException TextNotSupported()
@@ -91,6 +95,16 @@ internal sealed class CustomFraming : Framing
       }
 
       return true;
+    }
+
+    public override int Buffered => Count;
+
+    public override byte[] TakeRemaining()
+    {
+      var remaining = _buffer.AsSpan(_start, Count).ToArray();
+      _start = _end = 0;
+      _length = null;
+      return remaining;
     }
 
     public override string? GetIncompleteData()

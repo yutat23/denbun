@@ -48,6 +48,9 @@ internal sealed class Connection
   private readonly Action<Frame> _onNotification;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
+
+  // 接続直後の処理の間に届き、まだ電文として切り出していないバイト数。これを含む電文は、内容を残さずに捨てる
+  private int _hiddenBytes;
   private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
 
@@ -85,6 +88,7 @@ internal sealed class Connection
   /// <param name="onNotification">応答ではない電文の渡し先。</param>
   /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
+  /// <param name="initialized">接続直後の処理から引き継ぐ状態。処理がなければ null。</param>
   public Connection(
       Wire wire,
       ClientOptions options,
@@ -92,7 +96,8 @@ internal sealed class Connection
       ClientMonitor monitor,
       Action<Frame> onNotification,
       Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
-      OperationSignature? suspect = null)
+      OperationSignature? suspect = null,
+      Initialization.State? initialized = null)
   {
     _wire = wire;
     _options = options;
@@ -101,7 +106,13 @@ internal sealed class Connection
     _onNotification = onNotification;
     _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
-    _decoder = options.Framing!.CreateDecoder();
+    _decoder = initialized?.Decoder ?? options.Framing!.CreateDecoder();
+    _hiddenBytes = initialized?.HiddenBytes ?? 0;
+    if (initialized is { HasExchanged: true })
+    {
+      // 接続直後の送受信も、間隔を数える起点にする
+      _lastActivity = TimeSpan.Zero;
+    }
   }
 
   /// <summary>接続が終わると完了する。失敗にはならない。</summary>
@@ -123,7 +134,7 @@ internal sealed class Connection
     {
       return new ConnectionResult(_reason!)
       {
-        IncompleteData = _decoder.GetIncompleteData(),
+        IncompleteData = _hiddenBytes > 0 ? null : _decoder.GetIncompleteData(),
         IsFaulty = _isFaulty,
         Culprit = _culprit,
         HasRecovered = _hasRecovered,
@@ -495,6 +506,11 @@ internal sealed class Connection
     Exchange? exchange = null;
     try
     {
+      // 接続直後の処理で受け取り、まだ切り出していなかった電文。すべて捨てる
+      while (TryReadFrame(out _))
+      {
+      }
+
       while (true)
       {
         var count = await _wire.ReadAsync(buffer).ConfigureAwait(false);
@@ -521,9 +537,12 @@ internal sealed class Connection
         }
 
         _decoder.Append(buffer, count);
-        while (_decoder.TryRead(out var frame))
+        while (TryReadFrame(out var frame))
         {
-          Dispatch(frame, exchange, canComplete);
+          if (frame is not null)
+          {
+            Dispatch(frame, exchange, canComplete);
+          }
         }
 
         // 一緒に届いた電文をすべて確かめてから、次の操作を始めさせる。
@@ -547,6 +566,31 @@ internal sealed class Connection
 
     // 応答がそろった後で例外になった場合。接続を閉じてから、操作を終わらせる
     ReleaseIfAnswered(exchange);
+  }
+
+  /// <summary>電文を 1 つ切り出す。接続直後の処理の間に届いたバイトを含む電文は、内容を残さずに捨てて null にする。</summary>
+  /// <returns>電文を切り出したか。</returns>
+  private bool TryReadFrame(out Frame? frame)
+  {
+    var before = _decoder.Buffered;
+    if (!_decoder.TryRead(out var read))
+    {
+      frame = null;
+      return false;
+    }
+
+    if (_hiddenBytes > 0)
+    {
+      // 初期化中のバイトは先頭にあるので、それを使い切るまでの電文が対象になる
+      var consumed = before - _decoder.Buffered;
+      _hiddenBytes = Math.Max(0, _hiddenBytes - consumed);
+      _monitor.HiddenFrame(consumed);
+      frame = null;
+      return true;
+    }
+
+    frame = read;
+    return true;
   }
 
   private static void ReleaseIfAnswered(Exchange? exchange)

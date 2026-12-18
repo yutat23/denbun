@@ -1,0 +1,421 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+
+namespace Denbun.Tests;
+
+/// <summary>接続直後の処理。型 G(ログインのある機器)と型 J(折衝のある機器)を想定する。</summary>
+public class InitializationTests
+{
+  private const string Secret = "s3cr3t-pass";
+
+  private static DenbunClient Create(
+      FakeDevice device,
+      Func<InitializationSession, CancellationToken, Task> initialize,
+      Action<ClientOptions>? configure = null,
+      ListLogger<DenbunClient>? logger = null)
+      => new(
+          Tests.Create.Options(device.Port, o =>
+          {
+            o.InitializeAsync = initialize;
+            o.InitializationTimeout = TimeSpan.FromSeconds(5);
+            configure?.Invoke(o);
+          }),
+          logger);
+
+  /// <summary>プロンプトを待ってパスワードを送り、結果まで読んでから戻る。</summary>
+  private static async Task LoginAsync(InitializationSession session, CancellationToken cancellationToken)
+  {
+    await session.ReceiveUntilAsync("password:", cancellationToken);
+    await session.SendAsync(Secret, cancellationToken);
+    var result = await session.ReceiveAsync(cancellationToken);
+    if (result.Text != "WELCOME")
+    {
+      throw new DeviceException("ログインを断られました。");
+    }
+  }
+
+  private static async Task<string> WaitForErrorAsync(DenbunClient client, string text)
+  {
+    await Wait.UntilAsync(() => client.GetSnapshot().LastError?.Contains(text, StringComparison.Ordinal) == true, text);
+    return client.GetSnapshot().LastError!;
+  }
+
+  [Fact]
+  public async Task 型G_ログインが終わるまで操作も照会も送らず_終わってから送る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, LoginAsync);
+    var states = new ConcurrentQueue<ConnectionState>();
+    client.StateChanged += (_, e) => states.Enqueue(e.Current);
+    client.Poll(Request.Create("P").Parse(r => r.Last.Text), TimeSpan.FromSeconds(30), (_, _) => Task.CompletedTask);
+    client.Start();
+    var request = client.RequestAsync("A");
+    using var link = await device.AcceptAsync();
+
+    // 不変条件15: 認証の結果を受け取るまでは、何も送らない
+    await link.AssertSilentAsync(300);
+    await link.WriteAsync("login ok\r\npassword:");
+    Assert.Equal(Secret, await link.ReadAsync());
+    await link.AssertSilentAsync(300);
+    Assert.Equal(ConnectionState.Connecting, client.State);
+    Assert.DoesNotContain(ConnectionState.Connected, states);
+
+    await link.WriteAsync("WELCOME\r");
+    var sent = new List<string>();
+    for (var i = 0; i < 2; i++)
+    {
+      sent.Add(await link.ReadAsync());
+      await link.WriteAsync(sent[i].ToLowerInvariant() + "\r");
+    }
+
+    Assert.Equal(["A", "P"], sent.Order());
+    Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
+    Assert.Equal(ConnectionState.Connected, client.State);
+  }
+
+  [Fact]
+  public async Task 不変条件16_初期化の送受信の内容はログにもトレースにも残らない()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create(
+        device,
+        async (s, ct) =>
+        {
+          await LoginAsync(s, ct);
+
+          // 秘密を含む例外も、メッセージは残さない
+          throw new InvalidOperationException(Secret);
+        },
+        o => o.LogMessages = true,
+        logger);
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    client.Traced += (_, e) => traces.Enqueue(e);
+    client.Start();
+    using (var link = await device.AcceptAsync())
+    {
+      await link.WriteAsync("password:");
+      Assert.Equal(Secret, await link.ReadAsync());
+
+      // 終端のない残りも、切断の記録に残さない
+      await link.WriteAsync($"WELCOME\r{Secret}");
+      await link.WaitForCloseAsync();
+    }
+
+    var error = await WaitForErrorAsync(client, "InvalidOperationException");
+    Assert.Contains("3 番目の処理 ReceiveAsync の後で、InvalidOperationException が投げられました。", error, StringComparison.Ordinal);
+    await client.StopAsync();
+
+    var texts = logger.Entries.Select(e => e.Message)
+        .Concat(logger.Exceptions.Select(e => e.ToString()))
+        .Concat(traces.SelectMany(t => t.Messages.Append(t.Frame?.ToString()).Append(t.Error).Append(t.IncompleteData)))
+        .Append(client.GetSnapshot().LastError)
+        .ToList();
+    Assert.DoesNotContain(texts, t => t?.Contains(Secret, StringComparison.Ordinal) == true);
+    Assert.DoesNotContain(texts, t => t?.Contains("WELCOME", StringComparison.Ordinal) == true);
+    Assert.DoesNotContain(texts, t => t?.Contains("password", StringComparison.Ordinal) == true);
+    Assert.Contains(logger.Entries, e => e.Message.Contains("送信 12 バイト", StringComparison.Ordinal));
+    Assert.DoesNotContain(traces, t => t.Kind is TraceKind.Sending or TraceKind.Received);
+  }
+
+  [Fact]
+  public async Task 不変条件16_初期化中に届いて切り出していないデータは_切断の記録にも残さない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) => await s.ReceiveAsync(ct));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    client.Traced += (_, e) => traces.Enqueue(e);
+    client.Start();
+    using (var link = await device.AcceptAsync())
+    {
+      await link.WriteAsync($"OK\r{Secret}");
+      await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    }
+
+    await Wait.UntilAsync(() => traces.Any(t => t.Kind == TraceKind.Disconnected), "切断");
+    Assert.Null(traces.First(t => t.Kind == TraceKind.Disconnected).IncompleteData);
+  }
+
+  [Fact]
+  public async Task 電文を受け取った後に続けて文字列を待つと_同時に届いていた分から探す()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) =>
+    {
+      Assert.Equal("HELLO", (await s.ReceiveAsync(ct)).Text);
+      Assert.Equal("login:", await s.ReceiveUntilAsync("login:", ct));
+      await s.SendAsync("user", ct);
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("HELLO\rlogin:");
+    Assert.Equal("user", await link.ReadAsync());
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
+  public async Task 型J_バイナリの折衝と行が混ざっても_同じ切り出し方で受け取れる()
+  {
+    // 0xFF で始まれば 3 バイト、それ以外は CRLF までを 1 電文にする
+    static int? Length(ReadOnlySpan<byte> data)
+    {
+      if (data[0] == 0xFF)
+      {
+        return data.Length >= 3 ? 3 : null;
+      }
+
+      var index = data.IndexOf("\r\n"u8);
+      return index < 0 ? null : index + 2;
+    }
+
+    using var device = new FakeDevice();
+    await using var client = Create(
+        device,
+        async (s, ct) =>
+        {
+          var negotiation = await s.ReceiveAsync(ct);
+          Assert.Equal(new byte[] { 0xFF, 0xFD, 0x01 }, negotiation.Payload.ToArray());
+          await s.SendRawAsync([0xFF, 0xFC, 0x01], ct);
+          Assert.Equal("READY\r\n", (await s.ReceiveAsync(ct)).Text);
+        },
+        o => o.Framing = Framing.Custom(Length));
+    client.Start();
+    var request = client.RequestAsync(Request.Raw("Q\r\n"u8.ToArray()));
+    using var link = await device.AcceptAsync();
+
+    await link.WriteBytesAsync([0xFF, 0xFD, 0x01, .. "REA"u8]);
+    Assert.Equal(new byte[] { 0xFF, 0xFC, 0x01 }, await link.ReadBytesAsync(3));
+    await link.WriteAsync("DY\r\n");
+    Assert.Equal("Q", await link.ReadAsync("\r\n"));
+    await link.WriteAsync("q\r\n");
+
+    Assert.Equal("q\r\n", (await request.WaitAsync(Wait.Limit)).Frames[0].Text);
+  }
+
+  [Fact]
+  public async Task 初期化で読み残した電文は_操作の応答にも通知にもしない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) => Assert.Equal("OK", (await s.ReceiveAsync(ct)).Text));
+    var notifications = new ConcurrentQueue<string>();
+    client.OnNotification((f, _) =>
+    {
+      notifications.Enqueue(f.Text);
+      return Task.CompletedTask;
+    });
+    client.Start();
+    var request = client.RequestAsync("A");
+    using var link = await device.AcceptAsync();
+
+    // 「NOTE」は電文として届き終わっている。「par」はその続きが後から届く
+    await link.WriteAsync("OK\rNOTE\rpar");
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("tial\ra\r");
+
+    Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
+
+    // 初期化の後に届いた電文は、通常どおり通知になる
+    await link.WriteAsync("N2\r");
+    await Wait.UntilAsync(() => notifications.Contains("N2"), "通知");
+    Assert.Equal(["N2"], notifications);
+  }
+
+  [Fact]
+  public async Task 終端を探して読み進めた残りは_通常の受信に回る()
+  {
+    using var device = new FakeDevice();
+    var notifications = new ConcurrentQueue<string>();
+    await using var client = Create(device, async (s, ct) => await s.ReceiveUntilAsync("#", ct));
+    client.OnNotification((f, _) =>
+    {
+      notifications.Enqueue(f.Text);
+      return Task.CompletedTask;
+    });
+    client.Start();
+    var request = client.RequestAsync("A");
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("banner\r# rest\r");
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("a\r");
+
+    Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
+    Assert.Empty(notifications);
+  }
+
+  [Fact]
+  public async Task 期限が切れると_戻らない処理を待たずに接続を閉じてつなぎ直す()
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var calls = 0;
+    await using var client = Create(
+        device,
+        async (s, ct) =>
+        {
+          if (Interlocked.Increment(ref calls) == 1)
+          {
+            await s.ReceiveAsync(ct);
+          }
+          else
+          {
+            // キャンセルを無視し、最初の await の前で止まる
+            release.Wait(Wait.Limit);
+          }
+        },
+        o => o.InitializationTimeout = TimeSpan.FromMilliseconds(200));
+    client.Start();
+
+    var watch = Stopwatch.StartNew();
+    using (var first = await device.AcceptAsync())
+    {
+      await first.WaitForCloseAsync();
+    }
+
+    Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(5));
+    Assert.Contains("1 番目の処理 ReceiveAsync の途中に、0.2 秒の期限が切れました。", await WaitForErrorAsync(client, "途中"));
+
+    using (var second = await device.AcceptAsync())
+    {
+      await second.WaitForCloseAsync();
+    }
+
+    Assert.Contains("送受信を始める前に", await WaitForErrorAsync(client, "始める前"));
+    release.Set();
+  }
+
+  [Fact]
+  public async Task 送受信を残して戻ると失敗にする()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, (s, ct) =>
+    {
+      _ = s.ReceiveAsync(ct);
+      return Task.CompletedTask;
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.WaitForCloseAsync();
+
+    Assert.Contains("1 番目の処理 ReceiveAsync の途中で、送受信が終わる前に処理が戻りました。", await WaitForErrorAsync(client, "await"));
+  }
+
+  [Fact]
+  public async Task 送受信は同時に1つで_終わった後は使えない()
+  {
+    using var device = new FakeDevice();
+    var concurrent = new TaskCompletionSource<Exception?>();
+    InitializationSession? kept = null;
+    await using var client = Create(device, async (s, ct) =>
+    {
+      kept = s;
+      var receiving = s.ReceiveAsync(ct);
+      concurrent.SetResult(await Record.ExceptionAsync(() => s.SendAsync("X", ct)));
+      await receiving;
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    Assert.IsType<InvalidOperationException>(await concurrent.Task.WaitAsync(Wait.Limit));
+    await link.WriteAsync("OK\r");
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+
+    await Assert.ThrowsAsync<InvalidOperationException>(() => kept!.SendAsync("late"));
+    await link.AssertSilentAsync();
+  }
+
+  [Fact]
+  public async Task 機器が断った理由はDeviceExceptionのメッセージだけを残し_操作が待っていても間隔を切り上げない()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create(
+        device,
+        (_, _) => throw new DeviceException("認証に失敗しました。"),
+        o =>
+        {
+          o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(100);
+          o.ReconnectMaxDelay = TimeSpan.FromSeconds(5);
+        },
+        logger);
+    client.Start();
+
+    // 操作が待っていると、通常は最初の待ち時間を過ぎたらつなぎ直す
+    var request = client.RequestAsync(Request.Create("A").WithQueueTimeout(TimeSpan.FromSeconds(10)));
+    var accepted = new List<TimeSpan>();
+    var watch = Stopwatch.StartNew();
+    for (var i = 0; i < 4; i++)
+    {
+      using var link = await device.AcceptAsync();
+      accepted.Add(watch.Elapsed);
+      await link.WaitForCloseAsync();
+    }
+
+    // 3 回目の失敗の後は 400 ms 待つ。切り上げれば 100 ms ほどになる
+    Assert.InRange(accepted[3] - accepted[2], TimeSpan.FromMilliseconds(350), TimeSpan.FromSeconds(5));
+    Assert.False(request.IsCompleted);
+    Assert.Contains("機器が断りました: 認証に失敗しました。", client.GetSnapshot().LastError, StringComparison.Ordinal);
+    Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("認証に失敗しました。", StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("接続しました", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task 待っている文字列が上限まで現れなければ_解釈できない受信として失敗にする()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(
+        device,
+        async (s, ct) => await s.ReceiveUntilAsync("password:", ct),
+        o => o.Framing = Framing.Delimited(Encoding.ASCII, "\r", maxFrameBytes: 64));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync(new string('x', 100));
+    await link.WaitForCloseAsync();
+    Assert.Contains("1 番目の処理 ReceiveUntilAsync の中で、受信データを解釈できませんでした。", await WaitForErrorAsync(client, "解釈"));
+  }
+
+  [Fact]
+  public async Task ログインの後の最初の操作も_送信の間隔を空ける()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) =>
+    {
+      await s.SendAsync("LOGIN", ct);
+      await s.ReceiveAsync(ct);
+    }, o => o.SendInterval = TimeSpan.FromMilliseconds(300));
+    client.Start();
+    var request = client.SendAsync("A");
+    using var link = await device.AcceptAsync();
+
+    Assert.Equal("LOGIN", await link.ReadAsync());
+    await link.WriteAsync("OK\r");
+    var answered = Stopwatch.StartNew();
+    Assert.Equal("A", await link.ReadAsync());
+
+    Assert.InRange(answered.Elapsed, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(5));
+    await request;
+  }
+
+  [Fact]
+  public async Task 停止すると_初期化の途中でも止まる()
+  {
+    using var device = new FakeDevice();
+    var canceled = new TaskCompletionSource();
+    await using var client = Create(device, async (s, ct) =>
+    {
+      using var registration = ct.Register(() => canceled.TrySetResult());
+      await s.ReceiveAsync(ct);
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.AssertSilentAsync(100);
+
+    await client.StopAsync().WaitAsync(Wait.Limit);
+    await canceled.Task.WaitAsync(Wait.Limit);
+    await link.WaitForCloseAsync();
+    Assert.Equal(ConnectionState.Stopped, client.State);
+  }
+}

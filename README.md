@@ -229,7 +229,7 @@ var options = new ClientOptions
 };
 ```
 
-- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, and replies to device requests. The first message on a new connection is not delayed.
+- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, and replies to device requests. The first message on a new connection is not delayed, unless the login step below sent or received something.
 - Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
 - With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
 
@@ -251,6 +251,35 @@ client.Start();
 - The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
 - Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`; they may be waiting for a device that is waiting for this reply.
 - Requests are handled one at a time, in order of arrival. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
+
+### Logging in after connecting
+
+For a device that asks for a password when you connect, set `InitializeAsync`. It runs on every connection, before any request or poll is sent.
+
+```csharp
+var options = new ClientOptions
+{
+    // ...
+    InitializeAsync = async (session, token) =>
+    {
+        await session.ReceiveUntilAsync("password:", token);   // a prompt without a terminator
+        await session.SendAsync(password, token);
+        var result = await session.ReceiveAsync(token);        // read the result before returning
+        if (result.Text != "OK")
+        {
+            throw new DeviceException("The device rejected the password.");
+        }
+    },
+    InitializationTimeout = TimeSpan.FromSeconds(10),   // the default
+};
+```
+
+- Until it returns, the state stays `Connecting`. Requests wait in the queue.
+- `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
+- **Read the result before returning.** What arrives after it returns is logged as usual, and can look like the response to the first request.
+- Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages`. Only the kind and byte count are logged, at Debug level. A failure records which step stopped and the exception type; the message is kept only for `DeviceException`.
+- If it throws or runs past `InitializationTimeout`, the connection is closed and made again, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
+- With dependency injection, set it in `denbun.Client("name").ConfigureOptions(o => o.InitializeAsync = ...)`.
 
 ### Server (device stubs)
 

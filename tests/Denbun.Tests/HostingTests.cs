@@ -101,6 +101,7 @@ public class HostingTests
                 "Port": 10159,
                 "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
                 "ResponseTimeout": "00:00:03",
+                "InitializationTimeout": "00:00:20",
                 "TcpKeepAlive": false
               },
               "selector": { "Host": "192.0.2.11", "Port": 1302, "Framing": { "Encoding": "Shift_JIS", "Send": "\r" } }
@@ -121,6 +122,7 @@ public class HostingTests
     Assert.Equal(["selector", "switcher"], names.Order());
     var options = ClientOptions.FromConfiguration(section.GetSection("Clients:switcher"));
     Assert.Equal(TimeSpan.FromSeconds(3), options.ResponseTimeout);
+    Assert.Equal(TimeSpan.FromSeconds(20), options.InitializationTimeout);
     Assert.Null(options.TcpKeepAlive);
     Assert.Equal(10159, options.Port);
   }

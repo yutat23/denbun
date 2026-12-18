@@ -68,6 +68,12 @@ public abstract class Framing
   /// <summary>組み立て済みのバイト列を、ログや監視画面で読める形にする。</summary>
   internal abstract string Describe(byte[] data);
 
+  /// <summary>文字列と受信データの変換に使う文字コード。</summary>
+  internal abstract Encoding TextEncoding { get; }
+
+  /// <summary>1 電文の最大バイト数。終端を探して読み進める量の上限にも使う。</summary>
+  internal abstract int MaxFrameBytes { get; }
+
   /// <summary>接続 1 本分の受信状態を作る。</summary>
   internal abstract FrameDecoder CreateDecoder();
 }
@@ -79,6 +85,12 @@ internal abstract class FrameDecoder
 
   /// <exception cref="FramingException">電文の境界を決められない場合。</exception>
   public abstract bool TryRead(out Frame frame);
+
+  /// <summary>受け取ったが、まだ電文として切り出していないバイト数。</summary>
+  public abstract int Buffered { get; }
+
+  /// <summary>まだ切り出していないバイト列を取り出し、空にする。</summary>
+  public abstract byte[] TakeRemaining();
 
   /// <summary>終端が届かずに残っているデータ。なければ null。接続が終わった後に、原因を調べるために使う。</summary>
   public abstract string? GetIncompleteData();

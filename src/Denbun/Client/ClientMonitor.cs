@@ -77,6 +77,30 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
+  /// <summary>接続直後の処理の失敗。待ち時間が延びていくので、毎回警告に残す。</summary>
+  /// <param name="message">何番目の処理で何が起きたか。秘密を含まない。</param>
+  /// <param name="exception">利用側が書いた <see cref="DeviceException"/>。なければ null。</param>
+  /// <param name="failures">続けて失敗した回数。</param>
+  public void InitializationFailed(string message, DeviceException? exception, int failures)
+  {
+    var error = $"接続直後の処理に失敗しました。{message}";
+    RecordError(error);
+    logger.LogWarning(
+        exception, "{Name}: {Error}({Failures} 回目)。接続を作り直します", options.Name, error, failures);
+    if (trace.IsEnabled)
+    {
+      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error });
+    }
+  }
+
+  /// <summary>接続直後の送受信。内容は秘密を含み得るので、種類とバイト数だけを残す。</summary>
+  public void InitializationTransfer(string direction, int bytes)
+      => logger.LogDebug("{Name}: 接続直後の処理で{Direction} {Bytes} バイト", options.Name, direction, bytes);
+
+  /// <summary>初期化が終わる前に届いたバイトを含む電文。内容を残さずに捨てる。</summary>
+  public void HiddenFrame(int bytes)
+      => logger.LogDebug("{Name}: 接続直後の処理の間に届いたデータを含む電文を捨てました({Bytes} バイト)", options.Name, bytes);
+
   /// <param name="reason">接続が終わった理由。</param>
   /// <param name="incompleteData">終端が届かずに残っていたデータ。</param>
   public void Disconnected(CloseReason reason, string? incompleteData)

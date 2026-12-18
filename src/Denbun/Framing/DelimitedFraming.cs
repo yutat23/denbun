@@ -78,6 +78,10 @@ internal sealed class DelimitedFraming : Framing
 
   internal override string Describe(byte[] data) => ControlText.Escape(_encoding.GetString(data));
 
+  internal override Encoding TextEncoding => _encoding;
+
+  internal override int MaxFrameBytes => _maxFrameBytes;
+
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 
   private Terminator CreateTerminator(string text, string parameterName)
@@ -155,6 +159,16 @@ internal sealed class DelimitedFraming : Framing
 
       ThrowIfTooLong(_scanned);
       return false;
+    }
+
+    public override int Buffered => _end - _start;
+
+    public override byte[] TakeRemaining()
+    {
+      var remaining = _buffer.AsSpan(_start, _end - _start).ToArray();
+      _start = _end = _scanned = 0;
+      _shortMatch = null;
+      return remaining;
     }
 
     public override string? GetIncompleteData()

@@ -227,7 +227,7 @@ var options = new ClientOptions
 };
 ```
 
-- 要求、片道送信、`PrecededBy` の電文の間、機器の要求への返信の、全ての書き込みに適用します。新しい接続の最初の電文には適用しません。
+- 要求、片道送信、`PrecededBy` の電文の間、機器の要求への返信の、全ての書き込みに適用します。新しい接続の最初の電文には適用しません。ただし、次の接続直後の処理で送受信した場合は、それから数えます。
 - 要求を始める前に待った時間は `QueueTimeout` に含み、`PrecededBy` の電文の間で待った時間は `ResponseTimeout` に含めません。
 - `PrecededBy` を使う場合、最後の電文を書き始める前に届いた応答は `response.Frames` に残りますが、それで要求は終わりません。
 
@@ -249,6 +249,35 @@ client.Start();
 - 返信は、要求が届いた接続にだけ送ります。処理している間に接続が切れていれば捨てます。
 - 応答を待っている要求があっても、列に並ばずに返信します。`OnRequest` の中で、他の要求の完了を待たないでください。その要求は、この返信を待つ機器の応答を待っていることがあります。
 - 要求は届いた順に 1 件ずつ渡します。処理を待つ要求が 100 件たまると、接続を作り直します。返信しない場合は `Reply.None` を返します。
+
+### 接続直後の処理(ログインなど)
+
+接続するとパスワードを求める機器では、`InitializeAsync` を設定します。接続するたびに、要求も定期照会も送る前に実行します。
+
+```csharp
+var options = new ClientOptions
+{
+    // ...
+    InitializeAsync = async (session, token) =>
+    {
+        await session.ReceiveUntilAsync("password:", token);   // 終端のないプロンプト
+        await session.SendAsync(password, token);
+        var result = await session.ReceiveAsync(token);        // 結果まで読んでから戻る
+        if (result.Text != "OK")
+        {
+            throw new DeviceException("パスワードを断られました。");
+        }
+    },
+    InitializationTimeout = TimeSpan.FromSeconds(10),   // 既定値
+};
+```
+
+- 終わるまで、状態は `Connecting` のままです。要求は列で待ちます。
+- `session` でできるのは、`SendAsync`、`SendRawAsync`、`ReceiveAsync`(1 電文)、`ReceiveUntilAsync`(指定した文字列が現れるまで)です。1 つずつ `await` してください。電文は `Classify` を通しません。
+- **結果まで読んでから戻ってください。** 戻った後に届いたものは通常どおりログに残り、最初の要求の応答に見えることもあります。
+- ここで送受信した内容は、`LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。デバッグログに、種類とバイト数だけを残します。失敗の記録には、何番目の処理で止まったかと例外の型だけを残し、メッセージを残すのは `DeviceException` だけです。
+- 例外を投げるか `InitializationTimeout` を過ぎると、接続を閉じて作り直します。待ち時間は失敗のたびに倍になり、要求が待っていても切り上げません。誤ったパスワードを短い間隔で送り続けないためです。
+- DI では、`denbun.Client("名前").ConfigureOptions(o => o.InitializeAsync = ...)` で設定します。
 
 ### サーバー(機器のスタブ)
 
