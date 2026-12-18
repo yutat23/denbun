@@ -18,11 +18,25 @@ public interface IDenbunClientRegistry
 
 internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDisposable, IDisposable
 {
+  // DI はサービスを同じスレッドで続けて解決するので、作っている途中かをスレッドごとに覚える
+  [ThreadStatic]
+  private static bool t_building;
+
   private readonly Dictionary<string, DenbunClient> _byName = [];
 
   public DenbunClientRegistry(DenbunRegistrations registrations, IServiceProvider services, ILoggerFactory? loggerFactory = null)
   {
+    if (t_building)
+    {
+      // そのままでは、DI がこれを作り直し続け、止まったように見えた後でスタックオーバーフローになる
+      throw new InvalidOperationException(
+          $"{nameof(IDenbunClientRegistry)} を作る途中で、もう一度 {nameof(IDenbunClientRegistry)} が必要になりました。"
+          + "Configure に渡した処理の中で、クライアントを使うサービス(機器クラスなど)を取り出していないか確かめてください。"
+          + "そのサービスは、通知や定期照会の結果を受け取る処理の中など、起動した後に取り出してください。");
+    }
+
     var clients = new List<DenbunClient>();
+    t_building = true;
     try
     {
       foreach (var registration in registrations.Clients)
@@ -50,6 +64,10 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
       }
 
       throw;
+    }
+    finally
+    {
+      t_building = false;
     }
 
     Clients = clients;

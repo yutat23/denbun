@@ -292,4 +292,43 @@ public class HostingTests
     Assert.NotNull(first);
     Assert.Throws<ObjectDisposedException>(first.Start);
   }
+
+  [Fact]
+  public void Configureの中でクライアントを使うサービスを取り出すと_止まらずに例外になる()
+  {
+    var services = new ServiceCollection();
+    services.AddSingleton(provider => new StateStore { Value = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a").Name });
+    services.AddDenbun(denbun => denbun
+        .AddClient("a", Create.Options(1))
+        .Configure((provider, _) => provider.GetRequiredService<StateStore>()));
+    using var provider = services.BuildServiceProvider();
+
+    var error = Assert.ThrowsAny<Exception>(() => provider.GetRequiredService<IDenbunClientRegistry>());
+
+    Assert.Contains("Configure に渡した処理の中で", (error as InvalidOperationException ?? error.InnerException)?.Message);
+  }
+
+  [Fact]
+  public async Task 起動した後の処理の中でなら_クライアントを使うサービスを取り出せる()
+  {
+    using var device = new FakeDevice();
+    var services = new ServiceCollection();
+    services.AddSingleton(provider => new StateStore { Value = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a").Name });
+    var resolved = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    services.AddDenbun(denbun => denbun
+        .AddClient("a", Create.Options(device.Port))
+        .OnNotification((provider, _, _) =>
+        {
+          resolved.TrySetResult(provider.GetRequiredService<StateStore>().Value);
+          return Task.CompletedTask;
+        }));
+    using var provider = services.BuildServiceProvider();
+    var client = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a");
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("EVENT\r");
+
+    Assert.Equal("a", await resolved.Task.WaitAsync(Wait.Limit));
+  }
 }
