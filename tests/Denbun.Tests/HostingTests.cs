@@ -46,6 +46,33 @@ public class HostingTests
   }
 
   [Fact]
+  public async Task 照会の失敗の処理でもDIのサービスを使える()
+  {
+    using var device = new FakeDevice();
+    var builder = Host.CreateApplicationBuilder();
+    builder.Services.AddSingleton<StateStore>();
+    builder.Services.AddDenbun(denbun => denbun
+        .AddClient("switcher", Create.Options(device.Port))
+        .Poll(
+            Request.Create("P").Parse<string>(r => throw new DeviceException("機器が拒否しました")),
+            TimeSpan.FromSeconds(30),
+            (_, _, _) => Task.CompletedTask,
+            (services, exception, _) =>
+            {
+              services.GetRequiredService<StateStore>().Value = exception.GetType().Name;
+              return Task.CompletedTask;
+            }));
+    using var host = builder.Build();
+
+    await host.StartAsync().WaitAsync(Wait.Limit);
+    using var link = await device.AcceptAsync();
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("!\r");
+    await Wait.UntilAsync(() => host.Services.GetRequiredService<StateStore>().Value == nameof(DeviceException), "失敗の処理");
+    await host.StopAsync().WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
   public async Task 機器が止まっていても_ホストは起動と停止ができる()
   {
     int port;

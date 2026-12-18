@@ -141,18 +141,26 @@ public sealed class DenbunClientBuilder
   }
 
   /// <inheritdoc cref="DenbunClient.Poll{T}"/>
-  /// <remarks>失敗は警告ログに残る。失敗の処理(<c>onError</c>)を渡すには、<see cref="Configure"/> の中で <see cref="DenbunClient.Poll{T}"/> を呼ぶ。</remarks>
+  /// <param name="request">送る要求。</param>
+  /// <param name="every">前回の処理が終わってから次を送るまでの間隔。</param>
+  /// <param name="onResult">応答を受け取る処理。</param>
+  /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。意味は <see cref="DenbunClient.Poll{T}"/> と同じ。</param>
   public DenbunClientBuilder Poll<T>(
       Request<T> request,
       TimeSpan every,
-      Func<IServiceProvider, T, CancellationToken, Task> onResult)
+      Func<IServiceProvider, T, CancellationToken, Task> onResult,
+      Func<IServiceProvider, Exception, CancellationToken, Task>? onError = null)
   {
     if (onResult is null)
     {
       throw new ArgumentNullException(nameof(onResult));
     }
 
-    return Configure((services, client) => client.Poll(request, every, (result, token) => onResult(services, result, token)));
+    return Configure((services, client) => client.Poll(
+        request,
+        every,
+        (result, token) => onResult(services, result, token),
+        onError is null ? null : (exception, token) => onError(services, exception, token)));
   }
 
   /// <inheritdoc cref="DenbunClient.OnNotification"/>
