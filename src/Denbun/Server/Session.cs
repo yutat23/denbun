@@ -44,7 +44,7 @@ public sealed class Session
   /// <summary>接続しているか。</summary>
   public bool IsConnected => Volatile.Read(ref _closed) == 0;
 
-  /// <summary>受信を続けているか。相手が切断した後、届いた電文を処理している間は false。</summary>
+  /// <summary>受信を続けているか。相手が切断した後、既に届いている電文を処理している間は false。</summary>
   internal bool IsReceiving => Volatile.Read(ref _receiving) == 1;
 
   /// <summary>相手の要求とは関係なく電文を送る。複数行の返信で、最後の 1 件より前を送るときにも使う。</summary>
@@ -119,13 +119,20 @@ public sealed class Session
   }
 
   /// <summary>切断する。</summary>
-  public void Disconnect()
+  public void Disconnect() => TryDisconnect();
+
+  /// <summary>切断する。</summary>
+  /// <returns>この呼び出しで切断したか。既に切断していれば false。</returns>
+  private bool TryDisconnect()
   {
-    if (Interlocked.Exchange(ref _closed, 1) == 0)
+    if (Interlocked.Exchange(ref _closed, 1) != 0)
     {
-      _wire.Dispose();
-      _closing.CancelSafely(_logger);
+      return false;
     }
+
+    _wire.Dispose();
+    _closing.CancelSafely(_logger);
+    return true;
   }
 
   /// <summary>接続を記録する。接続のイベントの中で送信されても、記録の順序が逆にならないよう、その前に呼ぶ。</summary>
@@ -221,14 +228,15 @@ public sealed class Session
     var read = _wire.ReadAsync(buffer);
     if (_options.ReceiveIdleTimeout is { } idle
         && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false)
-        && !_closing.IsCancellationRequested)
+        && TryDisconnect())
     {
+      // 切断を確定したときだけ、理由を残す。停止などで先に切断していれば、無受信は理由ではない。
+      // 確定した後に読み終えたデータは、もう処理しない
       var reason = $"{idle.TotalSeconds:0.###} 秒、何も受信しなかったため切断しました。";
       Volatile.Write(ref _disconnectReason, reason);
+      read.Forget();
       _logger.LogInformation("{Name}: セッション {Id}: {Reason}", _options.Name, Id, reason);
-
-      // 接続を閉じると、待っている受信は例外で終わる
-      Disconnect();
+      return 0;
     }
 
     return await read.ConfigureAwait(false);

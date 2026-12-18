@@ -24,6 +24,13 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private Socket? _listener;
   private Task _accepting = Task.CompletedTask;
   private long _lastSessionId;
+
+  // 上限で断った接続の警告をまとめるための状態。_gate で守る
+  private long _refusedSinceWarning;
+  private DateTimeOffset? _lastRefusalWarning;
+
+  /// <summary>上限で断った接続の警告を、この間隔に 1 回にまとめる。つなぎ直しを繰り返す端末で、ログをあふれさせない。</summary>
+  internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
   private volatile bool _disposed;
 
   /// <summary>サーバーを作る。待ち受けは <see cref="StartAsync"/> を呼ぶまで始めない。</summary>
@@ -76,14 +83,18 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     }
   }
 
-  /// <summary>接続している相手の一覧。</summary>
+  /// <summary>接続している相手の一覧。一斉に送るときに使う。</summary>
+  /// <remarks>
+  /// 相手が切断した後、既に届いている電文を処理しているセッションは含めない。
+  /// その処理の返信は、これまでどおり元のセッションに送る。
+  /// </remarks>
   public IReadOnlyList<Session> Sessions
   {
     get
     {
       lock (_gate)
       {
-        return [.. _sessions.Values.Select(static s => s.Session)];
+        return [.. _sessions.Values.Select(static s => s.Session).Where(static s => s.IsReceiving)];
       }
     }
   }
@@ -264,15 +275,45 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       }
     }
 
-    // 上限に達しているか、受け付けている間に停止した
+    // 上限に達しているか、受け付けている間に停止した。ログを書く間も相手を待たせないよう、先に閉じる
+    var remote = wire.RemoteEndPoint;
+    wire.Dispose();
     if (isFull)
     {
-      _logger.LogWarning(
-          "{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を断りました",
-          Name, _options.MaxConnections, wire.RemoteEndPoint);
+      WarnRefused(remote);
+    }
+  }
+
+  /// <summary>上限で接続を断ったことを残す。警告は一定の間隔に 1 回にまとめ、その間に断った数を添える。</summary>
+  private void WarnRefused(IPEndPoint remote)
+  {
+    long refused;
+    lock (_gate)
+    {
+      _refusedSinceWarning++;
+      var now = DateTimeOffset.UtcNow;
+      if (_lastRefusalWarning is { } last && now - last < RefusalWarningInterval)
+      {
+        refused = 0;
+      }
+      else
+      {
+        refused = _refusedSinceWarning;
+        _refusedSinceWarning = 0;
+        _lastRefusalWarning = now;
+      }
     }
 
-    wire.Dispose();
+    if (refused == 0)
+    {
+      _logger.LogDebug("{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を断りました", Name, _options.MaxConnections, remote);
+    }
+    else
+    {
+      _logger.LogWarning(
+          "{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を断りました(前回の警告から {Refused} 件。以後 {Interval} 秒間はデバッグログだけに残します)",
+          Name, _options.MaxConnections, remote, refused, RefusalWarningInterval.TotalSeconds);
+    }
   }
 
   private async Task RunSessionAsync(Session session, Func<Session, Frame, CancellationToken, Task<Reply>> handler)

@@ -44,7 +44,10 @@ public class ServerLimitTests
       Assert.Equal(string.Empty, await second.ReadToEndAsync());
     }
 
-    Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("上限の 1", StringComparison.Ordinal));
+    // 断った接続を先に閉じてから、ログを書く
+    await Wait.UntilAsync(
+        () => logger.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("上限の 1", StringComparison.Ordinal)),
+        "断った警告");
     await first.WriteAsync("B\r");
     Assert.Equal("ACK B", await first.ReadAsync());
     Assert.Single(server.Sessions);
@@ -57,7 +60,7 @@ public class ServerLimitTests
     await using var server = CreateServer(o =>
     {
       o.MaxConnections = 1;
-      o.DisconnectGracePeriod = TimeSpan.FromSeconds(10);
+      o.DisconnectGracePeriod = TimeSpan.FromMinutes(1);
     });
     server.Handle(async (_, frame, ct) =>
     {
@@ -71,9 +74,15 @@ public class ServerLimitTests
     }
 
     // 前の接続は、処理の猶予の間も残っている。それでも、新しい接続は数に入れずに受け付ける
-    await Wait.UntilAsync(() => server.Sessions.Count == 1 && !server.Sessions[0].IsReceiving, "前の接続の受信の終わり");
+    await Wait.UntilAsync(() => server.Sessions.Count == 0, "前の接続の受信の終わり");
     using var second = await ConnectAsync(server);
     await second.WriteAsync("B\r");
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "新しい接続");
+
+    // 一斉に送る先は、新しい接続だけ
+    var session = Assert.Single(server.Sessions);
+    await session.SendAsync("ALARM");
+    Assert.Equal("ALARM", await second.ReadAsync());
     release.Release(2);
     Assert.Equal("ACK B", await second.ReadAsync());
   }
@@ -151,5 +160,41 @@ public class ServerLimitTests
   {
     var options = new ServerOptions { Framing = Framing.Delimited(Encoding.ASCII, "\r"), MaxConnections = max };
     Assert.Throws<ArgumentException>(() => new DenbunServer(options));
+  }
+  [Fact]
+  public async Task 断るたびの警告はまとめ_ログをあふれさせない()
+  {
+    var logger = new ListLogger<DenbunServer>();
+    await using var server = CreateServer(o => o.MaxConnections = 1, logger);
+    await server.StartAsync();
+    using var first = await ConnectAsync(server);
+    await first.WriteAsync("A\r");
+    Assert.Equal("ACK A", await first.ReadAsync());
+
+    for (var i = 0; i < 5; i++)
+    {
+      using var refused = await ConnectAsync(server);
+      await refused.ReadToEndAsync();
+    }
+
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("接続を断りました", StringComparison.Ordinal)) == 5, "断った記録");
+    Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("接続を断りました", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task 電文が途中まででも_1バイト受信すれば無受信の時間を数え直す()
+  {
+    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(300));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    for (var i = 0; i < 6; i++)
+    {
+      await Task.Delay(100);
+      await link.WriteAsync("x");
+    }
+
+    await link.WriteAsync("\r");
+    Assert.Equal("ACK xxxxxx", await link.ReadAsync());
   }
 }

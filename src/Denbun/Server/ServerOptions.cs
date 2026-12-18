@@ -35,7 +35,7 @@ public sealed class ServerOptions
   /// <remarks>
   /// 上限に達したときは、新しい接続を断る。古い接続を切ると、誤った接続が、使っている端末を追い出せてしまうため。
   /// 端末の電源断などで古い接続だけが残ると、端末はつなぎ直せなくなるので、<see cref="ReceiveIdleTimeout"/> も設定すること。
-  /// 相手が切断した後、届いた電文を処理している間(<see cref="DisconnectGracePeriod"/>)は、数に含めない。
+  /// 相手が切断した後、既に届いている電文を処理している間(<see cref="DisconnectGracePeriod"/>)のセッションは、接続数に含めない。
   /// </remarks>
   public int? MaxConnections { get; set; }
 
@@ -43,7 +43,7 @@ public sealed class ServerOptions
   /// 何も受信しないまま、この時間が過ぎたら切断する。null(既定)は無効。
   /// 一定の間隔で電文を送ってくる相手で、電源断などで残った接続を片付けるのに使う。
   /// </summary>
-  /// <remarks>こちらからの送信では延びない。受信した電文の処理が詰まって受信を止めている間は数えない。</remarks>
+  /// <remarks>何か受信するたびに数え直し、こちらから送信しても数え直さない。受信した電文の処理が詰まって受信を止めている間は、無受信の時間に含めない。</remarks>
   public TimeSpan? ReceiveIdleTimeout { get; set; }
 
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
