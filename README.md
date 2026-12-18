@@ -4,13 +4,15 @@ English | [日本語](./README.ja.md)
 
 A .NET library for keeping a persistent connection to a device and controlling it safely with short TCP messages.
 
+## What it is for
+
 It is made for devices such as video switchers, power controllers and measuring instruments, where you send `P` + CR and get back something like `1;2;3#`.
 It takes care of terminators, matching responses to requests, reconnection and timeouts.
 
-```csharp
-// Query the state, check the response, and receive it as a typed value.
-int[] routing = await client.RequestAsync(GetRouting, cancellationToken);
-```
+- It connects to the device over TCP and keeps the connection open. You can also write a stub (server) that responds in place of the device.
+- Messages can end with a delimiter, carry their length, or be binary.
+- Besides queries and responses, it handles messages without a response, notifications from the device, requests from the device, and logging in after connecting.
+- Transports other than TCP (UDP, serial and so on) and encrypted connections are not supported.
 
 Exception messages, logs and XML documentation are in Japanese.
 
@@ -30,6 +32,8 @@ dotnet add package Denbun
 ```
 
 ## Usage
+
+### Connecting and querying
 
 ```csharp
 using System.Text;
@@ -51,6 +55,7 @@ Console.WriteLine(frame.Terminator); // "#"
 
 Create one client per device and reuse it. The connection stays open; it is not reopened for each message.
 All members can be called from multiple threads at once. Requests are sent one at a time, in order.
+In the examples below, `client` is the client created here.
 
 ### Defining requests
 
@@ -78,49 +83,57 @@ Check in `Parse` that the response has the expected form. What happens next depe
 Use `DeviceException` only for responses that the specification defines as errors or rejections. An unexpected response may belong to another request, so the connection is replaced instead of carrying the mismatch over to the next one.
 `Parse` runs as part of the communication, even after the caller has canceled. Keep it to a short conversion, and save state after you receive the result.
 
-A request completes on its first response by default. If the device responds to switch commands as well as queries, send the switch and the query as separate requests, one after the other.
+### Putting a device in a class
+
+To reuse the messages of a device, put them in an ordinary class that takes a `DenbunClient`.
+The example below adds a switch command to the same query as `GetRouting` above.
 
 ```csharp
-await client.RequestAsync(Switch(output: 1, input: 9)); // Checks the response to the switch
-int[] routing = await client.RequestAsync(GetRouting);
+// A made-up video switcher. X{output}={input} switches (replies with just # on success); P queries the state
+sealed class Switcher(DenbunClient client)
+{
+    public static readonly Request<int[]> Routing = Request
+        .Create("P")
+        .Parse(response => GetBody(response).Split(';').Select(int.Parse).ToArray());
+
+    public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
+        => client.RequestAsync(Routing, cancellationToken);
+
+    public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+        => client.RequestAsync(
+            Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+                ? true
+                // A query response also ends with #. If there is a body, this is not the switch response
+                : throw new FormatException("The switch response has a body")),
+            cancellationToken);
+
+    // The terminator decides the outcome: ? and ! are rejections, anything else is unexpected
+    static string GetBody(Response response) => response.Last.Terminator switch
+    {
+        "#" => response.Last.Text,
+        "?" or "!" => throw new DeviceException("The device rejected the request"),
+        _ => throw new FormatException("Unknown terminator"),
+    };
+}
 ```
-
-To reuse the messages of a device, put them in an ordinary class that takes a `DenbunClient`. See the [sample](./samples/Denbun.Sample/Switcher.cs). A guide to writing such device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
-
-### Messages without a response
-
-Choose according to how the device behaves.
-
-| Device behavior | How to write it |
-|---|---|
-| Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
-| Never responds | `SendAsync("X1=9")`. Completes when the write finishes |
-| Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=9")`. Check the result with the query response |
-| Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
 
 ```csharp
-// A device that sends "!" before the query response when switching fails
-static readonly Request<int[]> GetRouting = Request
-    .Create("P")
-    .Until(frame => frame.Terminator == "#")
-    .Parse(response => response.Frames.Count > 1
-        ? throw new DeviceException("The device rejected the switch")
-        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+var switcher = new Switcher(client);
+await switcher.SwitchAsync(output: 1, input: 9, cancellationToken); // Checks the response to the switch
+int[] routing = await switcher.GetRoutingAsync(cancellationToken);   // Queries the state after switching
 ```
 
-`response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
+A request completes on its first response by default. If the device responds to switch commands as well as queries, as this one does, send the switch and the query as separate requests, one after the other.
 
-You can also send several messages first: `PrecededBy("X1=9", "X2=5")`. No other request gets in between.
-If you pass a message that is always answered to `PrecededBy`, that answer completes the request and the real response is left over.
-
-Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
+The [Switcher in the sample](./samples/Denbun.Sample/Switcher.cs) is this class with checks on the number of outputs and the input numbers.
+A guide to writing device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
 
 ### When something fails
 
 ```csharp
 try
 {
-    await client.RequestAsync(Switch(output: 1, input: 9), cancellationToken);
+    await switcher.SwitchAsync(output: 1, input: 9, cancellationToken);
 }
 catch (DeviceException ex)
 {
@@ -155,6 +168,61 @@ catch (DenbunException ex)
 Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) covers the time from when a request is queued until sending starts; `ResponseTimeout` (5 seconds by default) covers the time from when sending starts until the response is complete.
 `QueueTimeout` covers both waiting for the connection and waiting for earlier requests.
 Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
+
+### Trying it out
+
+```bash
+dotnet run --project samples/Denbun.Sample
+```
+
+It runs without a device, against the included stub: switching, querying, polling, and handling a switch whose result is unknown.
+The other samples are listed under [Samples](#samples).
+
+## Writing for how the device behaves
+
+| What the device does, or what you want | Section |
+|---|---|
+| Some messages get no response | [Messages without a response](#messages-without-a-response) |
+| Check the state at regular intervals | [Polling](#polling) |
+| The device sends messages on its own | [Notifications from the device](#notifications-from-the-device) |
+| Messages start with their length, or are binary | [Length-prefixed and binary messages](#length-prefixed-and-binary-messages) |
+| The device misses messages sent back to back | [Send interval](#send-interval) |
+| The device asks questions and expects replies | [Replying to requests from the device](#replying-to-requests-from-the-device) |
+| The device needs a login after connecting | [Logging in after connecting](#logging-in-after-connecting) |
+| Write a stub that responds in place of the device | [Server (device stubs)](#server-device-stubs) |
+| Manage several devices in a configuration file | [Dependency injection and configuration](#dependency-injection-and-configuration) |
+| Show whether the client is connected | [Connection state](#connection-state) |
+| Watch the traffic on a page | [Monitoring page (Web UI)](#monitoring-page-web-ui) |
+
+How to combine these in a device class is covered in the [device class guide](./docs/device-guide.ja.md) (in Japanese).
+
+### Messages without a response
+
+Choose according to how the device behaves.
+
+| Device behavior | How to write it |
+|---|---|
+| Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
+| Never responds | `SendAsync("X1=9")`. Completes when the write finishes |
+| Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=9")`. Check the result with the query response |
+| Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
+
+```csharp
+// A device that sends "!" before the query response when switching fails
+static readonly Request<int[]> GetRouting = Request
+    .Create("P")
+    .Until(frame => frame.Terminator == "#")
+    .Parse(response => response.Frames.Count > 1
+        ? throw new DeviceException("The device rejected the switch")
+        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+```
+
+`response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
+
+You can also send several messages first: `PrecededBy("X1=9", "X2=5")`. No other request gets in between.
+If you pass a message that is always answered to `PrecededBy`, that answer completes the request and the real response is left over.
+
+Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
 
 ### Polling
 

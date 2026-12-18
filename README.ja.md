@@ -4,13 +4,15 @@
 
 機器と常時接続し、短い TCP 電文で安全に制御するための .NET ライブラリです。
 
+## 向いている機器
+
 映像切替器、電源制御器、計測器など、`P` + CR を送ると `1;2;3#` が返るような機器を相手にする用途に向いています。
 終端の付け外し、要求と応答の対応付け、再接続、期限の管理を引き受けます。
 
-```csharp
-// 状態を照会し、応答を確かめて、型のある値で受け取る
-int[] routing = await client.RequestAsync(GetRouting, cancellationToken);
-```
+- 機器と TCP でつなぎ、つないだままにして使います。機器の代わりに応答するスタブ(サーバー)も書けます。
+- 区切り文字で終わる電文、長さを持つ電文、バイナリの電文を扱えます。
+- 照会と応答のほか、応答のない電文、機器からの通知、機器からの要求、接続直後のログインに対応します。
+- TCP 以外(UDP、シリアルなど)と、暗号化した通信には対応しません。
 
 ## 対応環境
 
@@ -28,6 +30,8 @@ dotnet add package Denbun
 ```
 
 ## 使い方
+
+### つないで照会する
 
 ```csharp
 using System.Text;
@@ -49,6 +53,7 @@ Console.WriteLine(frame.Terminator); // "#"
 
 クライアントは機器 1 台につき 1 つ作り、使い回します。接続はつないだままにするので、電文ごとに接続と切断を繰り返すことはありません。
 全てのメンバーは複数のスレッドから同時に呼べます。要求は 1 件ずつ順に送られます。
+以下の例の `client` は、ここで作ったクライアントです。
 
 ### 要求を定義する
 
@@ -76,49 +81,57 @@ static readonly Request<int[]> GetRouting = Request
 `DeviceException` は、仕様書に異常や拒否と書かれた応答だけに使ってください。予想外の応答は、別の要求の応答かもしれません。接続を作り直して、次の要求に持ち越さないようにします。
 `Parse` は通信の処理の中で、呼び出し側がキャンセルした後にも呼ばれます。短い変換だけを書き、状態の保存などは結果を受け取ってから行います。
 
-1 つの要求は、既定では最初の応答で完了します。照会だけでなく切替にも応答が返る機器では、切替と照会を別の要求にして、順に待ちます。
+### 機器クラスにまとめる
+
+機器ごとの電文は、`DenbunClient` を受け取る普通のクラスにまとめると使い回せます。
+次の例は、上の `GetRouting` と同じ照会に、切替を加えたものです。
 
 ```csharp
-await client.RequestAsync(Switch(output: 1, input: 9)); // 切替の応答を確かめる
-int[] routing = await client.RequestAsync(GetRouting);
+// 架空の映像切替器。X{出力}={入力} で切り替え(成功すると # だけを返す)、P で状態を照会する
+sealed class Switcher(DenbunClient client)
+{
+    public static readonly Request<int[]> Routing = Request
+        .Create("P")
+        .Parse(response => GetBody(response).Split(';').Select(int.Parse).ToArray());
+
+    public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
+        => client.RequestAsync(Routing, cancellationToken);
+
+    public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+        => client.RequestAsync(
+            Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+                ? true
+                // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
+                : throw new FormatException("切替の応答に本文があります")),
+            cancellationToken);
+
+    // 終端で成否を分ける。? と ! は機器の拒否、それ以外は想定外の応答
+    static string GetBody(Response response) => response.Last.Terminator switch
+    {
+        "#" => response.Last.Text,
+        "?" or "!" => throw new DeviceException("機器が拒否しました"),
+        _ => throw new FormatException("未知の終端です"),
+    };
+}
 ```
-
-機器ごとの電文は、`DenbunClient` を受け取る普通のクラスにまとめると使い回せます。[サンプル](./samples/Denbun.Sample/Switcher.cs)を参照してください。書き方は[機器クラスの書き方](./docs/device-guide.ja.md)で、バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで順に説明しています。
-
-### 応答のない電文
-
-機器の仕様に合わせて使い分けます。
-
-| 機器の動き | 書き方 |
-|---|---|
-| 必ず応答する | `RequestAsync`。`PrecededBy` や `SendAsync` は使わない |
-| 何があっても応答しない | `SendAsync("X1=9")`。書き込みが終わると完了する |
-| 応答しないが、状態を照会できる | `GetRouting.PrecededBy("X1=9")`。照会の応答で結果を確かめる |
-| 異常のときだけ応答する | 上と同じ形に `Until` を加え、照会の応答まで受け取ってから判定する |
 
 ```csharp
-// 切替に失敗すると、照会の応答より前に "!" が届く機器
-static readonly Request<int[]> GetRouting = Request
-    .Create("P")
-    .Until(frame => frame.Terminator == "#")
-    .Parse(response => response.Frames.Count > 1
-        ? throw new DeviceException("機器が切替を拒否しました")
-        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+var switcher = new Switcher(client);
+await switcher.SwitchAsync(output: 1, input: 9, cancellationToken); // 切替の応答を確かめる
+int[] routing = await switcher.GetRoutingAsync(cancellationToken);   // 切替後の状態を照会する
 ```
 
-`response.Frames` には、条件を満たした最後の電文も含めて、届いた順に全て入ります。複数行の応答も同じように `Until` で受け取ります。
+1 つの要求は、既定では最初の応答で完了します。この機器のように照会だけでなく切替にも応答が返る場合は、切替と照会を別の要求にして、順に待ちます。
 
-`PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
-必ず応答が返る電文を `PrecededBy` に渡すと、その応答で要求が終わり、本来の応答が残ります。
-
-異常のときに応答し得る電文を `SendAsync` で送らないでください。遅れて届いた応答が、次の要求の応答に見えるおそれがあります。
+[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) は、これに出力の数や入力の番号の検査を加えたものです。
+バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで含めた書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)で順に説明しています。
 
 ### 失敗したとき
 
 ```csharp
 try
 {
-    await client.RequestAsync(Switch(output: 1, input: 9), cancellationToken);
+    await switcher.SwitchAsync(output: 1, input: 9, cancellationToken);
 }
 catch (DeviceException ex)
 {
@@ -153,6 +166,61 @@ catch (DenbunException ex)
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
 `QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方を含みます。
 要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変えられます。
+
+### 動かしてみる
+
+```bash
+dotnet run --project samples/Denbun.Sample
+```
+
+機器がなくても、同梱のスタブを相手に、切替、照会、定期照会、結果が分からない切替の扱いまで動きます。
+ほかのサンプルは[サンプル](#サンプル)の一覧にあります。
+
+## 機器の動きに合わせた書き方
+
+| 機器の動き・やりたいこと | 節 |
+|---|---|
+| 応答を返さない電文がある | [応答のない電文](#応答のない電文) |
+| 状態を一定の間隔で確かめたい | [定期照会](#定期照会) |
+| 機器が自分から電文を送ってくる | [機器からの通知](#機器からの通知) |
+| 電文の長さが先頭にある、バイナリの電文 | [長さで区切る電文とバイナリの電文](#長さで区切る電文とバイナリの電文) |
+| 電文を続けて送ると機器が取りこぼす | [送信の間隔](#送信の間隔) |
+| 機器が問い合わせてきて、返信が要る | [機器からの要求に返信する](#機器からの要求に返信する) |
+| 接続直後にログインなどが要る | [接続直後の処理(ログインなど)](#接続直後の処理ログインなど) |
+| 機器の代わりに応答するスタブを作りたい | [サーバー(機器のスタブ)](#サーバー機器のスタブ) |
+| 複数台を設定ファイルで管理したい | [DI と設定ファイル](#di-と設定ファイル) |
+| 接続しているかを表示したい | [接続の状態](#接続の状態) |
+| 通信の様子を画面で見たい | [監視画面(Web UI)](#監視画面web-ui) |
+
+機器クラスにまとめた形でこれらを組み合わせる方法は、[機器クラスの書き方](./docs/device-guide.ja.md)にあります。
+
+### 応答のない電文
+
+機器の仕様に合わせて使い分けます。
+
+| 機器の動き | 書き方 |
+|---|---|
+| 必ず応答する | `RequestAsync`。`PrecededBy` や `SendAsync` は使わない |
+| 何があっても応答しない | `SendAsync("X1=9")`。書き込みが終わると完了する |
+| 応答しないが、状態を照会できる | `GetRouting.PrecededBy("X1=9")`。照会の応答で結果を確かめる |
+| 異常のときだけ応答する | 上と同じ形に `Until` を加え、照会の応答まで受け取ってから判定する |
+
+```csharp
+// 切替に失敗すると、照会の応答より前に "!" が届く機器
+static readonly Request<int[]> GetRouting = Request
+    .Create("P")
+    .Until(frame => frame.Terminator == "#")
+    .Parse(response => response.Frames.Count > 1
+        ? throw new DeviceException("機器が切替を拒否しました")
+        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+```
+
+`response.Frames` には、条件を満たした最後の電文も含めて、届いた順に全て入ります。複数行の応答も同じように `Until` で受け取ります。
+
+`PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
+必ず応答が返る電文を `PrecededBy` に渡すと、その応答で要求が終わり、本来の応答が残ります。
+
+異常のときに応答し得る電文を `SendAsync` で送らないでください。遅れて届いた応答が、次の要求の応答に見えるおそれがあります。
 
 ### 定期照会
 
