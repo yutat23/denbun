@@ -1,0 +1,1212 @@
+# 機器クラスの書き方
+
+denbun は、特定の機器のためのクラスを持ちません。機器ごとの電文は、利用する側で「機器クラス」にまとめます。
+このガイドでは、架空の機器 3 台を例に、機器クラスの書き方を最初から順に説明します。接続、要求、失敗の基本は、先に [README](../README.ja.md) の「使い方」を読んでください。
+
+| 機器 | 電文 | 主に扱うこと | ソース |
+|---|---|---|---|
+| 映像切替器 | 文字列。終端の種類が成否を表す | 最初の機器クラス、応答の確認 | [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) |
+| モニター | バイナリ。長さと BCC を持つ | バイト列、送信の間隔、複数台の登録 | [Denbun.Sample.Monitor](../samples/Denbun.Sample.Monitor) |
+| 音響ミキサー | 文字列。通知と機器からの要求が混ざる | ログイン、状態の管理、機器からの要求 | [Denbun.Guide](../samples/Denbun.Guide) |
+
+切替器とモニターは、機器がなくても `dotnet run` で動かせます。ここに載せたコードは全て、これらのファイルからそのまま写しています。テストで、ファイルと食い違っていないことを確かめています。
+機器クラスは、`net10.0` と `netstandard2.0` のどちらでもコンパイルできます(.NET Framework 4.8 のアプリでも使えます)。
+
+## 機器クラスとアプリの分担
+
+| 機器クラスが受け持つこと | アプリが受け持つこと |
+|---|---|
+| 電文の組み立てと、応答の確認 | 接続先、期限などの設定(設定ファイルなど) |
+| 電文の切り出し方(`Framing`)、種類の判別(`Classify`)、送信の間隔など、機種で決まる設定 | 機器クラスを、何台、どの名前で登録するか |
+| 機器が断ったのか、通信が失敗したのかの区別 | 失敗したときに、送り直すか、照会するか、利用者に知らせるか |
+| 機器から届いた状態の保持 | パスワードの保管と取得 |
+
+アプリのコードに、終端の文字や電文の形が現れないようにするのが目安です。
+
+## 1. 最初の機器クラス
+
+機器クラスは、`DenbunClient` を受け取る普通のクラスです。基底クラスや登録の仕組みはいりません。
+
+<!-- 出典: samples/Denbun.Sample/Switcher.cs -->
+```csharp
+using System.Globalization;
+using Denbun;
+
+namespace Sample;
+
+/// <summary>
+/// 架空の映像切替器。機器に固有の知識は、このファイルだけに置く。
+/// <code>
+/// X{出力}={入力}   切替。成功すると # だけを返す
+/// P               状態照会。出力 1 から 4 の順に入力番号(1 以上)を ; 区切りで返し、# で終わる
+/// 共通             電文が分からなければ ?、値に誤りがあれば ! を返す
+/// </code>
+/// </summary>
+internal sealed class Switcher(DenbunClient client)
+{
+  private const int Outputs = 4;
+
+  /// <summary>今の状態。出力 1 から順に、選んでいる入力の番号。定期照会にも使う。</summary>
+  public static Request<int[]> Routing { get; } = Request
+      .Create("P")
+      .Parse(response => ParseRouting(GetBody(response)));
+
+  public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
+      => client.RequestAsync(Routing, cancellationToken);
+
+  public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+      => client.RequestAsync(
+          Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+              ? true
+              // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
+              : throw new FormatException("切替の応答に本文があります。")),
+          cancellationToken);
+
+  private static int[] ParseRouting(string body)
+  {
+    var routing = body.Split(';').Select(ParseInput).ToArray();
+    return routing.Length == Outputs
+        ? routing
+        : throw new FormatException($"出力は {Outputs} 個のはずですが、{routing.Length} 個分の状態が届きました。");
+  }
+
+  private static int ParseInput(string text)
+      => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var input) && input >= 1
+          ? input
+          : throw new FormatException($"入力の番号ではありません: {text}");
+
+  private static string GetBody(Response response) => response.Last.Terminator switch
+  {
+    "#" => response.Last.Text,
+    "?" => throw new DeviceException("機器が電文を理解できませんでした。"),
+    "!" => throw new DeviceException("機器が値を受け付けませんでした。"),
+    _ => throw new FormatException("未知の終端です。"),
+  };
+}
+```
+
+アプリからは、次のように使います。
+
+<!-- 出典: samples/Denbun.Guide/Examples.cs -->
+```csharp
+    var client = new DenbunClient(new ClientOptions
+    {
+      Host = "192.0.2.10",
+      Port = 5000,
+      Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+    });
+    client.Start();
+
+    var switcher = new Switcher(client);
+    await switcher.SwitchAsync(output: 1, input: 9).ConfigureAwait(false);
+    int[] routing = await switcher.GetRoutingAsync().ConfigureAwait(false);
+```
+
+- 毎回同じ電文を送る要求(`Routing`)は、`static` にして使い回せます。定期照会にもそのまま渡せます。
+- 値によって電文が変わる要求(`SwitchAsync`)は、呼ばれるたびに作ります。
+- `Framing` の終端は機器ごとに決まりますが、この例ではアプリの設定に置いています。設定ファイルに書けるからです。設定ファイルに書けないもの(`Classify` など)を、機器クラスに置きます(第 3 章)。
+
+## 2. 応答を確かめる
+
+`Parse` では、応答を値に変えるだけでなく、期待した応答かどうかまで確かめます。投げる例外の種類で、その後の動きが変わります。
+
+| `Parse` の結果 | 呼び出し側に届くもの | 接続 |
+|---|---|---|
+| 値を返した | その値 | そのまま |
+| `DeviceException` を投げた | その `DeviceException` | そのまま |
+| それ以外の例外を投げた | `DenbunException`(`ProtocolViolation`) | 作り直す |
+
+`DeviceException` は、仕様書で異常や拒否と決められた応答にだけ使います。切替器では、終端が `?` か `!` の応答です。
+仕様にない応答は、別の要求への応答かもしれません。`FormatException` などを投げて接続を作り直し、ずれたまま次の要求へ進まないようにします。
+
+確かめる範囲は、次のとおりです。
+
+- **応答の種類。** 切替器は、切替にも照会にも `#` で終わる応答を返します。本文があれば、切替の応答ではありません(`SwitchAsync`)。
+- **要素の数と値。** 照会の応答は、出力の数(4 個)だけ、1 以上の整数が並ぶはずです。`int.Parse` に任せると、`+1` や空白の付いた値も通ってしまいます(`ParseInput`)。
+- **どの機器への応答か。** 1 本の接続に複数の機器がつながる場合は、機器 ID も確かめます(第 3 章)。
+
+`Parse` は、呼び出し側がキャンセルした後にも、通信の処理の中で呼ばれます。値への変換だけを書き、状態の保存は結果を受け取った側で行います(第 5 章)。
+
+1 つの要求は、最初に届いた電文で完了します。そうでない機器では、要求の書き方を変えます。
+
+<!-- 出典: samples/Denbun.Guide/Examples.cs -->
+```csharp
+  // 複数の電文で応答する機器。# で終わる電文が届くまでを 1 つの応答にする
+  public static readonly Request<string[]> GetLog = Request
+      .Create("LOG?")
+      .Until(frame => frame.Terminator == "#")
+      .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
+
+  // 切替には何も返さず、照会で結果を確かめる機種の場合。照会の電文の前に、切替の電文を送る
+  public static Request<int[]> SwitchThenQuery(int output, int input)
+      => Switcher.Routing.PrecededBy($"X{output}={input}");
+```
+
+応答のない電文の扱い方は、README の「応答のない電文」にまとめています。
+
+## 3. バイト列を扱う
+
+モニターの電文は、次の形のバイナリです。
+
+```text
+SOH(0x01)  機器ID(英数字 1 文字)  本文の長さ(16 進 2 桁)  本文(ASCII)  BCC(1 バイト)  CR(0x0D)
+```
+
+BCC は、機器 ID から本文の最後までの各バイトの排他的論理和です。BCC が CR と同じ 0x0D になることがあるので、CR を終端にはできません。長さで切り出します。
+
+電文の知識は、組み立て方と確かめ方を 1 つのファイルにまとめます。
+
+<!-- 出典: samples/Denbun.Sample.Monitor/MonitorProtocol.cs -->
+```csharp
+using System.Globalization;
+using System.Text;
+using Denbun;
+
+namespace Sample;
+
+/// <summary>
+/// 架空のモニターの電文。組み立て方と確かめ方は、全てここに置く。
+/// <code>
+/// SOH(0x01)  機器ID(英数字 1 文字)  本文の長さ(16 進 2 桁)  本文(ASCII)  BCC(1 バイト)  CR(0x0D)
+/// </code>
+/// BCC は、機器ID から本文の最後までの各バイトの排他的論理和。CR と同じ 0x0D になることもあるので、終端ではなく長さで切り出す。
+/// </summary>
+internal static class MonitorProtocol
+{
+  private const byte Soh = 0x01;
+  private const byte Cr = 0x0D;
+
+  // SOH、機器ID、長さ 2 桁、BCC、CR
+  private const int Overhead = 6;
+
+  /// <summary>本文の長さ(16 進 2 桁)を読み、電文の全長を返す。</summary>
+  public static Framing Framing { get; } = Framing.Custom(data =>
+  {
+    if (data.Length < 4)
+    {
+      return null;
+    }
+
+    if (data[0] != Soh)
+    {
+      throw new FormatException("電文の先頭が SOH ではありません。");
+    }
+
+    var digits = Encoding.ASCII.GetString(data.Slice(2, 2).ToArray());
+    return int.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var length)
+        ? length + Overhead
+        : throw new FormatException("本文の長さを読めません。");
+  });
+
+  /// <summary>電文を組み立てる。</summary>
+  /// <param name="id">機器ID。英数字 1 文字。</param>
+  /// <param name="body">本文。ASCII の表示できる文字で、255 文字まで。</param>
+  public static byte[] Build(char id, string body)
+  {
+    if (!(id is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
+    {
+      throw new ArgumentException($"機器ID は英数字 1 文字です: {id}", nameof(id));
+    }
+
+    // 長さは 16 進 2 桁。ASCII にない文字は、黙って ? に置き換えられてしまう
+    if (body.Length > 0xFF || body.Any(c => c is < ' ' or > '~'))
+    {
+      throw new ArgumentException("本文は、ASCII の表示できる文字で 255 文字までです。", nameof(body));
+    }
+
+    var data = new byte[body.Length + Overhead];
+    data[0] = Soh;
+    Encoding.ASCII.GetBytes($"{id}{body.Length:X2}{body}", 0, body.Length + 3, data, 1);
+    data[data.Length - 2] = Bcc(data.AsSpan(1, body.Length + 3));
+    data[data.Length - 1] = Cr;
+    return data;
+  }
+
+  /// <summary>
+  /// 届いた電文を確かめる。壊れていれば例外を投げ、接続を作り直させる。
+  /// どこまでが壊れていたか分からないので、続きを読み進めない。
+  /// </summary>
+  public static FrameKind Classify(Frame frame)
+  {
+    Validate(frame);
+    return FrameKind.Response;
+  }
+
+  /// <summary>電文の最後が CR で、BCC が一致するかを確かめる。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
+  /// <exception cref="FormatException">壊れている場合。</exception>
+  public static void Validate(Frame frame)
+  {
+    var data = frame.Payload.Span;
+    if (data[data.Length - 1] != Cr)
+    {
+      throw new FormatException("電文の最後が CR ではありません。");
+    }
+
+    if (Bcc(data.Slice(1, data.Length - 3)) != data[data.Length - 2])
+    {
+      throw new FormatException("BCC が一致しません。");
+    }
+  }
+
+  /// <summary>応答の本文を取り出す。別の機器への応答なら例外を投げる。</summary>
+  public static string ReadBody(Frame frame, char id)
+  {
+    var data = frame.Payload.Span;
+    if (data[1] != id)
+    {
+      throw new FormatException($"機器ID {id} への応答ではありません。");
+    }
+
+    return Encoding.ASCII.GetString(data.Slice(4, data.Length - 6).ToArray());
+  }
+
+  private static byte Bcc(ReadOnlySpan<byte> data)
+  {
+    byte value = 0;
+    foreach (var b in data)
+    {
+      value ^= b;
+    }
+
+    return value;
+  }
+}
+```
+
+- `Framing.Custom` には、届いている分から先頭の電文の全長を返す処理を渡します。まだ分からなければ `null` を返します。分割や結合は denbun が扱います。
+- `Framing` で確かめるのは、先頭と長さだけです。CR と BCC は `Classify` で確かめます。`Classify` は受信した全ての電文について呼ばれ、例外を投げると、その電文を使わずに接続を作り直します。
+- 組み立てる側でも、入力を確かめます。`Encoding.ASCII` は ASCII にない文字を黙って `?` に置き換えます。長さは 2 桁なので、255 文字を超える本文は送れません。
+
+機器クラスは、機種で決まる設定を `Configure` で加えます。
+
+<!-- 出典: samples/Denbun.Sample.Monitor/MonitorDevice.cs -->
+```csharp
+using Denbun;
+
+namespace Sample;
+
+/// <summary>
+/// 架空のモニター。電源の操作と照会ができる。機器に固有の知識は、このファイルと <see cref="MonitorProtocol"/> だけに置く。
+/// <code>
+/// POWER=1 / POWER=0   電源を入れる / 切る。受け付けると POWER:OK、断ると POWER:NG
+/// POWER?              電源の状態。POWER=1 か POWER=0、照会できないときは POWER:NG
+/// </code>
+/// POWER:OK は、電源を切り替え終えたことを表す。そのため、応答を受信した時点の状態として覚えてよい。
+/// </summary>
+/// <param name="client">このモニターとの接続。</param>
+/// <param name="id">機器ID。応答がこの機器のものかを確かめるのにも使う。</param>
+internal sealed class MonitorDevice(DenbunClient client, char id)
+{
+  private readonly Request<PowerState> _query = PowerQuery(id);
+  private readonly Request<PowerState> _powerOn = Switch(id, on: true);
+  private readonly Request<PowerState> _powerOff = Switch(id, on: false);
+  private readonly object _gate = new();
+  private PowerState? _power;
+
+  /// <summary>最後に確かめた電源の状態。まだ確かめていなければ null。</summary>
+  public bool? LastKnownPower
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _power?.On;
+      }
+    }
+  }
+
+  /// <summary>この機器に必要な通信の設定を加える。接続先や期限は、設定ファイルから読んだものを使う。</summary>
+  public static void Configure(ClientOptions options)
+  {
+    options.Framing = MonitorProtocol.Framing;
+    options.Classify = MonitorProtocol.Classify;
+
+    // 続けて送ると取りこぼす機種
+    options.SendInterval = TimeSpan.FromMilliseconds(100);
+  }
+
+  /// <summary>電源の状態の照会。定期照会にも使う。</summary>
+  public static Request<PowerState> PowerQuery(char id) => Request
+      .Raw(MonitorProtocol.Build(id, "POWER?"))
+      .Parse(response => MonitorProtocol.ReadBody(response.Last, id) switch
+      {
+        "POWER=1" => new PowerState(true, response.Last.Sequence),
+        "POWER=0" => new PowerState(false, response.Last.Sequence),
+        "POWER:NG" => throw new DeviceException("モニターが電源の照会を断りました。"),
+        var body => throw new FormatException($"電源の照会への応答ではありません: {body}"),
+      });
+
+  public async Task<bool> GetPowerAsync(CancellationToken cancellationToken = default)
+      => Remember(await client.RequestAsync(_query, cancellationToken).ConfigureAwait(false));
+
+  public async Task SetPowerAsync(bool on, CancellationToken cancellationToken = default)
+      => Remember(await client.RequestAsync(on ? _powerOn : _powerOff, cancellationToken).ConfigureAwait(false));
+
+  /// <summary>
+  /// 確かめた状態を覚える。定期照会の結果もここへ渡す。
+  /// 応答を受信した順に比べるので、後から届いた結果で、それより新しい結果を上書きしない。
+  /// </summary>
+  public bool Remember(PowerState state)
+  {
+    lock (_gate)
+    {
+      if (_power is null || state.Sequence > _power.Value.Sequence)
+      {
+        _power = state;
+      }
+
+      return state.On;
+    }
+  }
+
+  private static Request<PowerState> Switch(char id, bool on) => Request
+      .Raw(MonitorProtocol.Build(id, on ? "POWER=1" : "POWER=0"))
+      .Parse(response => MonitorProtocol.ReadBody(response.Last, id) switch
+      {
+        "POWER:OK" => new PowerState(on, response.Last.Sequence),
+        "POWER:NG" => throw new DeviceException("モニターが電源の操作を断りました。"),
+        var body => throw new FormatException($"電源の操作への応答ではありません: {body}"),
+      });
+}
+
+/// <summary>電源の状態と、それを確かめた応答の受信順。</summary>
+/// <param name="on">電源が入っていれば true。</param>
+/// <param name="sequence">応答の <see cref="Frame.Sequence"/>。</param>
+internal readonly struct PowerState(bool on, long sequence)
+{
+  public bool On { get; } = on;
+
+  public long Sequence { get; } = sequence;
+}
+```
+
+- `Configure` は、設定ファイルから読んだ接続先に、電文の形(`Framing`)、判別(`Classify`)、送信の間隔(`SendInterval`)を加えます。アプリは、この 3 つを知らなくて済みます。
+- 続けて送ると取りこぼす機器では、`SendInterval` を設定します。最後に書き込みを終えた時点と応答を受け取った時点の遅い方から、次の電文を書き始めるまで、この時間を空けます。
+- 送る電文は `Request.Raw` で渡します。終端は付けず、そのまま送ります。
+- 応答の機器 ID とコマンドの種類を、`Parse` で確かめます(`ReadBody` と `switch` の最後の行)。
+- `POWER:OK` は、電源を切り替え終えたことを表す仕様です。そのため、応答を受信した時点の状態として覚えます。設定を受け付けただけで、終わるのは後という機器では、照会し直して確かめます。
+
+## 4. 接続時にログインする
+
+ミキサーは、接続すると `PASSWORD:` を送ってきます。この電文には終端がありません。
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+/// <summary>
+/// 架空の音響ミキサー。電文は ASCII で、どちら向きも CR で終わる。
+/// <code>
+/// 接続直後    ミキサーが PASSWORD: を送る(終端なし)。パスワードを送ると LOGIN OK か LOGIN NG が返る
+/// VOL?        音量の照会。VOL=0 から VOL=100 が返る
+/// VOL=40      音量の設定。設定を終えると OK、断ると NG。OK は、その音量が今の音量になったことを表す
+/// !VOL=40     通知。つまみで音量が変わると、ミキサーから届く
+/// ?TIME       ミキサーからの要求。TIME=2026-12-18T10:00:00 のように今の時刻を返す
+/// </code>
+/// </summary>
+/// <param name="client">このミキサーとの接続。</param>
+/// <param name="state">このミキサーの状態。接続直後の処理(<see cref="LoginAsync"/>)にも同じものを渡す。</param>
+public sealed class Mixer(DenbunClient client, MixerState state)
+{
+  /// <summary>音量の照会。定期照会にも使う。</summary>
+  public static Request<VolumeReading> VolumeQuery { get; } = Request
+      .Create("VOL?")
+      .Parse(response => ReadVolume(response.Last, "VOL="));
+
+  /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
+  public VolumeReading? LastVolume => state.LastVolume;
+
+  /// <summary>この機器に必要な通信の設定を加える。ログインは、<see cref="LoginAsync"/> を接続直後の処理に設定する。</summary>
+  /// <param name="options">設定ファイルなどから読んだ接続先。</param>
+  public static void Configure(ClientOptions options)
+  {
+    if (options is null)
+    {
+      throw new ArgumentNullException(nameof(options));
+    }
+
+    options.Framing = Framing.Delimited(Encoding.ASCII, "\r");
+    options.Classify = Classify;
+  }
+```
+
+ログインは、接続直後の処理(`InitializeAsync`)で行います。接続するたびに、要求も定期照会も送る前に実行されます。
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  /// <summary>
+  /// 接続直後にログインする。ここでの送受信は、ログにも監視画面にも残らない。
+  /// 断られたら例外を投げる。接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びる。
+  /// </summary>
+  /// <param name="session">接続直後の送受信。</param>
+  /// <param name="state">このミキサーの状態。ログインを終えた時点を、この接続の始まりとして覚える。</param>
+  /// <param name="getPassword">パスワードを返す処理。接続のたびに呼ぶので、変更されても次の接続から使われる。</param>
+  /// <param name="cancellationToken">期限を過ぎるとキャンセルされる。</param>
+  public static async Task LoginAsync(
+      InitializationSession session,
+      MixerState state,
+      Func<CancellationToken, Task<string>> getPassword,
+      CancellationToken cancellationToken)
+  {
+    if (session is null || state is null || getPassword is null)
+    {
+      throw new ArgumentNullException(session is null ? nameof(session) : state is null ? nameof(state) : nameof(getPassword));
+    }
+
+    await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    var password = await getPassword(cancellationToken).ConfigureAwait(false);
+    await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
+    var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+    if (result.Text != "LOGIN OK")
+    {
+      throw new DeviceException("ミキサーがパスワードを受け付けませんでした。");
+    }
+
+    state.BeginConnection(result);
+  }
+```
+
+- 終端のない電文は `ReceiveUntilAsync` で待ちます。待つ文字列には、末尾の記号や空白まで含めます。
+- **認証の結果まで読んでから戻ります。** 読まずに戻ると、結果の電文が、最初の要求の応答に見えてしまいます。
+- 断られたら例外を投げます。接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びます。誤ったパスワードを短い間隔で送り続けないよう、要求が待っていても、この間隔は短くしません。
+- ここで送受信した内容は、`LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。
+- `BeginConnection` は、第 5 章で使います。
+
+パスワードは、`getPassword` で受け取ります。
+
+- 設定ファイルの `Clients` に、パスワードの項目は書けません。サンプルにパスワードを直接書くこともしません。
+- `getPassword` は接続のたびに呼ばれます。パスワードを変更しても、アプリを再起動せずに、次の接続から使われます。
+- DI を使う場合は、パスワードの保管先をサービスから取り出せます(第 7 章)。
+
+DI を使わない場合は、次のように設定します。状態(`MixerState`)は、接続直後の処理とミキサーで同じものを使います。
+
+<!-- 出典: samples/Denbun.Guide/Examples.cs -->
+```csharp
+    var state = new MixerState();
+    var options = new ClientOptions { Host = "192.0.2.20", Port = 6000 };
+    Mixer.Configure(options);
+    options.InitializeAsync = (session, token) => Mixer.LoginAsync(session, state, readPasswordAsync, token);
+
+    var client = new DenbunClient(options);
+    var mixer = new Mixer(client, state);
+    client.OnNotification((frame, token) =>
+    {
+      mixer.Receive(frame);
+      return Task.CompletedTask;
+    });
+    client.OnRequest((frame, token) => Task.FromResult(Mixer.Answer(frame)));
+    client.Start();
+```
+
+`readPasswordAsync` は、パスワードを返すアプリの処理(`Func<CancellationToken, Task<string>>`)です。
+
+### 接続直後の処理の間に届いた電文
+
+接続直後の処理が戻った時点で届いていたバイトも、その処理の間に届いたものとして扱います。それを含む電文は、内容を記録せず、応答にも通知にもせずに捨てます。認証の後に送られた内容が、最初の要求の応答に見えるのを防ぐためです。
+
+そのため、ミキサーが `LOGIN OK` に続けてすぐに通知を送ると、その通知は失われることがあります。失われて困るかは、電文によって違います。
+
+| 電文 | 後から照会して補えるか |
+|---|---|
+| 今の音量、電源の状態 | 補える。接続直後の定期照会(第 5 章)で分かる |
+| ボタンが押されたという通知 | 通常は補えない |
+| 機器からの時刻の要求 | 補えない。機器が送り直すのを待つ |
+| 一度しか送られない終了の報告 | 通常は補えない |
+
+補えない電文を、ログインの直後に送る機器もあります。その場合は、接続直後の処理の中で、その電文まで読んでから戻ります。
+
+## 5. 状態を管理する
+
+ミキサーの音量は、3 つの流れから届きます。
+
+- 照会や設定の応答(`GetVolumeAsync`、`SetVolumeAsync`)
+- つまみを回したときの通知(`OnNotification`)
+- 定期照会の結果(`Poll`)
+
+これらは別々のスレッドで処理されるので、受信した順に処理が終わるとは限りません。後から終わった処理が、古い音量で上書きしないようにします。
+
+### 受信した順に比べる
+
+電文の `Frame.Sequence` は、受信した順に大きくなる番号です。プロセス全体で 1 つの数なので、別の接続の電文とも比べられます。
+比べることと覚えることは、同じロックの中で行います。読み出す側も、同じロックの中で読みます。
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+/// <summary>
+/// ミキサーの状態。通知、照会、設定の結果と、接続直後の処理から、別々の流れで更新されるので、全てロックの中で読み書きする。
+/// </summary>
+public sealed class MixerState
+{
+  private readonly object _gate = new();
+  private VolumeReading? _volume;
+
+  // 今の接続でログインを終えた電文の受信順。これより後に受信した音量だけを、今の音量とみなす
+  private long _connectedAfter = long.MaxValue;
+
+  /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
+  public VolumeReading? LastVolume
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _volume;
+      }
+    }
+  }
+
+  /// <summary>新しい接続でログインを終えた。それより前に受信した音量は、今の音量とみなさない。</summary>
+  /// <param name="loginResult">ログインの結果の電文。</param>
+  public void BeginConnection(Frame loginResult)
+  {
+    if (loginResult is null)
+    {
+      throw new ArgumentNullException(nameof(loginResult));
+    }
+
+    lock (_gate)
+    {
+      _connectedAfter = loginResult.Sequence;
+    }
+  }
+
+  /// <summary>
+  /// 確かめた音量を覚える。受信した順(<see cref="Frame.Sequence"/>)に比べ、後から渡された古い結果で新しい結果を上書きしない。
+  /// 比べることと覚えることは、同じロックの中で行う。
+  /// </summary>
+  /// <returns>渡された結果。覚えなかった場合も、そのまま返す。</returns>
+  public VolumeReading Remember(VolumeReading reading)
+  {
+    if (reading is null)
+    {
+      throw new ArgumentNullException(nameof(reading));
+    }
+
+    lock (_gate)
+    {
+      if (_volume is null || reading.Sequence > _volume.Sequence)
+      {
+        _volume = reading;
+      }
+    }
+
+    return reading;
+  }
+
+  /// <summary>今の接続で確かめ、<paramref name="maxAge"/> を過ぎていない音量を返す。接続しているかは、呼び出す側で確かめる。</summary>
+  public bool TryGetCurrentVolume(TimeSpan maxAge, out int volume)
+  {
+    lock (_gate)
+    {
+      if (_volume is { } reading && reading.Sequence > _connectedAfter && DateTimeOffset.Now - reading.ReceivedAt <= maxAge)
+      {
+        volume = reading.Value;
+        return true;
+      }
+    }
+
+    volume = 0;
+    return false;
+  }
+}
+```
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+/// <summary>確かめた音量と、それを受信した電文の順番と時刻。</summary>
+public sealed class VolumeReading
+{
+  public VolumeReading(int value, Frame frame)
+  {
+    if (frame is null)
+    {
+      throw new ArgumentNullException(nameof(frame));
+    }
+
+    Value = value;
+    Sequence = frame.Sequence;
+    ReceivedAt = frame.ReceivedAt;
+  }
+
+  public int Value { get; }
+
+  /// <summary>受信した順番。大きいほど後に受信した。</summary>
+  public long Sequence { get; }
+
+  public DateTimeOffset ReceivedAt { get; }
+}
+```
+
+`ReceivedAt` の時刻ではなく、`Sequence` で比べます。同じ読み取りで届いた電文は、時刻が同じ値になることがあるためです。
+
+`Sequence` が表すのは、こちらが受信した順です。機器の中で状態が変わった順ではありません。
+ミキサーの `OK` は、設定を終え、その音量が今の音量になったことを表す仕様です。そのため、`OK` と通知は、受信した順に比べてかまいません。`OK` の後に届いた通知は、その後につまみを回した結果です。
+
+### 今の値と、最後に確かめた値
+
+機器クラスは、2 つの値を区別して返します。
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  /// <summary>
+  /// 今も信じてよい音量を返す。次の場合は false。
+  /// 接続が切れている。つなぎ直してから、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
+  /// 切れている間や確かめるまでの間に、つまみで変えられたかもしれないため。
+  /// </summary>
+  public bool TryGetVolume(TimeSpan maxAge, out int volume)
+  {
+    if (client.IsConnected)
+    {
+      return state.TryGetCurrentVolume(maxAge, out volume);
+    }
+
+    volume = 0;
+    return false;
+  }
+
+  /// <summary>音量を照会する。</summary>
+  /// <returns>この照会への応答。<see cref="LastVolume"/> は、これより新しい通知などで変わっていることがある。</returns>
+  public async Task<int> GetVolumeAsync(CancellationToken cancellationToken = default)
+      => state.Remember(await client.RequestAsync(VolumeQuery, cancellationToken).ConfigureAwait(false)).Value;
+
+  /// <summary>音量を設定する。</summary>
+  /// <remarks>
+  /// 切断している間に操作が長く残らないよう、2 秒以内に送れなければ、送らずに失敗させる。
+  /// つながっていなければ <see cref="DenbunFailure.NotConnected"/>、先に並んだ操作などを待っていれば <see cref="DenbunFailure.QueueTimeout"/> になる。
+  /// 2 秒以内につながれば送る。送った後の実行の時刻は制限しない。
+  /// </remarks>
+  public async Task SetVolumeAsync(int value, CancellationToken cancellationToken = default)
+  {
+    if (value < 0 || value > 100)
+    {
+      throw new ArgumentOutOfRangeException(nameof(value), value, "音量は 0 から 100 です。");
+    }
+
+    var request = Request
+        .Create("VOL=" + value.ToString(CultureInfo.InvariantCulture))
+        .WithQueueTimeout(TimeSpan.FromSeconds(2))
+        .Parse(response => response.Last.Text switch
+        {
+          "OK" => new VolumeReading(value, response.Last),
+          "NG" => throw new DeviceException("ミキサーが音量の設定を断りました。"),
+          var text => throw new FormatException("音量の設定への応答ではありません: " + text),
+        });
+    state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
+  }
+
+  /// <summary>通知を受け取る。音量の通知でなければ何もしない。音量の値が不正なら例外を投げ、覚えている音量は変えない。</summary>
+  public void Receive(Frame frame)
+  {
+    if (frame is not null && frame.Text.StartsWith("!VOL=", StringComparison.Ordinal))
+    {
+      state.Remember(ReadVolume(frame, "!VOL="));
+    }
+  }
+
+  /// <summary>定期照会の結果などを覚える。</summary>
+  public VolumeReading Remember(VolumeReading reading) => state.Remember(reading);
+```
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  private static VolumeReading ReadVolume(Frame frame, string prefix)
+  {
+    var text = frame.Text;
+    return text.StartsWith(prefix, StringComparison.Ordinal)
+        && int.TryParse(text.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+        && value <= 100
+            ? new VolumeReading(value, frame)
+            : throw new FormatException("音量ではありません: " + text);
+  }
+```
+
+- `LastVolume` は、最後に確かめた音量です。古いかもしれませんが、接続が切れた後も画面に表示するのに使えます。
+- `TryGetVolume` は、今も信じてよい音量です。接続が切れている間、つなぎ直してからまだ確かめていない間、最後に確かめてから時間がたった後は、`false` を返します。その間に、つまみで変えられたかもしれないためです。
+- `GetVolumeAsync` が返すのは、その照会への応答です。`LastVolume` は、それより新しい通知で変わっていることがあります。
+- 不正な通知は例外を投げ、覚えている音量を変えません。通知の処理が投げた例外は、エラーログに残り、次の通知の処理は続きます。
+
+**つなぎ直した後の境目。** ミキサーでは、ログインの結果の電文(`LOGIN OK`)の `Sequence` を、今の接続の始まりにしています(`BeginConnection`)。これより後に受信した音量だけを、今の値とみなします。前の接続の通知の処理が遅れて終わっても、今の値にはなりません。
+ログインのない機器でも、接続直後の処理で照会を 1 回行えば、その応答を同じように境目にできます。
+
+### 定期照会で補う
+
+定期照会は、接続した直後にも 1 回送ります。ログインの直後に失われた通知や、切れていた間の変化は、この照会で分かります。応答がなければ接続を作り直すので、死活監視も兼ねます。
+登録の仕方は第 7 章で説明します。
+
+## 6. 機器からの要求に答える
+
+ミキサーは、`?TIME` で今の時刻を問い合わせてきます。要求、通知、応答は、`Classify` で見分けます。
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  /// <summary>届いた電文の種類。先頭の 1 文字で見分ける。</summary>
+  public static FrameKind Classify(Frame frame)
+  {
+    var text = frame.Text;
+    return text.StartsWith("!", StringComparison.Ordinal) ? FrameKind.Notification
+        : text.StartsWith("?", StringComparison.Ordinal) ? FrameKind.Request
+        : FrameKind.Response;
+  }
+
+  /// <summary>ミキサーからの要求に返す返信。</summary>
+  public static Reply Answer(Frame frame)
+      => frame.Text == "?TIME"
+          ? Reply.Text("TIME=" + DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture))
+          : Reply.Text("ERR");
+```
+
+`Classify` で `FrameKind.Request` とした電文は、`OnRequest` の処理に渡ります。返した `Reply` が、要求の届いた接続へ送られます。
+
+- **列に並ばずに送ります。** こちらが応答を待っている間に機器が要求を送ってきても、返信は先に送られます。機器が返信を待つ間に、こちらが応答を待って止まらないようにするためです。
+- **処理の中で、他の要求の完了を待たないでください。** 機器がこの返信を受け取るまで他の応答を返さない場合、互いに待ち続けて止まります。
+- **返信は、要求の届いた接続にだけ送ります。** 処理の間に接続が切れていれば、返信は捨てます。新しい接続には送りません。
+- **同時に動くことがあります。** 要求は接続ごとに 1 件ずつ渡しますが、接続を作り直すと、前の接続の要求の処理と新しい接続の要求の処理が同時に動くことがあります。共有する状態はロックで守ります。
+- **停止した後にも呼ばれることがあります。** 停止する前に届いていた要求は、処理に渡します。そのときのトークンはキャンセル済みで、返信は捨てます。時間のかかる処理では、`token.ThrowIfCancellationRequested()` で止めます。
+- **同じ要求が 2 度届くことがあります。** 返信が届かなければ、機器は要求を送り直すことがあります。2 度処理しても困らないようにします。
+
+## 7. アプリに登録する
+
+### 設定ファイルから、同じ機種を複数台登録する
+
+接続先は設定ファイルに書き、機種で決まる設定は機器クラスが加えます。モニターの設定ファイルでは、接続(`Connection`)と、機器クラスの設定(`MonitorId`)を分けています。
+
+```json
+{
+  "Monitors": {
+    "lobby": {
+      "MonitorId": "1",
+      "Connection": { "Host": "192.0.2.30", "Port": 15202, "ResponseTimeout": "00:00:02" }
+    },
+    "hall": {
+      "MonitorId": "2",
+      "Connection": { "Host": "192.0.2.30", "Port": 15202, "ResponseTimeout": "00:00:02" }
+    }
+  }
+}
+```
+
+<!-- 出典: samples/Denbun.Sample.Monitor/Program.cs -->
+```csharp
+// 接続の設定(Connection)は ClientOptions として読み、電文の形などは機器クラスが加える。機器IDは機器クラスの設定
+builder.Services.AddDenbun(denbun =>
+{
+  foreach (var section in builder.Configuration.GetSection("Monitors").GetChildren())
+  {
+    denbun.AddMonitor(section.Key, ClientOptions.FromConfiguration(section.GetSection("Connection")), ReadId(section));
+  }
+});
+```
+
+<!-- 出典: samples/Denbun.Sample.Monitor/Program.cs -->
+```csharp
+static char ReadId(IConfigurationSection section)
+    => section["MonitorId"] is [var id] && char.IsAsciiLetterOrDigit(id)
+        ? id
+        : throw new FormatException($"設定 {section.Path}:MonitorId は英数字 1 文字で指定してください。");
+```
+
+登録の手順は、機器クラスの側に拡張メソッドとして用意します。アプリは、台数分これを呼ぶだけです。
+
+<!-- 出典: samples/Denbun.Sample.Monitor/MonitorRegistration.cs -->
+```csharp
+using Denbun;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Sample;
+
+/// <summary>モニターをアプリに登録する。</summary>
+internal static class MonitorRegistration
+{
+  /// <summary>
+  /// モニターを 1 台登録する。<c>GetRequiredKeyedService&lt;MonitorDevice&gt;(name)</c> で取り出せる。
+  /// 定期照会の結果は、その名前のモニターにだけ渡る。
+  /// </summary>
+  public static DenbunClientBuilder AddMonitor(this DenbunBuilder denbun, string name, ClientOptions options, char id)
+  {
+    MonitorDevice.Configure(options);
+
+    // モニターはクライアントを使うので、クライアントの一覧が出来上がってから作る
+    denbun.Services.AddKeyedSingleton(name, (services, _) =>
+        new MonitorDevice(services.GetRequiredService<IDenbunClientRegistry>().GetRequired(name), id));
+
+    MonitorDevice Resolve(IServiceProvider services) => services.GetRequiredKeyedService<MonitorDevice>(name);
+
+    // 状態の定期照会。死活監視も兼ねる。モニターは、結果を受け取るときに取り出す
+    return denbun.AddClient(name, options)
+        .Poll(MonitorDevice.PowerQuery(id), TimeSpan.FromSeconds(30), (services, state, _) =>
+        {
+          Resolve(services).Remember(state);
+          return Task.CompletedTask;
+        });
+  }
+}
+```
+
+- `ClientOptions.FromConfiguration` で読んだ設定に、`Configure` で機種の設定を加えてから、`AddClient` に渡します。`AddClient` の時点で、設定の誤りは例外になります。
+- 機器クラスは keyed service として、クライアントと同じ名前で登録します。`GetRequiredKeyedService<MonitorDevice>("lobby")` で取り出せます。
+- 定期照会の結果は、その名前の機器クラスにだけ渡ります。2 台の状態が混ざることはありません。
+
+### DI のサービスを取り出せる場所
+
+機器クラスはクライアントを使うので、クライアントの一覧(`IDenbunClientRegistry`)が出来上がってから作ります。一覧を作っている途中で機器クラスを取り出すと、例外になります。
+
+| 処理の場所 | クライアントを使う機器クラスを取り出せるか |
+|---|---|
+| `AddDenbun` に渡す処理の中 | できない。サービスを取り出す手段がない |
+| `ConfigureOptions` | できない |
+| `Configure` | できない。クライアントの一覧を作っている途中 |
+| `OnInitialize` | できる。クライアントを開始した後に呼ばれる |
+| `OnNotification`、`OnRequest`、`Poll` の結果の処理 | できる |
+| ホストの起動後のアプリ | できる |
+
+`MonitorRegistration` で、機器クラスを `Poll` の結果の処理の中で取り出しているのは、このためです。
+
+### パスワードを、DI のサービスから取り出す
+
+`OnInitialize` を使うと、接続直後の処理で DI のサービスを使えます。ミキサーの登録は、次のとおりです。
+
+<!-- 出典: samples/Denbun.Guide/MixerRegistration.cs -->
+```csharp
+using Denbun;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Guide;
+
+/// <summary>ミキサーをアプリに登録する。</summary>
+public static class MixerRegistration
+{
+  /// <summary>
+  /// ミキサーを 1 台登録する。<c>GetRequiredKeyedService&lt;Mixer&gt;(name)</c> で取り出せる。
+  /// 同じ機種を何台登録しても、通知や定期照会の結果は、その名前のミキサーにだけ渡る。
+  /// </summary>
+  /// <param name="denbun">登録先。</param>
+  /// <param name="name">クライアントとミキサーの名前。</param>
+  /// <param name="options">設定ファイルなどから読んだ接続先。</param>
+  /// <param name="getPassword">パスワードを返す処理。接続のたびに呼ぶ。パスワードの保管先などのサービスを使える。</param>
+  public static DenbunClientBuilder AddMixer(
+      this DenbunBuilder denbun,
+      string name,
+      ClientOptions options,
+      Func<IServiceProvider, CancellationToken, Task<string>> getPassword)
+  {
+    if (denbun is null)
+    {
+      throw new ArgumentNullException(nameof(denbun));
+    }
+
+    Mixer.Configure(options);
+
+    // 状態はクライアントを使わないので、どこからでも取り出せる。
+    // ミキサーはクライアントを使うので、クライアントの一覧が出来上がってから作る
+    denbun.Services.AddKeyedSingleton(name, (_, _) => new MixerState());
+    denbun.Services.AddKeyedSingleton(name, (services, _) => new Mixer(
+        services.GetRequiredService<IDenbunClientRegistry>().GetRequired(name),
+        services.GetRequiredKeyedService<MixerState>(name)));
+
+    Mixer Resolve(IServiceProvider services) => services.GetRequiredKeyedService<Mixer>(name);
+
+    return denbun.AddClient(name, options)
+        .OnInitialize((services, session, token) => Mixer.LoginAsync(
+            session,
+            services.GetRequiredKeyedService<MixerState>(name),
+            cancellationToken => getPassword(services, cancellationToken),
+            token))
+        .OnRequest((_, frame, _) => Task.FromResult(Mixer.Answer(frame)))
+        .OnNotification((services, frame, _) =>
+        {
+          Resolve(services).Receive(frame);
+          return Task.CompletedTask;
+        })
+        .Poll(Mixer.VolumeQuery, TimeSpan.FromSeconds(30), (services, reading, _) =>
+        {
+          Resolve(services).Remember(reading);
+          return Task.CompletedTask;
+        });
+  }
+}
+```
+
+アプリからは、パスワードの保管先を渡します。`IPasswordStore` は、アプリで用意するサービスの例です。
+
+<!-- 出典: samples/Denbun.Guide/Examples.cs -->
+```csharp
+    services.AddSingleton<IPasswordStore, PasswordStore>();
+    services.AddDenbun(denbun =>
+    {
+      foreach (var section in configuration.GetSection("Mixers").GetChildren())
+      {
+        var name = section.Key;
+        denbun.AddMixer(name, ClientOptions.FromConfiguration(section), (services, token) =>
+            services.GetRequiredService<IPasswordStore>().GetPasswordAsync(name, token));
+      }
+    });
+```
+
+<!-- 出典: samples/Denbun.Guide/Examples.cs -->
+```csharp
+  /// <summary>パスワードの保管先。アプリで用意するサービスの例。</summary>
+  public interface IPasswordStore
+  {
+    Task<string> GetPasswordAsync(string name, CancellationToken cancellationToken);
+  }
+
+  private sealed class PasswordStore(IConfiguration configuration) : IPasswordStore
+  {
+    // 例として、環境変数などから読む。設定ファイルの Clients には書かない
+    public Task<string> GetPasswordAsync(string name, CancellationToken cancellationToken)
+        => Task.FromResult(configuration["MIXER_PASSWORD_" + name.ToUpperInvariant()]
+            ?? throw new InvalidOperationException($"ミキサー {name} のパスワードが設定されていません。"));
+  }
+```
+
+- サービスは、接続のたびに `OnInitialize` の中で取り出します。取り出す時間も、`InitializationTimeout` に含みます。
+- scoped のサービスが必要なら、`OnInitialize` の中でスコープを作ります。
+- `OnInitialize` と `ClientOptions.InitializeAsync` は、どちらか一方だけ設定できます。
+
+### データベースなどから登録する
+
+台数や接続先が設定ファイルにない場合も、同じように `AddClient`(またはそれを呼ぶ拡張メソッド)を台数分呼びます。共通の設定は `ClientOptions.FromConfiguration` で読み、接続先だけを書き換えます。README の「DI と設定ファイル」を参照してください。
+
+## 8. 失敗から復旧する
+
+失敗の種類と、そのときの接続は、README の「失敗したとき」にまとめています。機器クラスを使う側で決めるのは、失敗の後に何をするかです。
+
+| 届いたもの | 電文 | 次にすること |
+|---|---|---|
+| `DeviceException` | 機器が受け取って、断った | 利用者に知らせる。接続はそのまま使える |
+| `DenbunException`(`Delivery` が `NotSent`) | 送っていない | 送り直しても、二重には実行されない |
+| `DenbunException`(`Delivery` が `PossiblySent`) | 届いたかもしれない | **送り直さずに、照会で確かめる** |
+| `DenbunCanceledException` | `Delivery` を見る | 上の 2 行と同じ |
+
+### 結果が分からないときは、照会する
+
+切替器のサンプルでは、機器が切り替えたのに応答だけが届かない故障を再現しています。
+
+<!-- 出典: samples/Denbun.Sample/Program.cs -->
+```csharp
+  Console.WriteLine("--- 3. 機器は切り替えたが、応答が届かない。実行された可能性があるので、送り直さずに状態を確かめる");
+  stub.LoseNextSwitchResponse = true;
+  try
+  {
+    await switcher.SwitchAsync(output: 2, input: 5);
+  }
+  catch (DenbunException ex)
+  {
+    Console.WriteLine($"{ex.Reason} / {ex.Delivery}: {ex.Message}");
+  }
+
+  routing = await switcher.GetRoutingAsync();
+  Console.WriteLine($"確認した状態: {string.Join(", ", routing)}");
+  Console.WriteLine(routing[1] == 5 ? "切替は実行されていた" : "切替は実行されていなかった");
+```
+
+モニターのサンプルでは、電源は切れたのに、応答の BCC が壊れている場合を再現しています。応答を信用せず、確かめた状態は変えません。つなぎ直した後に照会すると、実際には切れていたことが分かります。
+
+<!-- 出典: samples/Denbun.Sample.Monitor/Program.cs -->
+```csharp
+  stub.CorruptNextPowerChangeReply('1');
+  try
+  {
+    await lobby.SetPowerAsync(on: false);
+  }
+  catch (DenbunException ex)
+  {
+    // 届いた可能性がある(PossiblySent)ので、送り直さずに照会する
+    Console.WriteLine($"{ex.Reason} / {ex.Delivery}: {ex.Message}");
+  }
+
+  Console.WriteLine($"確かめた状態は変えない: ロビー {lobby.LastKnownPower}");
+  Console.WriteLine($"つなぎ直して照会: ロビー {await lobby.GetPowerAsync()}(実際には切れていた)");
+```
+
+denbun は電文を自動では送り直しません。送り直してよいかは、機器と操作によって違うためです。
+同じ値を設定するだけの操作なら、照会してから送り直すのが安全です。「1 つ進める」のように、2 度実行すると結果が変わる操作は、送り直しません。
+
+### 時間がたってから実行されては困る操作
+
+接続が切れている間、送れなかった要求は、待ち期限(`QueueTimeout`、既定 10 秒)まで次の接続を待ちます。つなぎ直した後で、思いがけず実行されては困る操作には、短い待ち期限を付けます。
+
+<!-- 出典: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  /// <summary>音量を設定する。</summary>
+  /// <remarks>
+  /// 切断している間に操作が長く残らないよう、2 秒以内に送れなければ、送らずに失敗させる。
+  /// つながっていなければ <see cref="DenbunFailure.NotConnected"/>、先に並んだ操作などを待っていれば <see cref="DenbunFailure.QueueTimeout"/> になる。
+  /// 2 秒以内につながれば送る。送った後の実行の時刻は制限しない。
+  /// </remarks>
+  public async Task SetVolumeAsync(int value, CancellationToken cancellationToken = default)
+  {
+    if (value < 0 || value > 100)
+    {
+      throw new ArgumentOutOfRangeException(nameof(value), value, "音量は 0 から 100 です。");
+    }
+
+    var request = Request
+        .Create("VOL=" + value.ToString(CultureInfo.InvariantCulture))
+        .WithQueueTimeout(TimeSpan.FromSeconds(2))
+        .Parse(response => response.Last.Text switch
+        {
+          "OK" => new VolumeReading(value, response.Last),
+          "NG" => throw new DeviceException("ミキサーが音量の設定を断りました。"),
+          var text => throw new FormatException("音量の設定への応答ではありません: " + text),
+        });
+    state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
+  }
+```
+
+- 期限内につながらなければ `NotConnected`、つながっていても先に並んだ要求などを待っていれば `QueueTimeout` になります。どちらも電文は送っていません(`NotSent`)。
+- 期限内につながれば、送ります。送った後に、機器がいつ実行するかまでは制限しません。
+- 利用者が画面を閉じたときなどは、`CancellationToken` でキャンセルします。送る前なら送りません。送った後なら待つのをやめるだけで、`DenbunCanceledException` の `Delivery` は `PossiblySent` になります。
+
+### サーバーを書くとき
+
+機器のスタブや、操作端末から接続される側を `DenbunServer` で書くときは、次の点に注意します。
+
+- `Handle` の処理は、接続ごとに 1 件ずつ呼ばれます。接続が複数あれば、同時に動きます。
+- 接続をまたいで共有する状態は、ロックや `ConcurrentDictionary` で守ります。モニターのスタブでは、機器ごとの電源の状態を `ConcurrentDictionary` に置き、故障の指定はロックの中で確かめて消費しています。
+- 停止(`StopAsync`)は、動いている `Handle` の処理が終わるまで待ちます。ただし、`Handle` の処理の中から停止した場合は、その処理を待ちません。キャンセルを無視する処理があると、停止もその処理が終わるまで待ちます。期限を付けるには、`StopAsync` に `CancellationToken` を渡します。
+
+<!-- 出典: samples/Denbun.Sample.Monitor/MonitorStub.cs -->
+```csharp
+using System.Collections.Concurrent;
+using System.Text;
+using Denbun;
+using Microsoft.Extensions.Logging;
+
+namespace Sample;
+
+/// <summary>モニターのふりをするサーバー。機器IDごとに電源の状態を持つ。実機がなくても動作を確かめられる。</summary>
+internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? logger = null) : IAsyncDisposable
+{
+  private readonly DenbunServer _server = new(Prepare(options), logger);
+  private readonly ConcurrentDictionary<char, bool> _power = new();
+  private readonly ConcurrentDictionary<char, bool> _refused = new();
+  private readonly object _gate = new();
+  private readonly HashSet<char> _corruptPowerChange = [];
+
+  public int Port => _server.Port;
+
+  public bool IsOn(char id) => _power.TryGetValue(id, out var on) && on;
+
+  /// <summary>この機器IDへの照会も操作も断る(POWER:NG)。</summary>
+  public void Refuse(char id, bool refuse = true) => _refused[id] = refuse;
+
+  /// <summary>この機器IDの次の電源操作は実行するが、その応答の BCC を壊す。照会や、他の機器の応答には影響しない。</summary>
+  public void CorruptNextPowerChangeReply(char id)
+  {
+    lock (_gate)
+    {
+      _corruptPowerChange.Add(id);
+    }
+  }
+
+  public Task StartAsync()
+  {
+    _server.Handle((_, frame, _) => Task.FromResult(Respond(frame)));
+    return _server.StartAsync();
+  }
+
+  public ValueTask DisposeAsync() => _server.DisposeAsync();
+
+  private static ServerOptions Prepare(ServerOptions options)
+  {
+    options.Framing = MonitorProtocol.Framing;
+    return options;
+  }
+
+  private Reply Respond(Frame frame)
+  {
+    try
+    {
+      MonitorProtocol.Validate(frame);
+    }
+    catch (FormatException)
+    {
+      // 壊れた要求は実行せず、応答もしない
+      return Reply.None;
+    }
+
+    var data = frame.Payload.Span;
+    var id = (char)data[1];
+    var body = Encoding.ASCII.GetString(data[4..^2].ToArray());
+    var isPowerChange = body is "POWER=1" or "POWER=0";
+    var reply = _refused.TryGetValue(id, out var refused) && refused
+        ? "POWER:NG"
+        : body switch
+        {
+          "POWER?" => IsOn(id) ? "POWER=1" : "POWER=0",
+          _ when isPowerChange => Set(id, body == "POWER=1"),
+          _ => "ERR",
+        };
+
+    var message = MonitorProtocol.Build(id, reply);
+    lock (_gate)
+    {
+      if (isPowerChange && _corruptPowerChange.Remove(id))
+      {
+        message[^2] ^= 0xFF;
+      }
+    }
+
+    return Reply.Raw(message);
+  }
+
+  private string Set(char id, bool on)
+  {
+    _power[id] = on;
+    return "POWER:OK";
+  }
+}
+```
+
+## 9. 機器クラスをテストする
+
+機器クラスは、相手を 2 通りに用意してテストします。
+
+| 相手 | 向いていること |
+|---|---|
+| `DenbunServer` で書いたスタブ(`MonitorStub` など) | 正常な操作、機器の拒否、故障の再現、複数台の登録 |
+| バイト単位で応答を書き込む、簡単な TCP サーバー | 分割、壊れた電文、応答しない、切断、ログインの手順 |
+
+確かめることは、次のとおりです。テストの実例は [tests/Denbun.Samples.Tests](../tests/Denbun.Samples.Tests) にあります。
+
+| 場合 | 確かめること |
+|---|---|
+| 正常 | 期待した値が返る。状態を覚える |
+| 機器が拒否する | `DeviceException`。状態を変えない。同じ接続を使い続ける |
+| 応答が壊れている(BCC、長さ、先頭) | `ProtocolViolation`。状態を変えない。接続を作り直し、次の照会で復旧する |
+| 別のコマンドや、別の機器への応答 | `ProtocolViolation` |
+| 分割と結合 | 1 バイトずつ届いても、まとめて届いても、1 件ずつ切り出す |
+| 応答がない | `ResponseTimeout` / `PossiblySent` |
+| 切断と再接続 | つなぎ直した後、確かめるまで今の値として扱わない |
+| 古い結果 | 後から渡された古い結果で、新しい状態を上書きしない |
+
+期待する電文は、機器クラスの組み立て方を使わずに、仕様から別に計算して書きます。同じ組み立て方を送る側と受ける側の両方で使うと、組み立て方の誤りに気づけません。
+
+<!-- 出典: tests/Denbun.Samples.Tests/MonitorDeviceTests.cs -->
+```csharp
+  [Fact]
+  public void 電文を仕様どおりに組み立てる()
+  {
+    // 組み立て方を誤ったまま送受信の両方で使っても気づけるよう、期待値は仕様から別に計算しておく
+    byte[] expected = [0x01, 0x31, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x57, 0x0D];
+    Assert.Equal(expected, MonitorProtocol.Build('1', "POWER?"));
+  }
+```
+
+スタブも、受け取った電文を確かめます。スタブが壊れた電文を受け入れると、機器クラスの組み立て方の誤りが見えなくなります。
+
+## 付録: 電文の特徴から使うものを選ぶ
+
+| 型 | 電文の特徴 | 使うもの | 章 |
+|---|---|---|---|
+| A 切替器 | 終端の種類が成否を表す。切替にも応答が返る | `Framing.Delimited`、`Parse`、`DeviceException` | 1、2 |
+| B 切替器 | 切替には何も返さない。照会で確かめる | `PrecededBy`、`Until` | 2 |
+| C モニター | 長さが 16 進の文字、チェックサムつき。続けて送るには間隔が要る | `Framing.Custom`、`Request.Raw`、`Classify`、`SendInterval` | 3 |
+| D モニター | 4 バイト目が本文の長さのバイナリ | `Framing.Custom`、`Request.Raw` | 3 |
+| E 指令システム | 先頭 2 バイトが全長。機器の側からも要求が届く | `Framing.Custom`、`Classify`、`OnRequest` | 3、6 |
+| F リモコン送信機 | 関係のない行の後に、ACK 1 バイトだけが届く | `Framing.Delimited`、`Until` | 2 |
+| G 録画機 | 接続すると、終端のないパスワード要求が届く | `InitializeAsync` / `OnInitialize`、`ReceiveUntilAsync` | 4、7 |
+| H 音声機器 | 応答の間に、通知や意味のない断片が混ざる | `Classify`、`OnNotification`、`FrameKind.Ignore`、`Frame.Sequence` | 5 |
+| I カメラ | STX…ETX の後に、チェックサムが 2 バイト付く | `Framing.Custom`、`Request.Raw`、`Classify` | 3 |
+| J 会議端末 | 制御用の 3 バイトと行が混ざる。接続直後にログインする | `Framing.Custom`、`InitializeAsync` / `OnInitialize` | 3、4 |
+
+型 D と I の切り出し方は、README の「長さで区切る電文とバイナリの電文」に例があります。

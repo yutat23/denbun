@@ -83,7 +83,7 @@ await client.RequestAsync(Switch(output: 1, input: 9)); // 切替の応答を確
 int[] routing = await client.RequestAsync(GetRouting);
 ```
 
-機器ごとの電文は、`DenbunClient` を受け取る普通のクラスにまとめると使い回せます。[サンプル](./samples/Denbun.Sample/Switcher.cs)を参照してください。
+機器ごとの電文は、`DenbunClient` を受け取る普通のクラスにまとめると使い回せます。[サンプル](./samples/Denbun.Sample/Switcher.cs)を参照してください。書き方は[機器クラスの書き方](./docs/device-guide.ja.md)で、バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで順に説明しています。
 
 ### 応答のない電文
 
@@ -467,6 +467,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、機器クラスの書き方、結果不明の切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): 長さと BCC を持つバイナリの電文、設定ファイルから読んだ接続先に機器の通信設定を加える書き方、同じ機種の 2 台の登録、状態の保持。`dotnet run --project samples/Denbun.Sample.Monitor` で、機器がなくても動きます。
+- [Denbun.Guide](./samples/Denbun.Guide): [機器クラスの書き方](./docs/device-guide.ja.md)に載せたコード。ログイン、通知、機器からの要求を扱う架空のミキサー。テストは [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests) にあります。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): .NET Framework 4.8 のコンソールアプリ。
 

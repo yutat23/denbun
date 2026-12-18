@@ -85,7 +85,7 @@ await client.RequestAsync(Switch(output: 1, input: 9)); // Checks the response t
 int[] routing = await client.RequestAsync(GetRouting);
 ```
 
-To reuse the messages of a device, put them in an ordinary class that takes a `DenbunClient`. See the [sample](./samples/Denbun.Sample/Switcher.cs).
+To reuse the messages of a device, put them in an ordinary class that takes a `DenbunClient`. See the [sample](./samples/Denbun.Sample/Switcher.cs). A guide to writing such device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
 
 ### Messages without a response
 
@@ -469,6 +469,7 @@ To build your own log or page, subscribe to `Traced` on `DenbunClient` and `Denb
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host, configuration file, device stub, a device class, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): Binary messages with a length and a BCC, adding the settings a device needs to a connection read from the configuration file, registering two devices of the same model, and keeping the device state. Run it without a device using `dotnet run --project samples/Denbun.Sample.Monitor`.
+- [Denbun.Guide](./samples/Denbun.Guide): The code shown in the device class guide (in Japanese): a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): A .NET Framework 4.8 console application.
 
