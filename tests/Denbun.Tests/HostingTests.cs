@@ -391,7 +391,7 @@ public class HostingTests
           var result = await session.ReceiveAsync(token);
           if (result.Text != "OK")
           {
-            throw new DeviceException("断られました。");
+            throw new DeviceException("拒否されました。");
           }
         }));
     using var provider = services.BuildServiceProvider();

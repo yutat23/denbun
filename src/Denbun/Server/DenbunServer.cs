@@ -25,11 +25,11 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private Task _accepting = Task.CompletedTask;
   private long _lastSessionId;
 
-  // 上限で断った接続の警告をまとめるための状態。_gate で守る
+  // 上限で拒否した接続の警告をまとめるための状態。_gate で守る
   private long _refusedSinceWarning;
   private DateTimeOffset? _lastRefusalWarning;
 
-  /// <summary>上限で断った接続の警告を、この間隔に 1 回にまとめる。つなぎ直しを繰り返す端末で、ログをあふれさせない。</summary>
+  /// <summary>上限で拒否した接続の警告を、この間隔に 1 回にまとめる。つなぎ直しを繰り返す端末で、ログをあふれさせない。</summary>
   internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
   private volatile bool _disposed;
 
@@ -284,7 +284,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     }
   }
 
-  /// <summary>上限で接続を断ったことを残す。警告は一定の間隔に 1 回にまとめ、その間に断った数を添える。</summary>
+  /// <summary>上限で接続を拒否したことを残す。警告は一定の間隔に 1 回にまとめ、その間に拒否した数を添える。</summary>
   private void WarnRefused(IPEndPoint remote)
   {
     long refused;
@@ -306,12 +306,12 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
     if (refused == 0)
     {
-      _logger.LogDebug("{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を断りました", Name, _options.MaxConnections, remote);
+      _logger.LogDebug("{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を拒否しました", Name, _options.MaxConnections, remote);
     }
     else
     {
       _logger.LogWarning(
-          "{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を断りました(前回の警告から {Refused} 件。以後 {Interval} 秒間はデバッグログだけに残します)",
+          "{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を拒否しました(前回の警告から {Refused} 件。以後 {Interval} 秒間はデバッグログだけに残します)",
           Name, _options.MaxConnections, remote, refused, RefusalWarningInterval.TotalSeconds);
     }
   }

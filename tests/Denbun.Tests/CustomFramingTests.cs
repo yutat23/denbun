@@ -103,7 +103,7 @@ public class CustomFramingTests
   }
 
   [Fact]
-  public void 空のバイト列は_送る前に断る()
+  public void 空のバイト列は_送る前に拒否する()
   {
     Assert.Throws<ArgumentException>(() => Request.Raw([]));
     Assert.Throws<ArgumentException>(() => Request.Raw([1]).PrecededByRaw([]));

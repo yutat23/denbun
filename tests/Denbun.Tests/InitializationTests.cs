@@ -31,7 +31,7 @@ public class InitializationTests
     var result = await session.ReceiveAsync(cancellationToken);
     if (result.Text != "WELCOME")
     {
-      throw new DeviceException("ログインを断られました。");
+      throw new DeviceException("ログインを拒否されました。");
     }
   }
 
@@ -327,7 +327,7 @@ public class InitializationTests
   }
 
   [Fact]
-  public async Task 機器が断った理由はDeviceExceptionのメッセージだけを残し_操作が待っていても間隔を切り上げない()
+  public async Task 機器が拒否した理由はDeviceExceptionのメッセージだけを残し_操作が待っていても間隔を切り上げない()
   {
     using var device = new FakeDevice();
     var logger = new ListLogger<DenbunClient>();
@@ -356,7 +356,7 @@ public class InitializationTests
     // 3 回目の失敗の後は 400 ms 待つ。切り上げれば 100 ms ほどになる
     Assert.InRange(accepted[3] - accepted[2], TimeSpan.FromMilliseconds(350), TimeSpan.FromSeconds(5));
     Assert.False(request.IsCompleted);
-    Assert.Contains("機器が断りました: 認証に失敗しました。", client.GetSnapshot().LastError, StringComparison.Ordinal);
+    Assert.Contains("機器が拒否しました: 認証に失敗しました。", client.GetSnapshot().LastError, StringComparison.Ordinal);
     Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("認証に失敗しました。", StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("接続しました", StringComparison.Ordinal));
   }
@@ -807,7 +807,7 @@ public class InitializationTests
   }
 
   [Fact]
-  public async Task 型J_ログインを断られたら_操作を送らずにつなぎ直す()
+  public async Task 型J_ログインを拒否されたら_操作を送らずにつなぎ直す()
   {
     using var device = new FakeDevice();
     await using var client = Create(device, MeetingLoginAsync, o => o.Framing = Framing.Custom(MeetingLength));
@@ -820,7 +820,7 @@ public class InitializationTests
       Assert.Equal(string.Empty, await link.ReadToEndAsync());
     }
 
-    Assert.Contains("機器が断りました: ログインを拒否されました。", await WaitForErrorAsync(client, "拒否"));
+    Assert.Contains("機器が拒否しました: ログインを拒否されました。", await WaitForErrorAsync(client, "拒否"));
     Assert.False(request.IsCompleted);
   }
 }

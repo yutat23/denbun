@@ -112,7 +112,7 @@ public sealed class Request
   /// <remarks>
   /// 例外の種類で、その後の動きが変わる。
   /// <list type="bullet">
-  /// <item><see cref="DeviceException"/>: 機器が断った。そのまま呼び出し側に届き、接続は維持される。</item>
+  /// <item><see cref="DeviceException"/>: 機器が拒否した。そのまま呼び出し側に届き、接続は維持される。</item>
   /// <item>それ以外: 応答を解釈できない。呼び出し側には <see cref="DenbunException"/>(<see cref="DenbunFailure.ProtocolViolation"/>)が届き、
   /// 応答の取り違えを次の操作に持ち越さないよう、接続を作り直す。</item>
   /// </list>

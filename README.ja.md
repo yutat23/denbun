@@ -122,7 +122,7 @@ try
 }
 catch (DeviceException ex)
 {
-    // 機器が断った
+    // 機器が拒否した
 }
 catch (DenbunException ex) when (ex.Delivery == DeliveryState.NotSent)
 {
@@ -140,7 +140,7 @@ catch (DenbunException ex)
 | 期限内に応答がそろわない | `DenbunException`(`ResponseTimeout`) | 作り直す |
 | 応答を待つ間に切れた | `DenbunException`(`ConnectionLost`) | つなぎ直す |
 | 呼び出し側がキャンセルした | `DenbunCanceledException`(`OperationCanceledException` の派生) | キャンセルでは切れない |
-| 機器が断った | `Parse` の中で投げた `DeviceException` | そのまま |
+| 機器が拒否した | `Parse` の中で投げた `DeviceException` | そのまま |
 | 応答を解釈できない | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
 - 電文を自動で送り直すことはありません。
@@ -285,7 +285,7 @@ var options = new ClientOptions
         var result = await session.ReceiveAsync(token);        // 結果まで読んでから戻る
         if (result.Text != "OK")
         {
-            throw new DeviceException("パスワードを断られました。");
+            throw new DeviceException("パスワードを拒否されました。");
         }
     },
     InitializationTimeout = TimeSpan.FromSeconds(10),   // 既定値
@@ -294,6 +294,7 @@ var options = new ClientOptions
 
 - 終わるまで、状態は `Connecting` のままです。要求は列で待ちます。
 - `session` でできるのは、`SendAsync`、`SendRawAsync`、`ReceiveAsync`(1 電文)、`ReceiveUntilAsync`(指定した文字列が現れるまで)です。1 つずつ `await` してください。電文は `Classify` を通しません。
+- この中で、同じクライアントの `RequestAsync` などの通常の操作を呼ばないでください。通常の操作はこの処理が終わるのを待つので、期限が切れるまで進みません。
 - **結果まで読んでから戻ってください。** 戻った後に届いたものは通常どおりログに残り、最初の要求の応答に見えることもあります。認証の後に何も返さない機器では、送るだけで戻って構いませんが、認証が通ったかは確かめられません。
 - `ReceiveUntilAsync` に渡す文字列には、プロンプトの末尾の記号や空白も含めてください。一致した文字列より後ろは、次の受信に残ります。
 - 処理の中で自分で書く待ちや読み込みにも、`token` を渡してください。期限が切れても戻らない処理は、つなぎ直した後も残ります。
@@ -355,7 +356,7 @@ var options = new ServerOptions
 };
 ```
 
-- `MaxConnections` に達すると、新しい接続は受け付けてすぐに閉じ、警告ログに残します。使っている接続を追い出すことはありません。警告は 30 秒に 1 回にまとめ、その間に断った数を添えます。
+- `MaxConnections` に達すると、新しい接続は受け付けてすぐに閉じ、警告ログに残します。使っている接続を追い出すことはありません。警告は 30 秒に 1 回にまとめ、その間に拒否した数を添えます。
 - **`MaxConnections` を設定するなら、`ReceiveIdleTimeout` も設定してください。** 端末の電源断などで古い接続が残ると、それが切れるまで端末はつなぎ直せません。
 - `ReceiveIdleTimeout` は、何か受信するたびに数え直します。電文が途中まででも、1 バイト届けば数え直します。端末へ送信しても数え直しません。一定の間隔で何かを送ってくる端末に向いています。
 - 相手が切断した後、既に届いている電文を処理している間のセッションは、`MaxConnections` の数にも `server.Sessions` にも含めません。そのため、古いセッションの `SessionDisconnected` が、つなぎ直した新しいセッションの `SessionConnected` より後に届くことがあります。端末ごとの状態を管理するときは、`Session.Id` で見分けてください。
@@ -433,7 +434,7 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 }
 ```
 
-要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに断りたい場合にだけ `IsConnected` を見てください。
+要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに失敗させたい場合にだけ `IsConnected` を見てください。
 
 ### 監視画面(Web UI)
 

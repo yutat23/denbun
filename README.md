@@ -296,6 +296,7 @@ var options = new ClientOptions
 
 - Until it returns, the state stays `Connecting`. Requests wait in the queue.
 - `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
+- Do not call normal operations such as `RequestAsync` on the same client here. They wait for this step to finish, so they would not proceed until the time limit passes.
 - **Read the result before returning.** What arrives after it returns is logged as usual, and can be mistaken for the response to the first request. For a device that sends nothing after a successful login, you may return right after sending, but you cannot tell whether the login succeeded.
 - Include any trailing symbols and spaces of the prompt in the text passed to `ReceiveUntilAsync`. Whatever follows the match is left for the next receive.
 - Pass `token` to your own waits and reads in the handler as well. A handler that does not return after the timeout keeps running after the reconnect.

@@ -146,7 +146,7 @@ public class TraceTests
   }
 
   [Fact]
-  public async Task 待ちが上限に達して断った要求も_失敗として伝わる()
+  public async Task 待ちが上限に達して拒否した要求も_失敗として伝わる()
   {
     await using var client = new DenbunClient(Create.Options(1, o => o.MaxQueuedOperations = 1));
     var traces = Collect(client);

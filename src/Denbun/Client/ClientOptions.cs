@@ -66,6 +66,10 @@ public sealed class ClientOptions
   /// <remarks>
   /// <para>つなぎ直すたびに繰り返されるので、繰り返してよい処理だけを書く。認証の結果まで受け取ってから戻ること。</para>
   /// <para>
+  /// この中で、同じクライアントの通常の操作(<see cref="DenbunClient.RequestAsync(Request, CancellationToken)"/> など)を呼ばないこと。
+  /// 通常の操作はこの処理が終わるのを待つので、期限が切れるまで進まない。送受信には <see cref="InitializationSession"/> を使う。
+  /// </para>
+  /// <para>
   /// 例外を投げるか、<see cref="InitializationTimeout"/> を過ぎると、接続を作り直す。続けて失敗すると、待ち時間を延ばしていく。
   /// 誤った認証情報を送り続けて機器に締め出されないよう、操作が待っていても、この待ち時間は短縮しない。
   /// </para>

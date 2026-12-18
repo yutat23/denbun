@@ -78,7 +78,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   public ConnectionState State => _monitor.State;
 
   /// <summary>
-  /// 接続しているか。画面表示や、つながっていなければすぐに断りたい場合に使う。
+  /// 接続しているか。画面表示や、つながっていなければすぐに失敗させたい場合に使う。
   /// 送信や要求は自分で接続を待つため、送る前に確かめる必要はない。
   /// </summary>
   public bool IsConnected => State == ConnectionState.Connected;
@@ -181,7 +181,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
   /// <summary>要求を 1 つの操作として実行し、応答を変換して返す。</summary>
-  /// <exception cref="DeviceException">機器が要求を断り、<see cref="Request.Parse"/> の処理がこれを投げた場合。</exception>
+  /// <exception cref="DeviceException">機器が要求を拒否し、<see cref="Request.Parse"/> の処理がこれを投げた場合。</exception>
   public async Task<T> RequestAsync<T>(Request<T> request, CancellationToken cancellationToken = default)
   {
     if (request is null)

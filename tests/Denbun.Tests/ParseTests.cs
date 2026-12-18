@@ -8,7 +8,7 @@ public class ParseTests
 {
   private static readonly Request<int> Number = Request.Create("P").Parse(r => r.Last.Text switch
   {
-    "NG" => throw new DeviceException("断られた"),
+    "NG" => throw new DeviceException("拒否された"),
     var text => int.Parse(text),
   });
 
@@ -144,7 +144,7 @@ public class ParseTests
 
     var results = traces.Where(e => e.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed).ToArray();
     Assert.Equal([TraceKind.Completed, TraceKind.Rejected, TraceKind.Failed], results.Select(e => e.Kind));
-    Assert.Equal("断られた", results[1].Error);
+    Assert.Equal("拒否された", results[1].Error);
     Assert.Equal((null, null), (results[1].Reason, results[1].Delivery));
     Assert.DoesNotContain("???", results[2].Error);
   }
@@ -477,7 +477,7 @@ public class ParseTests
   }
 
   [Fact]
-  public void 非同期の解釈は_要求を作る時点で断る()
+  public void 非同期の解釈は_要求を作る時点で拒否する()
   {
     var request = Request.Create("A");
     Assert.Throws<ArgumentException>(() => request.Parse(async r =>

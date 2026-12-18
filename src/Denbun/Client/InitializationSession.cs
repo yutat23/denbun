@@ -446,7 +446,7 @@ internal static class Initialization
   /// <summary>例外の説明。待っていた文字列などを含み得るため、メッセージは利用側が意図して書く <see cref="DeviceException"/> だけに使う。</summary>
   private static string Describe(Exception exception) => exception switch
   {
-    DeviceException device => $"機器が断りました: {device.Message}",
+    DeviceException device => $"機器が拒否しました: {device.Message}",
     DenbunException { Reason: DenbunFailure.ConnectionLost } => "接続が切れました。",
     DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
     _ => $"{exception.GetType().Name} が投げられました。",

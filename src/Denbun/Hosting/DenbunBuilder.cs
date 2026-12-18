@@ -186,6 +186,10 @@ public sealed class DenbunClientBuilder
   /// <see cref="ClientOptions.InitializeAsync"/> と一緒には設定できない。設定ファイルから登録した後に、<see cref="DenbunBuilder.Client"/> から設定できる。
   /// </para>
   /// <para>サービスを取り出す時間も <see cref="ClientOptions.InitializationTimeout"/> に含む。scoped のサービスが必要なら、この中でスコープを作る。</para>
+  /// <para>
+  /// このクライアントを使う機器クラスを取り出すことはできるが、その通常の操作(<see cref="DenbunClient.RequestAsync(Request, CancellationToken)"/> など)は呼ばないこと。
+  /// 通常の操作はこの処理が終わるのを待つので、期限が切れるまで進まない。接続直後の送受信には <c>session</c> を使う。
+  /// </para>
   /// </remarks>
   /// <exception cref="InvalidOperationException">既に設定されている場合。</exception>
   public DenbunClientBuilder OnInitialize(Func<IServiceProvider, InitializationSession, CancellationToken, Task> initialize)

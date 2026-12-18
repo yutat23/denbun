@@ -179,7 +179,7 @@ public class ClientTests
   }
 
   [Fact]
-  public async Task 機器が断ると_その例外が届き_接続は維持される()
+  public async Task 機器が拒否すると_その例外が届き_接続は維持される()
   {
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port);

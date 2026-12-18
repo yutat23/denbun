@@ -177,7 +177,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  /// <param name="operation">機器が断った操作。</param>
+  /// <param name="operation">機器が拒否した操作。</param>
   /// <param name="exception">呼び出し側に伝えた例外。</param>
   /// <param name="elapsed">送信を始めてからの時間。</param>
   public void Rejected(Operation operation, DeviceException exception, TimeSpan elapsed)

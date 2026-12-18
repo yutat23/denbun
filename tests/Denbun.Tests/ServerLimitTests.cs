@@ -30,7 +30,7 @@ public class ServerLimitTests
   }
 
   [Fact]
-  public async Task 上限に達すると新しい接続を断り_使っている接続は残す()
+  public async Task 上限に達すると新しい接続を拒否し_使っている接続は残す()
   {
     var logger = new ListLogger<DenbunServer>();
     await using var server = CreateServer(o => o.MaxConnections = 1, logger);
@@ -44,10 +44,10 @@ public class ServerLimitTests
       Assert.Equal(string.Empty, await second.ReadToEndAsync());
     }
 
-    // 断った接続を先に閉じてから、ログを書く
+    // 拒否した接続を先に閉じてから、ログを書く
     await Wait.UntilAsync(
         () => logger.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("上限の 1", StringComparison.Ordinal)),
-        "断った警告");
+        "拒否した警告");
     await first.WriteAsync("B\r");
     Assert.Equal("ACK B", await first.ReadAsync());
     Assert.Single(server.Sessions);
@@ -173,7 +173,7 @@ public class ServerLimitTests
   }
 
   [Fact]
-  public async Task 断るたびの警告はまとめ_ログをあふれさせない()
+  public async Task 拒否するたびの警告はまとめ_ログをあふれさせない()
   {
     var logger = new ListLogger<DenbunServer>();
     await using var server = CreateServer(o => o.MaxConnections = 1, logger);
@@ -188,8 +188,8 @@ public class ServerLimitTests
       await refused.ReadToEndAsync();
     }
 
-    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("接続を断りました", StringComparison.Ordinal)) == 5, "断った記録");
-    Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("接続を断りました", StringComparison.Ordinal));
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("接続を拒否しました", StringComparison.Ordinal)) == 5, "拒否した記録");
+    Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("接続を拒否しました", StringComparison.Ordinal));
   }
 
   [Fact]

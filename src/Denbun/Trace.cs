@@ -23,7 +23,7 @@ public enum TraceKind
   /// <summary>クライアントの操作が成功した。</summary>
   Completed,
 
-  /// <summary>機器が要求を断った。<see cref="DeviceException"/> が呼び出し側に届いた。</summary>
+  /// <summary>機器が要求を拒否した。<see cref="DeviceException"/> が呼び出し側に届いた。</summary>
   Rejected,
 
   /// <summary>クライアントの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>
