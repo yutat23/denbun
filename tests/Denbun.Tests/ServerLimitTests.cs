@@ -62,8 +62,14 @@ public class ServerLimitTests
       o.MaxConnections = 1;
       o.DisconnectGracePeriod = TimeSpan.FromMinutes(1);
     });
+    var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     server.Handle(async (_, frame, ct) =>
     {
+      if (frame.Text == "SLOW")
+      {
+        slowStarted.TrySetResult();
+      }
+
       await release.WaitAsync(ct);
       return Reply.Text("ACK " + frame.Text);
     });
@@ -71,6 +77,9 @@ public class ServerLimitTests
     using (var first = await ConnectAsync(server))
     {
       await first.WriteAsync("SLOW\r");
+
+      // 前の接続が登録され、処理が始まってから切断する
+      await slowStarted.Task.WaitAsync(Wait.Limit);
     }
 
     // 前の接続は、処理の猶予の間も残っている。それでも、新しい接続は数に入れずに受け付ける
