@@ -188,9 +188,11 @@ public class DeviceRequestTests
     using var device = new FakeDevice();
     await using var client = Start(device, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300));
     using var release = new ManualResetEventSlim();
+    using var registered = new ManualResetEventSlim();
     client.OnRequest((_, ct) =>
     {
       ct.Register(() => release.Wait(Wait.Limit));
+      registered.Set();
       return Task.FromResult(Reply.None);
     });
     client.Start();
@@ -200,6 +202,9 @@ public class DeviceRequestTests
     Assert.Equal("A", await link.ReadAsync());
     await link.WriteAsync("REQ\r");
 
+    // 期限切れより先に登録されていなければ、確かめたいことが起きない
+    Assert.True(registered.Wait(Wait.Limit));
+    Assert.False(request.IsCompleted);
     Assert.Equal(DenbunFailure.ResponseTimeout, (await Create.FailureAsync(request).WaitAsync(TimeSpan.FromSeconds(10))).Reason);
     using var fresh = await device.AcceptAsync().WaitAsync(TimeSpan.FromSeconds(10));
     release.Set();
