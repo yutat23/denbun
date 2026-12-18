@@ -246,7 +246,7 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
 
-`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
+`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. While disconnected it does not query; after each reconnection it queries without waiting for the interval. The interval is counted from the end of the previous run. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
 
 The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
 
