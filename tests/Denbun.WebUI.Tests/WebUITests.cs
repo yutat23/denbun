@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Denbun.Tests;
 
@@ -139,6 +141,26 @@ public class WebUITests
     }
 
     Assert.DoesNotContain(texts, static t => t.Contains("HIDDEN") || t.Contains("terminator"));
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 画面からの送信は_送信元と送信先と結果を残し_内容は記録する設定のときだけ残す(bool record)
+  {
+    await using var site = await Site.StartAsync(o => (o.AllowSend, o.RecordMessages) = (true, record));
+    using var http = site.CreateHttp();
+
+    using var sent = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SECRETCMD" });
+    using var failed = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT" });
+
+    var logs = site.Logs.Messages;
+    Assert.Contains(logs, m => m.Contains("127.0.0.1", StringComparison.Ordinal) && m.Contains(site.Client.Name, StringComparison.Ordinal)
+        && m.Contains("成功しました", StringComparison.Ordinal));
+    Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains(record ? "応答" : "ResponseTimeout", StringComparison.Ordinal));
+    Assert.Equal(record, logs.Any(m => m.Contains("SECRETCMD", StringComparison.Ordinal)));
+    Assert.Equal(record, logs.Any(m => m.Contains("SILENT", StringComparison.Ordinal)));
+    Assert.Equal(!record, logs.Any(m => m.Contains("9 文字", StringComparison.Ordinal)));
   }
 
   [Theory]
@@ -375,11 +397,13 @@ public class WebUITests
     {
       var options = new WebUIOptions { Port = 0 };
       configure?.Invoke(options);
-      UI = new DenbunWebUI(options);
+      UI = new DenbunWebUI(options, Logs);
       _device = CreateDevice(_received);
     }
 
     public DenbunWebUI UI { get; }
+
+    public LogCollector Logs { get; } = new();
 
     public DenbunClient Client { get; private set; } = null!;
 
@@ -455,5 +479,29 @@ public class WebUITests
       reader.Dispose();
       response.Dispose();
     }
+  }
+}
+
+internal sealed class LogCollector : ILoggerFactory, ILogger
+{
+  private readonly ConcurrentQueue<string> _messages = new();
+
+  public string[] Messages => [.. _messages];
+
+  public ILogger CreateLogger(string categoryName) => this;
+
+  public void AddProvider(ILoggerProvider provider)
+  {
+  }
+
+  public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+  public bool IsEnabled(LogLevel logLevel) => true;
+
+  public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+      => _messages.Enqueue(formatter(state, exception));
+
+  public void Dispose()
+  {
   }
 }

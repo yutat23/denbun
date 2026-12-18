@@ -457,6 +457,21 @@ By default only the local machine can open the page, and sending from the page i
 
 To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete.
 
+### What logs and the monitoring page keep
+
+If messages carry passwords or personal information, check where each kind of output ends up.
+
+| Output | What it keeps | How to keep message content out |
+|---|---|---|
+| Message logs (client and server) | Message content, at Information when `LogMessages` is `true`, otherwise at Debug | Set `LogMessages` to `false` and log at Information or above |
+| Warnings and errors for uninterpretable replies, unterminated received data, and device requests that could not be handled | The received content, regardless of `LogMessages`, so it can be compared with the specification | Not configurable. Restrict where logs are stored and who can read them |
+| Exceptions | `DenbunException.Message` never contains received data. `InnerException` and `ToString()` may | Restrict storage if you log whole exceptions |
+| `DeviceException` messages | The text you write in `Parse`. It reaches the caller and the monitoring page | Do not put received data in it |
+| Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. Only `DeviceException` keeps its message | Nothing to do |
+| `Traced` events | Message content | Up to the subscriber |
+| Monitoring page history | Message content | Set `RecordMessages` to `false`. Only time, length and kind of result are kept, and `DeviceException` messages are dropped |
+| Log of sends from the monitoring page | Sender, target and result, plus the content when `RecordMessages` is `true` | Set `RecordMessages` to `false`. The length is logged instead of the content |
+
 ## Notes
 
 - **Encodings**: Get Shift_JIS and others with `DenbunEncoding.Get("shift_jis")`. Encodings that are not ASCII-compatible, such as UTF-16, are not supported.

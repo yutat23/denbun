@@ -455,6 +455,21 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、すぐに返し、その中で送信や停止の完了を待たないでください。
 
+### ログと監視画面に残る内容
+
+電文にパスワードや個人の情報が入る機器では、どこに何が残るかを確かめてください。
+
+| 出力先 | 残るもの | 内容を残さないようにするには |
+|---|---|---|
+| 送受信の電文のログ(クライアントとサーバー) | 電文の内容。`LogMessages` が `true` なら Information、`false` なら Debug | `LogMessages` を `false` にし、ログの出力レベルを Information 以上にする |
+| 解釈できない応答、終端のない受信データ、処理できなかった機器の要求の警告・エラーログ | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残す | 設定では消せない。ログの保管先と閲覧できる人を限る |
+| 例外 | `DenbunException.Message` には受信内容が入らない。`InnerException` と `ToString()` には入ることがある | ログに例外を丸ごと書く場合は、保管先を限る |
+| `DeviceException` のメッセージ | `Parse` の中で書いた文。呼び出し側と監視画面に届く | 受信内容を入れない |
+| 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` だけはメッセージも残す | 何もしなくてよい |
+| `Traced` イベント | 電文の内容 | 受け取る側で扱いを決める |
+| 監視画面の記録 | 電文の内容 | `RecordMessages` を `false` にする。時刻、長さ、結果の種類だけを残し、`DeviceException` のメッセージも残さない |
+| 監視画面からの送信のログ | 送信元、送信先、結果。`RecordMessages` が `true` なら内容も | `RecordMessages` を `false` にする。内容の代わりに長さを残す |
+
 ## 注意
 
 - **文字コード**: Shift_JIS などは `DenbunEncoding.Get("shift_jis")` で取得できます。UTF-16 など、ASCII と互換のない文字コードは使えません。

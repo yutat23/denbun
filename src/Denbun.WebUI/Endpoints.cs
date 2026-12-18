@@ -208,9 +208,20 @@ internal static class Endpoints
       return;
     }
 
-    ui.Logger.LogInformation(
-        "監視画面({RemoteAddress})から {Name} へ送信します: {Message}",
-        context.Connection.RemoteIpAddress, client.Name, JsonSerializer.Serialize(message));
+    // 誰がどこへ送ったかは、監査のために必ず残す。内容は、記録する設定のときだけ残す
+    var remote = context.Connection.RemoteIpAddress;
+    var record = ui.Options.RecordMessages;
+    if (record)
+    {
+      ui.Logger.LogInformation(
+          "監視画面({RemoteAddress})から {Name} へ送信します: {Message}", remote, client.Name, JsonSerializer.Serialize(message));
+    }
+    else
+    {
+      ui.Logger.LogInformation(
+          "監視画面({RemoteAddress})から {Name} へ {Length} 文字の電文を送信します(内容は記録しない設定です)", remote, client.Name, message.Length);
+    }
+
     try
     {
       if (request.NoResponse)
@@ -222,16 +233,23 @@ internal static class Endpoints
         await client.RequestAsync(message, context.RequestAborted).ConfigureAwait(false);
       }
 
+      ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} への送信が成功しました", remote, client.Name);
       await WriteAsync(StatusCodes.Status200OK, null).ConfigureAwait(false);
     }
     catch (Exception ex) when (ex is DenbunException or ArgumentException)
     {
+      // 電文の誤りのメッセージには、送ろうとした内容が入ることがある
+      ui.Logger.LogWarning(
+          "監視画面({RemoteAddress})から {Name} への送信が失敗しました: {Error}",
+          remote, client.Name, record ? ex.Message : ex is DenbunException denbun ? denbun.Reason.ToString() : "電文の誤り");
+
       // 電文の誤りと通信の失敗は、画面の操作としては正常な結果
       await WriteAsync(StatusCodes.Status200OK, ex.Message).ConfigureAwait(false);
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
     {
       // 画面が閉じられた
+      ui.Logger.LogInformation("監視画面({RemoteAddress})が閉じられたため、{Name} への送信の結果を待つのをやめました", remote, client.Name);
     }
 
     Task WriteAsync(int status, string? error)
