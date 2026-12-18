@@ -34,6 +34,9 @@ internal sealed class Wire : IDisposable
     return available > 0 ? _socket.Receive(buffer, 0, Math.Min(available, buffer.Length), SocketFlags.None) : 0;
   }
 
+  /// <summary>届いているデータがないのに読み取れる状態か。相手が閉じたか、接続に誤りがある。待たない。</summary>
+  public bool IsClosedByPeer() => _socket.Available == 0 && _socket.Poll(0, SelectMode.SelectRead);
+
   public async Task WriteAsync(byte[] data)
       => await _stream.WriteAsync(data, 0, data.Length, CancellationToken.None).ConfigureAwait(false);
 

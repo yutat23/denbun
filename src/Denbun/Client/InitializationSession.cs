@@ -31,8 +31,8 @@ public sealed class InitializationSession
   private string? _stepName;
   private bool _stepFailed;
 
-  // 送受信が失敗した場所。失敗した接続は、処理が例外を捕まえて戻っても使わない
-  private string? _brokenAt;
+  // この接続を使わない理由。送受信が失敗した接続は、処理が例外を捕まえて戻っても使わない
+  private string? _brokenReason;
 
   internal InitializationSession(Wire wire, Framing framing, ClientMonitor monitor)
   {
@@ -45,8 +45,8 @@ public sealed class InitializationSession
   /// <summary>この接続で、通常の受信にもそのまま使う切り出しの状態。</summary>
   internal FrameDecoder Decoder { get; }
 
-  /// <summary>送受信が失敗した場所。失敗していなければ null。</summary>
-  internal string? BrokenAt => Volatile.Read(ref _brokenAt);
+  /// <summary>この接続を使わない理由。秘密を含まない。使えるなら null。</summary>
+  internal string? BrokenReason => Volatile.Read(ref _brokenReason);
 
   /// <summary>送受信を 1 回でもしたか。</summary>
   internal bool HasExchanged => Volatile.Read(ref _step) > 0;
@@ -133,16 +133,22 @@ public sealed class InitializationSession
         var count = _wire.ReadAvailable(_buffer);
         if (count == 0)
         {
+          // 相手が既に閉じていれば、成功として通知し、最初の操作を送る前に分かる
+          if (_wire.IsClosedByPeer())
+          {
+            MarkBroken("処理が戻った時点で、相手が接続を閉じていました。");
+          }
+
           break;
         }
 
         _monitor.InitializationTransfer("受信", count);
         Decoder.Append(_buffer, count);
         collected += count;
-        if (collected >= MaxCollectedBytes)
+        if (collected > MaxCollectedBytes)
         {
           // 残りを通常の受信に回すと、初期化中の内容が現れる。この接続は使わない
-          MarkBroken("処理が戻った時点で届いていたデータが多すぎました");
+          MarkBroken($"処理が戻った時点で、{MaxCollectedBytes / 1024 / 1024} MiB を超えるデータが届いていました。");
           break;
         }
       }
@@ -150,7 +156,7 @@ public sealed class InitializationSession
     catch (Exception ex) when (ex is ObjectDisposedException or SocketException)
     {
       // 回収できなかった分を通常の受信に回さない
-      MarkBroken("処理が戻った後の受信");
+      MarkBroken("処理が戻った時点で届いていたデータを、受け取れませんでした。");
     }
 
     return false;
@@ -226,15 +232,15 @@ public sealed class InitializationSession
   private bool Break()
   {
     Volatile.Write(ref _stepFailed, true);
-    MarkBroken(DescribePosition(isFailure: true));
+    MarkBroken($"{DescribePosition(isFailure: true)}で送受信に失敗した後に、処理が戻りました。失敗した接続は使いません。");
     return false;
   }
 
   /// <summary>この接続を使わないと決め、閉じる。</summary>
-  /// <param name="position">失敗した場所。最初の 1 つだけを残す。</param>
-  private void MarkBroken(string position)
+  /// <param name="reason">理由。最初の 1 つだけを残す。</param>
+  private void MarkBroken(string reason)
   {
-    Interlocked.CompareExchange(ref _brokenAt, position, null);
+    Interlocked.CompareExchange(ref _brokenReason, reason, null);
     _wire.Dispose();
   }
 
@@ -402,9 +408,9 @@ internal static class Initialization
       return new Failure($"{position}で、送受信が終わる前に処理が戻りました。await を忘れていないか確認してください。");
     }
 
-    if (session.BrokenAt is { } brokenAt)
+    if (session.BrokenReason is { } reason)
     {
-      return new Failure($"{brokenAt}で送受信に失敗した後に、処理が戻りました。失敗した接続は使いません。");
+      return new Failure(reason);
     }
 
     return new State(session.Decoder, session.Decoder.Buffered, session.HasExchanged);

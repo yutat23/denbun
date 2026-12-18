@@ -209,9 +209,12 @@ public class InvariantTests
   public async Task 接続できないまま期限が切れると_接続に失敗した理由が分かる()
   {
     var logger = new ListLogger<DenbunClient>();
-    var device = new FakeDevice();
-    device.Dispose();
-    await using var client = Create.Started(device.Port, logger: logger);
+
+    // 待ち受けずにポートを押さえる。閉じたポートは、並行して動く他のテストが使うことがある
+    using var holder = new System.Net.Sockets.Socket(
+        System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+    holder.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+    await using var client = Create.Started(((System.Net.IPEndPoint)holder.LocalEndPoint!).Port, logger: logger);
     await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("接続できません")), "接続の失敗");
 
     var failure = await Create.FailureAsync(client.RequestAsync(Request.Create("B").WithQueueTimeout(Short)));

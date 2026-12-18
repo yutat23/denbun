@@ -631,6 +631,38 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 戻る前に相手が閉じていたら_成功にせず_待っている操作も送らない()
+  {
+    using var device = new FakeDevice();
+    using var closed = new SemaphoreSlim(0);
+    var calls = 0;
+    await using var client = Create(device, async (s, ct) =>
+    {
+      Assert.Equal("OK", (await s.ReceiveAsync(ct)).Text);
+      if (Interlocked.Increment(ref calls) == 1)
+      {
+        await closed.WaitAsync(ct);
+      }
+    });
+    client.Start();
+    var request = client.SendAsync("A");
+    using (var first = await device.AcceptAsync())
+    {
+      await first.WriteAsync("OK\r");
+    }
+
+    await Task.Delay(100);
+    closed.Release();
+    Assert.Contains("相手が接続を閉じていました", await WaitForErrorAsync(client, "閉じていました"));
+
+    // 閉じた接続には送らず、つなぎ直した接続で送る
+    using var second = await device.AcceptAsync();
+    await second.WriteAsync("OK\r");
+    Assert.Equal("A", await second.ReadAsync());
+    await request.WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
   public async Task 戻る前に電文の上限を超えるほど届いても_通常の受信に流さない()
   {
     using var device = new FakeDevice();
