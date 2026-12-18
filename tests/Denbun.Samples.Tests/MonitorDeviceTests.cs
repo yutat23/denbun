@@ -293,11 +293,11 @@ public sealed class MonitorDeviceTests
     using var client = Started(1);
     var monitor = new MonitorDevice(client, '1');
 
-    monitor.Remember(new PowerState(On: true, Sequence: 10));
-    monitor.Remember(new PowerState(On: false, Sequence: 5));
+    monitor.Remember(new PowerState(on: true, sequence: 10));
+    monitor.Remember(new PowerState(on: false, sequence: 5));
     Assert.True(monitor.LastKnownPower);
 
-    monitor.Remember(new PowerState(On: false, Sequence: 11));
+    monitor.Remember(new PowerState(on: false, sequence: 11));
     Assert.False(monitor.LastKnownPower);
   }
 

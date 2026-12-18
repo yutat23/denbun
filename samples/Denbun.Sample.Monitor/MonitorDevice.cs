@@ -87,6 +87,11 @@ internal sealed class MonitorDevice(DenbunClient client, char id)
 }
 
 /// <summary>電源の状態と、それを確かめた応答の受信順。</summary>
-/// <param name="On">電源が入っていれば true。</param>
-/// <param name="Sequence">応答の <see cref="Frame.Sequence"/>。</param>
-internal readonly record struct PowerState(bool On, long Sequence);
+/// <param name="on">電源が入っていれば true。</param>
+/// <param name="sequence">応答の <see cref="Frame.Sequence"/>。</param>
+internal readonly struct PowerState(bool on, long sequence)
+{
+  public bool On { get; } = on;
+
+  public long Sequence { get; } = sequence;
+}

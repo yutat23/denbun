@@ -12,4 +12,12 @@
     <ProjectReference Include="../../src/Denbun/Denbun.csproj" />
   </ItemGroup>
 
+  <!-- 実行できるサンプルの機器クラスも、netstandard2.0 でコンパイルできることを確かめる -->
+  <ItemGroup>
+    <Compile Include="../Denbun.Sample/Switcher.cs" Link="Samples/Switcher.cs" />
+    <Compile Include="../Denbun.Sample.Monitor/MonitorProtocol.cs" Link="Samples/MonitorProtocol.cs" />
+    <Compile Include="../Denbun.Sample.Monitor/MonitorDevice.cs" Link="Samples/MonitorDevice.cs" />
+    <Compile Include="../Denbun.Sample.Monitor/MonitorRegistration.cs" Link="Samples/MonitorRegistration.cs" />
+  </ItemGroup>
+
 </Project>

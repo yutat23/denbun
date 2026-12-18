@@ -43,7 +43,7 @@ internal static class MonitorProtocol
   /// <param name="body">本文。ASCII の表示できる文字で、255 文字まで。</param>
   public static byte[] Build(char id, string body)
   {
-    if (!char.IsAsciiLetterOrDigit(id))
+    if (!(id is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
     {
       throw new ArgumentException($"機器ID は英数字 1 文字です: {id}", nameof(id));
     }
@@ -57,8 +57,8 @@ internal static class MonitorProtocol
     var data = new byte[body.Length + Overhead];
     data[0] = Soh;
     Encoding.ASCII.GetBytes($"{id}{body.Length:X2}{body}", 0, body.Length + 3, data, 1);
-    data[^2] = Bcc(data.AsSpan(1, body.Length + 3));
-    data[^1] = Cr;
+    data[data.Length - 2] = Bcc(data.AsSpan(1, body.Length + 3));
+    data[data.Length - 1] = Cr;
     return data;
   }
 
@@ -77,12 +77,12 @@ internal static class MonitorProtocol
   public static void Validate(Frame frame)
   {
     var data = frame.Payload.Span;
-    if (data[^1] != Cr)
+    if (data[data.Length - 1] != Cr)
     {
       throw new FormatException("電文の最後が CR ではありません。");
     }
 
-    if (Bcc(data[1..^2]) != data[^2])
+    if (Bcc(data.Slice(1, data.Length - 3)) != data[data.Length - 2])
     {
       throw new FormatException("BCC が一致しません。");
     }
@@ -97,7 +97,7 @@ internal static class MonitorProtocol
       throw new FormatException($"機器ID {id} への応答ではありません。");
     }
 
-    return Encoding.ASCII.GetString(data[4..^2].ToArray());
+    return Encoding.ASCII.GetString(data.Slice(4, data.Length - 6).ToArray());
   }
 
   private static byte Bcc(ReadOnlySpan<byte> data)
