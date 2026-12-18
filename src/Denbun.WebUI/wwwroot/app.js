@@ -140,7 +140,7 @@ const answerOf = (item) => item.received.some((e) => e.hex == null || e.truncate
 
 /**
  * 定期照会を見分けるための値。送る予定の電文数と、送ったバイト列を書き込みごとに比べる。表示の文字列は、文字にできないバイトや終端の違いを表さない。
- * 内容を記録していない場合、長くて一部を省いた場合、書き込みの記録が欠けている場合は、確実に見分けられないので null。
+ * 内容を記録していない場合、長くて一部を省いた場合、書き込みの記録が欠けている場合は、同じ照会か見分けられないので null。
  */
 function pollQuestion(item) {
   const { sent } = item;
@@ -611,7 +611,7 @@ function renderSend() {
 async function send(event) {
   event.preventDefault();
   if (ui.sendButton.disabled) return;
-  // 送り始めた時点の設定で最後まで送る。途中で送信先、応答を待つか、合言葉を変えても、残りの行の送り方は変えない。
+  // 送り始めた時点の設定で最後まで送る。途中で送信先や合言葉、応答を待つかどうかを変えても、残りの行の送り方は変えない。
   // アプリが再起動したら、番号が別の機器を指すかもしれないので、アプリ側で断られる
   const plan = {
     destination: { instance, target: selected },
@@ -799,7 +799,7 @@ function connect() {
   source.onopen = renderOffline;
   source.onerror = () => {
     renderOffline();
-    // 中継サーバーのエラーなどで、ブラウザが再接続をやめた場合
+    // 中継サーバーのエラーなどで、ブラウザがつなぎ直すのをやめた場合
     if (source.readyState === EventSource.CLOSED) {
       if (lastMessageAt === null) ui.appSummary.textContent = 'アプリにつながりません';
       setTimeout(connect, 3000);

@@ -461,7 +461,7 @@ public class ParseTests
     o.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
   });
 
-  /// <summary>接続を受け付けるたびに <paramref name="use"/> を行い、受け付けた間隔を返す。</summary>
+  /// <summary>接続を受け付けるたびに <paramref name="use"/> を呼び、受け付けた間隔を返す。</summary>
   private static async Task<TimeSpan[]> MeasureGapsAsync(FakeDevice device, int count, Func<FakeDevice.Link, Task> use)
   {
     var accepted = new List<TimeSpan>();

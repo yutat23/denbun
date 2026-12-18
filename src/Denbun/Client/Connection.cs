@@ -28,16 +28,16 @@ internal sealed class ConnectionResult(CloseReason reason)
   /// </summary>
   public bool IsFaulty { get; init; }
 
-  /// <summary>その原因になった操作。どの操作のせいでもなければ null。</summary>
+  /// <summary>期限切れや解釈できない受信データの原因になった操作。どの操作のせいでもなければ null。</summary>
   public OperationSignature? Culprit { get; init; }
 
-  /// <summary>前の接続でその原因になった操作と同じものが、この接続ではしばらく成功していたか。</summary>
+  /// <summary>前の接続で <see cref="Culprit"/> になった操作と同じものが、この接続ではしばらく成功していたか。</summary>
   public bool HasRecovered { get; init; }
 }
 
 /// <summary>
 /// 確立した TCP 接続 1 本。つながっている間は使い続け、切れたら捨てる。
-/// 受信途中のデータも応答待ちもここが所有するので、次の接続には何も残らない。
+/// 受信途中のデータも応答待ちもこの接続が持つので、次の接続には何も残らない。
 /// </summary>
 internal sealed class Connection
 {
@@ -50,7 +50,7 @@ internal sealed class Connection
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
 
-  // 接続直後の処理の間に届き、まだ電文として切り出していないバイト数。これを含む電文は、内容を残さずに捨てる
+  // 接続直後の処理の間に届き、まだ電文として切り出していないバイト数。このバイトを含む電文は、内容を残さずに捨てる
   private int _hiddenBytes;
   private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
@@ -62,7 +62,7 @@ internal sealed class Connection
   private readonly CancellationTokenSource _handlerClosing = new();
   private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-  // 書き込みは全てここを通し、1 つずつ行う。操作の電文の間に、要求への返信が入らない
+  // すべてここを通して 1 つずつ書き込む。操作の電文の間に、要求への返信が入らない
   private readonly SemaphoreSlim _writing = new(1, 1);
 
   // 機器からの要求と、受信した時点で設定されていた処理。届いた順に 1 件ずつ処理する
@@ -151,7 +151,7 @@ internal sealed class Connection
   {
     while (await _queue.WaitForOperationAsync(_closing.Token).ConfigureAwait(false))
     {
-      // 間隔を待ち終えてから、列の先頭を取り出す。待っている間の取り下げは、送っていないことになる
+      // 間隔を待ち終えてから列の先頭を取り出す。待っている間に取り下げた操作は、送っていない扱いになる
       if (!await AcquireWriterAsync().ConfigureAwait(false))
       {
         return;
@@ -228,8 +228,8 @@ internal sealed class Connection
       => _lastActivity is { } last ? last + _options.SendInterval - _age.Elapsed : TimeSpan.Zero;
 
   /// <summary>
-  /// 間隔を空けて、書き込みを始める。最後の確認と書き始めを、応答の受信と同じロックの中で行うので、
-  /// 確認した後に届いた応答で、間隔が足りなくなることはない。
+  /// 間隔を空けて書き込みを始める。応答の受信と同じロックの中で間隔を確かめて書き始めるので、
+  /// 確認後に届いた応答で間隔が足りなくなることはない。
   /// </summary>
   /// <param name="data">書き込むバイト列。</param>
   /// <param name="exchange">操作の電文なら、その操作。待っている間は応答の期限を止める。</param>
@@ -295,7 +295,7 @@ internal sealed class Connection
         }
         else
         {
-          // 最初の送信の記録は、待ち行列のロックを抜けた ExecuteAsync で行う
+          // 最初の送信の記録は、待ち行列のロックを抜けた ExecuteAsync で残す
           await exchange.Logged.Task.ConfigureAwait(false);
           write = await StartWriteAsync(parts[i], exchange, isLast).ConfigureAwait(false);
           _monitor.Sending(exchange.Operation, i);
@@ -323,8 +323,8 @@ internal sealed class Connection
   }
 
   /// <summary>
-  /// 操作をこの接続に割り当てて、書き込みを始める。接続を閉じるのと同じロックの中で行うので、
-  /// 閉じた接続に書き込むことも、書き込んでいない操作を「届いたかもしれない」と報告することもない。
+  /// 操作をこの接続に割り当てて書き込みを始める。接続を閉じるのと同じロックの中なので、
+  /// 閉じた接続に書き込むことも、書き込んでいない操作を「届いた可能性がある」と報告することもない。
   /// 書き込みの完了より先に応答が届くことがあるため、書く前に受け付けを始める。
   /// </summary>
   private StartResult TryStart(Operation operation)
@@ -406,7 +406,7 @@ internal sealed class Connection
   }
 
   /// <summary>
-  /// 応答を解釈して結果を決める。次の操作を始める前に行い、解釈できなければ接続を閉じる。
+  /// 次の操作を始める前に応答を解釈して結果を決める。解釈できなければ接続を閉じる。
   /// 応答の対応がずれていた場合に、ずれたまま次へ進まないため。
   /// </summary>
   private void Finish(Exchange exchange, Response response)
@@ -534,8 +534,8 @@ internal sealed class Connection
         }
 
         // まとめて届いた電文は、届いた時点の操作だけに対応させる。
-        // 処理している間に次の操作が始まっても、その応答にはしない
-        // 最後の電文を書き始めたかも、ここで決める。後から読むと、その前に届いた電文で操作が終わることがある
+        // 処理している間に次の操作が始まっても、次の操作の応答にはしない
+        // 最後の電文を書き始めたかも、ここで決める。後から読むと、書き始める前に届いた電文で操作が終わることがある
         bool canComplete;
         Task logged;
         lock (_gate)
@@ -613,7 +613,7 @@ internal sealed class Connection
       return true;
     }
 
-    // 初期化中のバイトは先頭にあるので、それを使い切るまでの電文が対象になる。
+    // 接続直後の処理の間に届いたバイトは先頭にあるので、その分を使い切るまでの電文を捨てる。
     // 電文の前で読み捨てた分(長い終端の続きなど)は先に数える。同じ読み取りに続く応答まで捨てないため
     var before = _decoder.Buffered;
     var isSkipped = _decoder.SkipLeading();
@@ -672,7 +672,7 @@ internal sealed class Connection
 
     var isResponse = kind == FrameKind.Response && exchange is { Operation.ExpectsResponse: true, IsAnswered: false };
 
-    // 先に送った電文への応答だけで、最後の電文の応答を待たずに終わらないようにする
+    // 先に送った電文への応答だけでは操作を終わらせず、最後の電文の応答を待つ
     var isLast = isResponse
         && canComplete
         && (exchange!.Operation.IsComplete is not { } isComplete || Invoke(isComplete, frame, nameof(Request.Until), exchange));
@@ -704,7 +704,7 @@ internal sealed class Connection
 
     if (kind == FrameKind.Request)
     {
-      // 処理は受信した時点で決める。停止して別の処理を設定し直した後に、前の接続の要求が新しい処理へ渡らないようにする
+      // 処理は受信した時点で決める。停止して別の処理を設定し直した後に、前の接続の要求が新しい処理へ渡るのを防ぐ
       if (_getRequestHandler() is not { } handler)
       {
         _monitor.RequestNotHandled(frame);
@@ -970,7 +970,7 @@ internal sealed class Connection
 
     public TimeSpan Elapsed => Stopwatch.Elapsed;
 
-    /// <summary>送信を始めてからの時間から、電文の間で間隔として待った時間を除いたもの。期限と比べる。待っている間は進まない。</summary>
+    /// <summary>送信を始めてから過ぎた時間のうち、電文の間で間隔として待った時間を除いたもの。期限と比べる。待っている間は進まない。</summary>
     public TimeSpan ActiveTime
     {
       get

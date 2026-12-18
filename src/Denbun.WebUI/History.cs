@@ -117,7 +117,7 @@ internal sealed class History(int capacity)
 
   /// <summary>
   /// 指定した番号より後の記録を、古い順に返す。
-  /// その中に既に捨てた記録があれば、続きとしてはつながらないので、残っている全てを返して HasGap を true にする。
+  /// 指定した番号より後に既に捨てた記録があれば、続きとしてはつながらないので、残っているすべてを返して HasGap を true にする。
   /// </summary>
   public (Entry[] Entries, long LastSeq, bool HasGap) GetAfter(long seq)
   {

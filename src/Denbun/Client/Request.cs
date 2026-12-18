@@ -16,7 +16,7 @@ internal sealed class OutgoingMessage
   public static OutgoingMessage FromText(string text) => new(text, null);
 
   /// <summary>呼び出し側が後から配列を書き換えても影響しないよう、写しを持つ。</summary>
-  /// <exception cref="ArgumentException">空の場合。何も届かないのに、届いた可能性ありと報告することになるため。</exception>
+  /// <exception cref="ArgumentException">空の場合。何も届かないのに、届いた可能性があると報告してしまうため。</exception>
   public static OutgoingMessage FromData(byte[] data) => new(null, CopyNonEmpty(data, nameof(data)));
 
   public static byte[] CopyNonEmpty(byte[] data, string parameterName)
@@ -68,7 +68,7 @@ public sealed class Request
       => new(OutgoingMessage.FromData(data ?? throw new ArgumentNullException(nameof(data))));
 
   /// <summary>
-  /// 条件を満たす電文が届くまで受け取る。複数行の応答や、先行する電文が異常時だけ応答する機器で使う。
+  /// 条件を満たす電文が届くまで受け取る。複数行の応答や、先に送った電文の異常時だけ応答が返る機器で使う。
   /// </summary>
   /// <param name="isComplete">最後の応答なら true を返す。受信処理の中で呼ばれるため、すぐに返すこと。</param>
   public Request Until(Func<Frame, bool> isComplete)
@@ -116,13 +116,13 @@ public sealed class Request
   /// <item>それ以外: 応答を解釈できない。呼び出し側には <see cref="DenbunException"/>(<see cref="DenbunFailure.ProtocolViolation"/>)が届き、
   /// 応答の取り違えを次の操作に持ち越さないよう、接続を作り直す。</item>
   /// </list>
-  /// 値を返すと、操作は成功として記録される。機器の拒否や予想外の応答の判定も、この処理の中で行う。
+  /// 値を返すと、操作は成功として記録される。機器の拒否や予想外の応答も、この処理の中で判定する。
   /// 本文だけを返して呼び出し側で判定すると、拒否でもトレースと監視画面では成功のままになり、予想外の応答でも接続は作り直されない。
   /// </remarks>
   /// <param name="parse">
-  /// 応答の検査と変換の処理。通信の処理の中で呼ばれるため、処理をすぐに終えること。状態の保存などは、結果を受け取ってから行う。
+  /// 応答の検査と変換の処理。通信の処理の中で呼ばれるため、すぐに返すこと。状態の保存などは、結果を受け取ってからにする。
   /// 戻り値は変換し終えた値にする。遅延評価の LINQ は <c>ToArray</c> などで確定させること。
-  /// 確定させずに返すと、その中の例外は操作が成功した後に起き、接続を作り直せない。
+  /// 確定させずに返すと、列挙時の例外は操作が成功した後に起き、接続を作り直せない。
   /// 呼び出し側がキャンセルしても呼ばれる。<see cref="CancellationToken"/> は使わないこと。
   /// </param>
   /// <exception cref="ArgumentException">非同期の処理を渡した場合。</exception>
@@ -133,10 +133,10 @@ public sealed class Request
       throw new ArgumentNullException(nameof(parse));
     }
 
-    // 待たずに成功とみなすことになるため、中で失敗しても気づけない
+    // 完了を待たずに成功とみなすため、中で失敗しても気づけない
     if (TaskHelper.IsTask(typeof(T)))
     {
-      throw new ArgumentException("非同期の処理は渡せません。応答の変換だけを行い、残りは結果を受け取ってから行ってください。", nameof(parse));
+      throw new ArgumentException("非同期の処理は渡せません。応答の変換だけをして、残りは結果を受け取ってから進めてください。", nameof(parse));
     }
 
     return new Request<T>(this, parse);
@@ -177,7 +177,7 @@ public sealed class Request<T>
   public Request<T> WithResponseTimeout(TimeSpan timeout) => new(Inner.WithResponseTimeout(timeout), _parse);
 }
 
-/// <summary>1 つの操作に対する応答。</summary>
+/// <summary>1 つの操作の応答。</summary>
 public sealed class Response
 {
   internal Response(IEnumerable<Frame> frames)

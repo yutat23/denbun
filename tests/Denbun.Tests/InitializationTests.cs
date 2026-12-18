@@ -672,7 +672,7 @@ public class InitializationTests
     using var device = new FakeDevice();
     using var cancel = new CancellationTokenSource();
 
-    // 受信したバイト数を記録する時点は、電文を返す直前にあたる
+    // 受信したバイト数を記録するのは、電文を返す直前
     var logger = new CallbackLogger<DenbunClient>(message =>
     {
       if (message.Contains("受信", StringComparison.Ordinal))

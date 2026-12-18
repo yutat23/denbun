@@ -34,7 +34,7 @@ finally
 
 static async Task RunAsync(Switcher switcher, SwitcherStub stub)
 {
-  Console.WriteLine("--- 1. 切り替えて、結果の状態を確かめる");
+  Console.WriteLine("--- 1. 切り替えて、状態を確かめる");
   await switcher.SwitchAsync(output: 1, input: 9);
   var routing = await switcher.GetRoutingAsync();
   Console.WriteLine($"切替後: {string.Join(", ", routing)}");

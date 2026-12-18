@@ -302,7 +302,7 @@ public sealed class ReadmeTests
     return found[0];
   }
 
-  /// <summary>例の接続先を、スタブの接続先に置き換える。どちらも 1 か所ずつあることを確かめる。</summary>
+  /// <summary>例の接続先を、スタブの接続先に置き換える。ホストとポートが 1 か所ずつあることを確かめる。</summary>
   private static string Connect(string code, Stub stub)
   {
     Assert.Single(Regex.Matches(code, Regex.Escape("\"192.0.2.10\"")));

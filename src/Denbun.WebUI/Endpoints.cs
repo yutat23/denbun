@@ -15,7 +15,7 @@ internal static class Endpoints
 {
   /// <summary>
   /// 送信時に付けさせるヘッダー。ブラウザは、独自のヘッダーが付いた要求を他のサイトから送らせないため、
-  /// 他のサイトを開いただけで機器が操作されることを防ぐ。トークンを使う場合は、その値を入れる。
+  /// 他のサイトを開いただけで機器が操作されることを防ぐ。合言葉を使う場合は、その値を入れる。
   /// </summary>
   public const string SendHeader = "X-Denbun-Send";
 
@@ -125,7 +125,7 @@ internal static class Endpoints
     }
   }
 
-  /// <returns>画面がつなぎ直した場合に、どこまで受け取っているか。初めてか、アプリが再起動していれば null。</returns>
+  /// <returns>つなぎ直した画面がどこまで受け取っているか。初めてか、アプリが再起動していれば null。</returns>
   private static long? GetResumePoint(HttpRequest request, DenbunWebUI ui)
   {
     var id = request.Headers["Last-Event-ID"].ToString();
@@ -229,7 +229,7 @@ internal static class Endpoints
           "監視画面({RemoteAddress})から {Name} へ {Length} 文字の電文を送信します(内容は記録しない設定です)", remote, client.Name, message.Length);
     }
 
-    // 結果の種類は、送信の呼び出しだけで決める。後のログや応答の書き込みの失敗を、送っていないと取り違えない
+    // 結果の種類は、送信の呼び出しだけで決める。後でログや応答の書き込みに失敗しても、送っていないと取り違えない
     SendOutcome outcome;
     string? error = null;
     string? logged = null;
@@ -255,7 +255,6 @@ internal static class Endpoints
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
     {
-      // 画面が閉じられた
       ui.Logger.LogInformation("監視画面({RemoteAddress})が閉じられたため、{Name} への送信の結果を待つのをやめました", remote, client.Name);
       return;
     }
@@ -269,7 +268,7 @@ internal static class Endpoints
         ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} へ送信し、応答を受信しました", remote, client.Name);
         break;
       default:
-        // 内容を記録しない設定でも、送っていないのか届いたか分からないのかは、後から見分けられるようにする
+        // 内容を記録しない設定でも、送っていないのか届いたかどうか分からないのかは残す
         ui.Logger.LogWarning(
             "監視画面({RemoteAddress})から {Name} への送信が失敗しました(結果: {Outcome}): {Error}",
             remote, client.Name, outcome == SendOutcome.Unknown ? "届いたかどうか分からない" : "送っていない", logged);

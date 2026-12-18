@@ -22,7 +22,7 @@ public sealed class DenbunWebUI : IAsyncDisposable
   private readonly ILoggerFactory _loggerFactory;
   private readonly object _gate = new();
   private readonly List<Target> _targets = [];
-  // 開始、停止、破棄を 1 つずつ行う。開始の途中で停止しても、待ち受けが残らないようにする
+  // 開始、停止、破棄を重ねない。開始の途中で停止しても待ち受けを残さない
   private readonly SemaphoreSlim _lifecycle = new(1, 1);
   private WebApplication? _app;
   private bool _isDisposed;
@@ -39,7 +39,7 @@ public sealed class DenbunWebUI : IAsyncDisposable
     History = new History(Options.HistoryCapacity);
   }
 
-  /// <summary>専用のポートで待ち受けている場合に、画面の URL。</summary>
+  /// <summary>専用のポートで待ち受けているときの画面の URL。</summary>
   public Uri? Url { get; private set; }
 
   internal WebUIOptions Options { get; }
@@ -127,7 +127,7 @@ public sealed class DenbunWebUI : IAsyncDisposable
   /// <summary>待ち受けをやめる。記録は残る。</summary>
   public async Task StopAsync(CancellationToken cancellationToken = default)
   {
-    // 開始の途中なら、その完了を待ってから止める。待つのをやめると待ち受けが残るため、キャンセルは停止の猶予にだけ使う
+    // 開始の途中なら完了を待ってから止める。待つのをやめると待ち受けが残るため、キャンセルは停止の猶予にだけ使う
     await _lifecycle.WaitAsync(CancellationToken.None).ConfigureAwait(false);
     try
     {

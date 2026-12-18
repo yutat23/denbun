@@ -79,8 +79,9 @@ public sealed class TraceEventArgs : EventArgs
   public ReadOnlyMemory<byte> Data { get; internal set; }
 
   /// <summary>
-  /// 対象の電文(送信では今回書き込む分、操作の結果では送る予定だった全電文)に、組み立て済みのバイト列(<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/> など)か、
-  /// 終端を付けずにそのまま送った文字列(<see cref="Reply.Raw(string)"/>)が含まれるか。
+  /// 対象の電文に、組み立て済みのバイト列か終端を付けずにそのまま送った文字列が含まれるか。
+  /// 対象は、送信では今回書き込む分、操作の結果では送る予定だった全電文。
+  /// <see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/>、<see cref="Reply.Raw(string)"/> などが該当する。
   /// true のとき、<see cref="Messages"/> の内容を通常の文字列として送り直しても、元の電文になるとは限らない。
   /// </summary>
   public bool IsRaw { get; internal set; }
@@ -94,7 +95,7 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary><see cref="ClientOptions.Classify"/> が <see cref="FrameKind.Request"/> とした、機器からの要求か。</summary>
   public bool IsRequest { get; internal set; }
 
-  /// <summary>サーバーの場合に、相手。</summary>
+  /// <summary>サーバーの場合の相手。</summary>
   public Session? Session { get; internal set; }
 
   /// <summary>送信を始めてから、応答がそろうまでの時間。<see cref="Request.Parse"/> の時間は含めない。そろわなければ、失敗するまでの時間。</summary>
@@ -111,7 +112,7 @@ public sealed class TraceEventArgs : EventArgs
 
   /// <summary>
   /// 失敗、拒否、切断の説明。<see cref="TraceKind.Rejected"/> では <see cref="DeviceException"/> のメッセージがそのまま入る。
-  /// 接続直後の処理で機器が拒否した場合は、その説明を含めず、<see cref="DeviceMessage"/> に分けて入れる。
+  /// 接続直後の処理で機器が拒否した場合は、<see cref="DeviceException"/> のメッセージを含めず、<see cref="DeviceMessage"/> に分けて入れる。
   /// </summary>
   public string? Error { get; internal set; }
 
@@ -120,7 +121,7 @@ public sealed class TraceEventArgs : EventArgs
 
   /// <summary>
   /// 切断した時点で、終端が届かずに残っていた受信データ。なければ null。
-  /// 応答が期限切れになったのにここに値があれば、終端の設定が機器と合っていない可能性が高い。
+  /// 応答が期限切れになったのに値が入っていれば、終端の設定が機器と合っていない可能性が高い。
   /// </summary>
   public string? IncompleteData { get; internal set; }
 }

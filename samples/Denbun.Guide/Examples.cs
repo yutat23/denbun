@@ -4,12 +4,12 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Sample;
 
-// アプリの側のコードなので、ConfigureAwait は付けない
+// アプリ側のコードなので、ConfigureAwait は付けない
 #pragma warning disable CA2007
 
 namespace Guide;
 
-/// <summary>ガイドに載せる、アプリの側のコード。コンパイルできることと、動くことを確かめるために置く。</summary>
+/// <summary>ガイドに載せるアプリ側のコード。コンパイルと動作を確かめるために置く。</summary>
 public static class Examples
 {
   // 複数の電文で応答する機器。# で終わる電文が届くまでを 1 つの応答にする
@@ -18,8 +18,8 @@ public static class Examples
       .Until(frame => frame.Terminator == "#")
       .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
 
-  // 切替に何も返さない機種の場合。照会の電文の前に、切替の電文を送り、照会の応答で結果を確かめる。
-  // 失敗のときだけ応答する機種では、このままだと、その応答を照会の応答として受け取ってしまう。Until も加える(README の「応答のない電文」)
+  // 切替に何も返さない機種向け。照会の電文の前に切替の電文を送り、照会の応答で結果を確かめる。
+  // 失敗のときだけ応答する機種では、このままだと失敗の応答を照会の応答として受け取ってしまう。Until も加える(README の「応答のない電文」)
   internal static Request<int[]> SwitchThenQuery(int output, int input)
       => Switcher.Routing.PrecededBy($"X{output}={input}");
 
@@ -58,7 +58,7 @@ public static class Examples
     });
     client.OnRequest((frame, token) => Task.FromResult(Mixer.Answer(frame)));
 
-    // 接続した直後と 30 秒ごとに照会する。ログインの直後に失われた通知や、切れていた間の変化もこれで分かる
+    // 接続した直後と 30 秒ごとに照会する。ログインの直後に失われた通知や、切れていた間の変化もこの照会で分かる
     client.Poll(Mixer.VolumeQuery, TimeSpan.FromSeconds(30), (reading, token) =>
     {
       mixer.Remember(reading);
@@ -93,7 +93,7 @@ public static class Examples
 
   public static async Task UseMonitorsAsync(IServiceProvider services)
   {
-    // ホストを起動した後に取り出す。クライアントの開始と停止は、ホストが行う
+    // ホストを起動した後に取り出す。クライアントはホストが開始し、停止する
     var lobby = services.GetRequiredKeyedService<MonitorDevice>("lobby");
     await lobby.SetPowerAsync(on: true);
     bool power = await lobby.GetPowerAsync();

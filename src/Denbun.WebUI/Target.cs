@@ -41,7 +41,7 @@ internal sealed record TargetStatus
 
 internal sealed record SessionStatus(long Id, string Remote, DateTimeOffset ConnectedAt);
 
-/// <summary>監視する接続先。出来事を記録し、今の状態を答える。</summary>
+/// <summary>監視する接続先。出来事を記録し、今の状態を返す。</summary>
 internal abstract class Target(string id, History history, bool recordMessages) : IDisposable
 {
   private const int MaxTextLength = 2000;

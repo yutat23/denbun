@@ -57,7 +57,7 @@ public sealed class DenbunBuilder
   /// </summary>
   /// <remarks>
   /// 設定の場所を間違えて 1 台も登録されないまま起動しないよう、<c>Clients</c> に 1 件もなければ例外にする。
-  /// 設定ファイルを使わずに登録する場合は、これを呼ばずに <see cref="AddClient"/> を使う。
+  /// 設定ファイルを使わずに登録する場合は、このメソッドを呼ばずに <see cref="AddClient"/> を使う。
   /// </remarks>
   /// <param name="section"><c>Clients</c> を含むセクション(例: <c>Denbun</c>)。</param>
   /// <exception cref="FormatException">
@@ -133,7 +133,7 @@ public sealed class DenbunClientBuilder
     return this;
   }
 
-  /// <summary>クライアントを作った直後、開始する前に行う処理を追加する。</summary>
+  /// <summary>クライアントを作った直後、開始する前に実行する処理を追加する。</summary>
   public DenbunClientBuilder Configure(Action<IServiceProvider, DenbunClient> configure)
   {
     _registration.Configure.Add(configure ?? throw new ArgumentNullException(nameof(configure)));
@@ -191,16 +191,16 @@ public sealed class DenbunClientBuilder
   }
 
   /// <summary>
-  /// 接続するたびに、通常の操作を始める前に行う処理を設定する。<see cref="ClientOptions.InitializeAsync"/> と同じだが、
+  /// 接続するたびに、通常の操作を始める前の処理を設定する。<see cref="ClientOptions.InitializeAsync"/> と同じだが、
   /// パスワードの保管先など、DI のサービスを使える。サービスは接続のたびに、この処理の中で取り出す。
   /// </summary>
   /// <remarks>
   /// <para>
   /// <see cref="ClientOptions.InitializeAsync"/> と一緒には設定できない。設定ファイルから登録した後に、<see cref="DenbunBuilder.Client"/> から設定できる。
   /// </para>
-  /// <para>サービスを取り出す時間も <see cref="ClientOptions.InitializationTimeout"/> に含む。scoped のサービスが必要なら、この中でスコープを作る。</para>
+  /// <para>サービスを取り出す時間も <see cref="ClientOptions.InitializationTimeout"/> に含む。scoped のサービスが必要なら、この処理の中でスコープを作る。</para>
   /// <para>
-  /// このクライアントを使う機器クラスを取り出すことはできるが、その通常の操作(<see cref="DenbunClient.RequestAsync(Request, CancellationToken)"/> など)は呼ばないこと。
+  /// このクライアントを使う機器クラスを取り出せるが、機器クラスの通常の操作(<see cref="DenbunClient.RequestAsync(Request, CancellationToken)"/> など)は呼ばないこと。
   /// 通常の操作はこの処理が終わるのを待つので、期限が切れるまで進まない。接続直後の送受信には <c>session</c> を使う。
   /// </para>
   /// </remarks>

@@ -140,7 +140,7 @@ internal sealed class ConnectionSupervisor
 
         // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
         // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
-        // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、長く使えていた場合に限る。
+        // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、すぐにつなぎ直すのは長く使えていた場合に限る。
         // ただし、前回失敗した操作が今回はしばらく成功していたなら、繰り返しではないので数え直す
         var stable = result.IsFaulty ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
         failures = connected.Elapsed >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;
@@ -206,7 +206,7 @@ internal sealed class ConnectionSupervisor
     var initial = _options.ReconnectInitialDelay;
     await Task.Delay(initial, Stopping).ConfigureAwait(false);
 
-    // それを超える分は、操作が待っていれば期限に間に合うように打ち切る
+    // 最初の待ち時間を超える分は、操作が待っていれば期限に間に合うように打ち切る
     var wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     Volatile.Write(ref _wake, wake);
     var rest = GetDelay(failures) - initial;

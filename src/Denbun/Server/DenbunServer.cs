@@ -55,7 +55,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   /// <summary>接続と送受信が、起きた順に伝わる。監視画面や独自の記録に使う。</summary>
   /// <remarks>
   /// 通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。
-  /// この中で、送信、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
+  /// このイベントの処理の中で、送信、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
   /// </remarks>
   public event EventHandler<TraceEventArgs>? Traced
   {
@@ -158,8 +158,8 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   }
 
   /// <summary>待ち受けをやめ、全ての相手を切断し、受信処理が終わるまで待つ。</summary>
-  /// <remarks>受信処理の中から呼んだ場合は、停止と切断だけを行い、受信処理の終了は待たない。</remarks>
-  /// <param name="cancellationToken">受信処理の終了を待つのをやめる。待ち受けの停止と切断は必ず行う。</param>
+  /// <remarks>受信処理の中から呼んだ場合は、待ち受けを止めて相手を切断するだけで、受信処理の終了は待たない。</remarks>
+  /// <param name="cancellationToken">受信処理の終了を待つのをやめる。待ち受けは必ず止め、全ての相手を切断する。</param>
   public async Task StopAsync(CancellationToken cancellationToken = default)
   {
     Socket? listener;
@@ -167,7 +167,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     Task accepting;
     lock (_gate)
     {
-      // 同じポートですぐに再開できるよう、ポートの解放までをロックの中で行う
+      // 同じポートですぐに再開できるよう、ロックの中でポートの解放まで済ませる
       listener = _listener;
       _listener = null;
       listener?.Dispose();
@@ -175,7 +175,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       accepting = _accepting;
     }
 
-    // 切断すると利用者の処理が呼ばれることがあるため、ロックの外で行う
+    // 切断すると利用者の処理が呼ばれることがあるため、ロックの外で切断する
     foreach (var (session, _) in sessions)
     {
       session.Disconnect();

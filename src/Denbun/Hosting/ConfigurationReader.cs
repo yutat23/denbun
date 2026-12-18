@@ -5,7 +5,7 @@ using Microsoft.Extensions.Configuration;
 namespace Denbun;
 
 /// <summary>
-/// 設定ファイルの読み込み。項目名の打ち間違いが黙って無視され、既定値で動くことがないようにする。
+/// 設定ファイルの読み込み。項目名の打ち間違いが黙って無視され、既定値で動くのを防ぐ。
 /// </summary>
 internal static class ConfigurationReader
 {

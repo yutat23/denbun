@@ -142,7 +142,7 @@ public sealed class Session
     return true;
   }
 
-  /// <summary>接続を記録する。接続のイベントの中で送信されても、記録の順序が逆にならないよう、その前に呼ぶ。</summary>
+  /// <summary>接続を記録する。接続イベントの中で送信されても、記録の順序が逆にならないよう、イベントより前に呼ぶ。</summary>
   internal void TraceConnected() => Trace(TraceKind.Connected);
 
   /// <summary>切断するまで受信する。電文は届いた順に、前の処理が終わってから次を処理する。</summary>

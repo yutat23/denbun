@@ -8,7 +8,7 @@ namespace Denbun;
 /// ログインなど、接続するたびに行う手順を書く。
 /// </summary>
 /// <remarks>
-/// <para>送受信は 1 つずつ、前の処理を <c>await</c> してから行う。処理が終わった後は使えない。</para>
+/// <para>送受信は 1 つずつ、前の処理を <c>await</c> してから次を呼ぶ。接続直後の処理が終わった後は使えない。</para>
 /// <para>
 /// ここで送受信した内容は、ログ、トレース、監視画面のどこにも残らない。残るのは、送受信の種類とバイト数だけ。
 /// 届いた電文は <see cref="ClientOptions.Classify"/> を通さず、届いた順に渡す。
@@ -70,7 +70,7 @@ public sealed class InitializationSession
   /// <param name="cancellationToken">キャンセルすると、接続直後の処理は失敗し、接続を作り直す。</param>
   /// <exception cref="DenbunException">
   /// 接続が切れた場合。期限までに書き始められない場合は <see cref="DenbunFailure.QueueTimeout"/> で、
-  /// <see cref="DenbunException.Delivery"/> は <see cref="DeliveryState.NotSent"/>(この電文について。先に送った電文のことではない)。
+  /// <see cref="DenbunException.Delivery"/> は <see cref="DeliveryState.NotSent"/>(この電文の状態であり、先に送った電文のことではない)。
   /// </exception>
   public Task SendAsync(string message, CancellationToken cancellationToken = default)
   {
@@ -87,7 +87,7 @@ public sealed class InitializationSession
   /// <param name="cancellationToken">キャンセルすると、接続直後の処理は失敗し、接続を作り直す。</param>
   /// <exception cref="DenbunException">
   /// 接続が切れた場合。期限までに書き始められない場合は <see cref="DenbunFailure.QueueTimeout"/> で、
-  /// <see cref="DenbunException.Delivery"/> は <see cref="DeliveryState.NotSent"/>(この電文について。先に送った電文のことではない)。
+  /// <see cref="DenbunException.Delivery"/> は <see cref="DeliveryState.NotSent"/>(この電文の状態であり、先に送った電文のことではない)。
   /// </exception>
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
   {
@@ -123,7 +123,7 @@ public sealed class InitializationSession
   /// <remarks>利用側の送受信がまだ動いているかもしれないので、受け取ったデータには触れない。</remarks>
   internal void Abandon() => Volatile.Write(ref _state, Ended);
 
-  /// <summary>処理が戻った時点で届いている分を回収する上限。続けて送り続ける機器で、いつまでも終わらないのを防ぐ。</summary>
+  /// <summary>処理が戻った時点で届いている分を回収する上限。送り続ける機器で、いつまでも終わらないのを防ぐ。</summary>
   private const int MaxCollectedBytes = 1024 * 1024;
 
   /// <summary>戻った処理を終える。以後の送受信は例外になる。</summary>
@@ -144,7 +144,7 @@ public sealed class InitializationSession
       _raw.Clear();
     }
 
-    // 戻った時点で届いていた分も、初期化中に届いたものとして扱う。
+    // 戻った時点で届いていた分も、接続直後の処理の間に届いたものとして扱う。
     // 認証の結果に続けて送られた内容が、最初の操作の応答や通知に見えるのを防ぐ
     try
     {
@@ -157,7 +157,7 @@ public sealed class InitializationSession
 
         if (count == 0)
         {
-          // 相手が既に閉じていれば、成功として通知し、最初の操作を送る前に分かる
+          // 相手が既に閉じていれば、接続成功の通知や最初の操作の送信より前に分かる
           MarkBroken("処理が戻った時点で、相手が接続を閉じていました。");
           break;
         }
@@ -167,7 +167,7 @@ public sealed class InitializationSession
         collected += count;
         if (collected > MaxCollectedBytes)
         {
-          // 残りを通常の受信に回すと、初期化中の内容が現れる。この接続は使わない
+          // 残りを通常の受信に回すと、接続直後の処理の内容が現れる。この接続は使わない
           MarkBroken($"処理が戻った時点で、{MaxCollectedBytes / 1024 / 1024} MiB を超えるデータが届いていました。");
           break;
         }
@@ -286,10 +286,10 @@ public sealed class InitializationSession
   }
 
   /// <summary>
-  /// 書き始めてよくなるまで待つ。待った後も、終了、期限、間隔を確かめ直す。
+  /// 書き始められるまで待つ。待った後も、終了、期限、間隔を確かめ直す。
   /// 外側の期限の監視と競っても、タイマーが遅れて戻っても、期限の後には書き始めない。
   /// </summary>
-  /// <param name="lastActivity">最後に書き込みを終えたか、電文を受け取った時刻。送受信は 1 つずつなので、待つ間は変わらない。</param>
+  /// <param name="lastActivity">最後に書き込みを終えた時刻か、電文を受け取った時刻。送受信は 1 つずつなので、待つ間は変わらない。</param>
   /// <param name="interval">送信の間隔。</param>
   /// <param name="timeout">接続直後の処理の期限。</param>
   /// <param name="elapsed">接続直後の処理を始めてからの時間を返す。試験で時計を差し替えるために受け取る。</param>
@@ -332,7 +332,7 @@ public sealed class InitializationSession
   private const string IntervalTooLong = "送信の間隔を空けると、期限までに送り始められないため、送りませんでした。";
 
   /// <summary>書き始める前に待つ時間。</summary>
-  /// <param name="lastActivity">最後に書き込みを終えたか、電文を受け取った時刻。まだなければ null。</param>
+  /// <param name="lastActivity">最後に書き込みを終えた時刻か、電文を受け取った時刻。まだなければ null。</param>
   /// <param name="interval">送信の間隔。</param>
   /// <param name="elapsed">接続直後の処理を始めてからの時間。</param>
   /// <param name="timeout">接続直後の処理の期限。</param>
@@ -436,9 +436,9 @@ public sealed class InitializationSession
 /// <summary>接続直後の処理を、期限と停止を守って実行する。</summary>
 internal static class Initialization
 {
-  /// <summary>成功した場合の、通常の受信に引き継ぐ状態。</summary>
+  /// <summary>成功した場合に、通常の受信へ引き継ぐ状態。</summary>
   /// <param name="Decoder">切り出しの状態。</param>
-  /// <param name="HiddenBytes">初期化中に届き、まだ電文として切り出していないバイト数。</param>
+  /// <param name="HiddenBytes">接続直後の処理の間に届き、まだ電文として切り出していないバイト数。</param>
   /// <param name="HasExchanged">送受信をしたか。</param>
   internal sealed record State(FrameDecoder Decoder, int HiddenBytes, bool HasExchanged);
 

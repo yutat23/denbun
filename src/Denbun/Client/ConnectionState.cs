@@ -52,7 +52,7 @@ public sealed class ConnectionSnapshot
   public long MessagesSent { get; internal set; }
 
   /// <summary>
-  /// 処理が追いつかずに捨てた通知の数。0 でなければ、<see cref="DenbunClient.OnNotification"/> の処理を速くする必要がある。
+  /// 処理が追いつかずに捨てた通知の数。0 でなければ、<see cref="DenbunClient.OnNotification"/> の処理を速くすること。
   /// </summary>
   public long DroppedNotifications { get; internal set; }
 
@@ -66,7 +66,7 @@ public sealed class ConnectionSnapshot
   public string? LastError { get; internal set; }
 
   /// <summary>
-  /// <see cref="LastError"/> が、接続直後の処理で機器が拒否したことによる場合の、利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。
+  /// <see cref="LastError"/> の原因が接続直後の処理での機器の拒否なら、利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)が入る。
   /// それ以外は null。受信内容を含めて書いた場合は、そのまま入る。
   /// </summary>
   public string? LastDeviceMessage { get; internal set; }

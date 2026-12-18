@@ -20,7 +20,7 @@ internal enum StartResult
 /// キャンセルや期限切れで取り下げた操作は、決して送信されない。
 /// </summary>
 /// <param name="capacity">待てる操作の数。</param>
-/// <param name="onStopped">停止によって失敗した操作を記録する。</param>
+/// <param name="onStopped">停止で失敗した操作を記録する。</param>
 internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped = null)
 {
   private readonly object _gate = new();
@@ -141,14 +141,14 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   }
 
   /// <summary>
-  /// 接続の終わりを確定する。確定と、そのとき送信を待っている操作の取り出しを、この待ち行列のロックの中で一緒に行う。
-  /// そのため、確定より前に並んだ操作だけが失敗の対象になり、後に並んだ操作は次の接続を待つ、という境目がはっきりする。
+  /// 接続の終わりを確定し、その時点で送信を待っている操作を同じ待ち行列のロックの中で取り出す。
+  /// 確定より前に並んだ操作だけが失敗し、後に並んだ操作は次の接続を待つ。
   /// </summary>
   /// <param name="end">
   /// 接続の終わりを確定する処理。初めて確定し、かつ待っている操作を失敗させる設定のときだけ true を返す。既に確定していたときは false。
   /// 接続のロックを取ってよい。
   /// </param>
-  /// <returns>失敗させた操作。結果は確定済み。記録は、呼び出し側がロックの外で行う。</returns>
+  /// <returns>失敗させた操作。結果は確定済み。記録は、呼び出し側がロックの外で残す。</returns>
   public IReadOnlyList<(Operation Operation, DenbunException Failure)> EndConnection(Func<bool> end)
   {
     lock (_gate)

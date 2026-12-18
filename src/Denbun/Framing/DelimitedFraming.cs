@@ -110,7 +110,7 @@ internal sealed class DelimitedFraming : Framing
     // _start から何バイト目まで、終端が始まらないことを確認したか(受信のたびに先頭から探し直さない)
     private int _scanned;
 
-    // 直前の電文を短い終端で確定したが、長い終端の途中だったかもしれない場合の、その終端
+    // 直前の電文を確定した短い終端。長い終端の途中だった可能性がある間だけ保持する
     private Terminator? _shortMatch;
 
     public override void Append(byte[] data, int count)
@@ -177,7 +177,7 @@ internal sealed class DelimitedFraming : Framing
     {
       try
       {
-        // 途中で読むのをやめた場合は、終端まで届いている電文も残っている。それは除く
+        // 途中で読むのをやめた場合は、終端まで届いている電文も残っているため、先に除く
         while (TryRead(out _))
         {
         }
@@ -282,7 +282,7 @@ internal sealed class DelimitedFraming : Framing
     }
 
     /// <summary>
-    /// CR と CRLF のどちらも候補の場合、受信の切れ目によって、確定した時点でどちらに見えるかが変わる。
+    /// CR と CRLF のどちらも候補の場合、受信の切れ目で、確定した時点でどちらに見えるかが変わる。
     /// 利用側に見える値は変わらないよう、常に短い方で伝える。
     /// </summary>
     private Terminator GetShortest(Terminator matched)

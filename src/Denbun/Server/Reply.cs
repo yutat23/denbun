@@ -1,6 +1,6 @@
 namespace Denbun;
 
-/// <summary>受信した電文に対する返信。</summary>
+/// <summary>受信した電文への返信。</summary>
 public sealed class Reply
 {
   private Reply(string? content, string? terminator = null, bool isRaw = false, byte[]? data = null)
@@ -20,7 +20,7 @@ public sealed class Reply
 
   internal bool IsRaw { get; }
 
-  /// <summary>組み立て済みのバイト列。これがあれば <see cref="Content"/> は使わない。</summary>
+  /// <summary>組み立て済みのバイト列。値があれば <see cref="Content"/> は使わない。</summary>
   internal byte[]? Data { get; }
 
   internal bool IsNone => Content is null && Data is null;

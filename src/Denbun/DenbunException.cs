@@ -36,11 +36,11 @@ public enum DeliveryState
 }
 
 /// <summary>
-/// 通信の失敗。呼び出し側のキャンセルは、これではなく <see cref="DenbunCanceledException"/> になる。
+/// 通信の失敗。呼び出し側のキャンセルは、この例外ではなく <see cref="DenbunCanceledException"/> になる。
 /// </summary>
 /// <remarks>
 /// <see cref="Exception.Message"/> に受信内容は入らない。<see cref="Exception.InnerException"/> は元の例外のままなので、
-/// 入っていることがある(例: <see cref="FormatException"/>)。<see cref="Exception.ToString"/> にも現れる。
+/// 受信内容が入っていることがある(例: <see cref="FormatException"/>)。<see cref="Exception.ToString"/> にも現れる。
 /// </remarks>
 public sealed class DenbunException : Exception
 {

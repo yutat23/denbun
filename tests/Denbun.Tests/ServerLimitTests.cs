@@ -82,7 +82,7 @@ public class ServerLimitTests
       await slowStarted.Task.WaitAsync(Wait.Limit);
     }
 
-    // 前の接続は、処理の猶予の間も残っている。それでも、新しい接続は数に入れずに受け付ける
+    // 前の接続は処理の猶予の間も残っているが、接続数には数えず、新しい接続を受け付ける
     await Wait.UntilAsync(() => server.Sessions.Count == 0, "前の接続の受信の終わり");
     using var second = await ConnectAsync(server);
     await second.WriteAsync("B\r");
@@ -115,7 +115,7 @@ public class ServerLimitTests
   [Fact]
   public async Task 受信が続いている間は切断しない_送信だけでは延びない()
   {
-    // 送る間隔(100 ミリ秒)に対して、タイマーの粗さや負荷で外れないだけの余裕を取る
+    // 送る間隔は 100 ミリ秒。タイマーの粗さや負荷で外れないだけの余裕を取る
     await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1));
     await server.StartAsync();
     using var link = await ConnectAsync(server);
@@ -195,7 +195,7 @@ public class ServerLimitTests
   [Fact]
   public async Task 電文が途中まででも_1バイト受信すれば無受信の時間を数え直す()
   {
-    // 送る間隔(100 ミリ秒)に対して、タイマーの粗さや負荷で外れないだけの余裕を取る
+    // 送る間隔は 100 ミリ秒。タイマーの粗さや負荷で外れないだけの余裕を取る
     await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1));
     await server.StartAsync();
     using var link = await ConnectAsync(server);

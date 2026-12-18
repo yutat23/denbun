@@ -62,7 +62,7 @@ public class ClientTests
       o.ReconnectInitialDelay = o.ReconnectMaxDelay = TimeSpan.FromMilliseconds(100);
     }, logger);
 
-    // 接続の拒否が分かるまでの時間は OS によって異なるので、回数ではなく間隔を確かめる
+    // 接続の拒否が分かるまでの時間は OS で異なるので、回数ではなく間隔を確かめる
     int Failures() => logger.Entries.Count(e => e.Message.Contains("接続できません"));
     await Wait.UntilAsync(() => Failures() >= 1, "最初の接続失敗");
     var watch = System.Diagnostics.Stopwatch.StartNew();

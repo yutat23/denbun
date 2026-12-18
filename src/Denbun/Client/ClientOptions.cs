@@ -21,7 +21,7 @@ public sealed class ClientOptions
 
   /// <summary>
   /// 接続 1 回あたりの期限。名前解決も含む。
-  /// OS の名前解決は途中でやめられないため、期限を過ぎた照会は、次の接続を試みる間も裏で続くことがある。
+  /// OS の名前解決は途中でやめられないため、期限を過ぎた名前解決は、次の接続を試みる間も裏で続くことがある。
   /// </summary>
   public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -53,7 +53,7 @@ public sealed class ClientOptions
   /// 続けて送ると取りこぼす機器で使う。既定は 0 で、間隔を空けない。0 か、1 ミリ秒以上を指定する。
   /// </summary>
   /// <remarks>
-  /// 操作の電文、<see cref="Request.PrecededBy"/> で先に送る電文、機器の要求への返信の、全ての書き込みに適用する。
+  /// 操作の電文、<see cref="Request.PrecededBy"/> で先に送る電文、機器の要求への返信、いずれの書き込みにも適用する。
   /// 新しい接続の最初の電文と、通知の受信には適用しない。
   /// 操作を始める前の待ち時間は <see cref="QueueTimeout"/> に含み、操作の途中で待った時間は <see cref="ResponseTimeout"/> に含めない。
   /// </remarks>
@@ -80,7 +80,7 @@ public sealed class ClientOptions
   /// </remarks>
   public Func<InitializationSession, CancellationToken, Task>? InitializeAsync { get; set; }
 
-  /// <summary><see cref="InitializeAsync"/> の期限。過ぎると、処理が戻らなくても接続を閉じて、作り直す。</summary>
+  /// <summary><see cref="InitializeAsync"/> の期限。過ぎると、処理が戻らなくても接続を閉じて作り直す。</summary>
   public TimeSpan InitializationTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
   /// <summary>
@@ -93,7 +93,7 @@ public sealed class ClientOptions
   /// こちらから送信しても数え直さない。
   /// </para>
   /// <para>
-  /// 過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
+  /// この時間が過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
   /// まだ送っていない操作は、<see cref="QueueTimeout"/> まで次の接続を待つ(<see cref="FailPendingOnDisconnect"/> が true なら、<see cref="DeliveryState.NotSent"/> で失敗する)。
   /// </para>
   /// <para>こちらから照会できる機器では、<see cref="DenbunClient.Poll"/> を使う。応答が届かなければ、それで接続を作り直す。</para>
@@ -117,7 +117,7 @@ public sealed class ClientOptions
   /// <para>
   /// 切断した後に受け付けた操作と、まだ一度も接続していない間に受け付けた操作は、次の接続を待って送る。
   /// 接続を試みて失敗したことや、接続直後の処理(<see cref="InitializeAsync"/>)の途中で切れたことは、ここでいう切断に含めない。
-  /// 既に送信を始めた操作の成否の判定、定期照会、<see cref="DenbunClient.StopAsync"/> による停止の扱いは、この設定によらず変わらない。
+  /// 既に送信を始めた操作の成否の判定、定期照会、<see cref="DenbunClient.StopAsync"/> で停止したときの扱いは、この設定を変えても変わらない。
   /// </para>
   /// </remarks>
   public bool FailPendingOnDisconnect { get; set; }
@@ -127,7 +127,7 @@ public sealed class ClientOptions
   /// 設定しないと、応答を待っている間に届いた電文は、全てその操作の応答とみなす。
   /// </summary>
   /// <remarks>
-  /// 受信処理の中で、届いた全ての電文について呼ばれる。すぐに返すこと。
+  /// 受信処理の中で、届いた電文ごとに呼ばれる。すぐに返すこと。
   /// 例外を投げると、その電文は使われず、接続を作り直す。
   /// </remarks>
   public Func<Frame, FrameKind>? Classify { get; set; }

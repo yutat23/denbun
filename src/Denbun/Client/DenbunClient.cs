@@ -63,7 +63,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// </para>
   /// <para>
   /// 通信の処理の中で呼ばれるため、すぐに返すこと。時間のかかる処理は、別の流れに渡す。
-  /// この中で、送信、要求、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
+  /// このイベントの処理の中で、送信、要求、停止、破棄の完了を待つと、互いに待ち合って通信が止まる。
   /// </para>
   /// </remarks>
   public event EventHandler<TraceEventArgs>? Traced
@@ -194,7 +194,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
   /// <summary>要求を 1 つの操作として実行し、応答を変換して返す。</summary>
-  /// <exception cref="DeviceException">機器が要求を拒否し、<see cref="Request.Parse"/> の処理がこれを投げた場合。</exception>
+  /// <exception cref="DeviceException">機器が要求を拒否し、<see cref="Request.Parse"/> の処理が <see cref="DeviceException"/> を投げた場合。</exception>
   public async Task<T> RequestAsync<T>(Request<T> request, CancellationToken cancellationToken = default)
   {
     if (request is null)
@@ -281,7 +281,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <para>
   /// 要求は、接続ごとに届いた順に 1 件ずつ渡す。処理を待つ要求が 100 件たまると、接続を作り直す。
   /// 処理を待つ間に接続が切れても、届いていた要求は渡す。そのときのトークンはキャンセル済みで、返信は捨てる。
-  /// この中で、他の操作の完了を待たないこと。その操作が、この返信を待つ機器の応答を待っていることがある。
+  /// <paramref name="handler"/> の中で、他の操作の完了を待たないこと。その操作が、この返信を待つ機器の応答を待っていることがある。
   /// <see cref="CancellationToken"/> は、接続が終わるとキャンセルされる。
   /// </para>
   /// </remarks>
@@ -433,7 +433,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   private Task HandleStateChangeAsync(ConnectionStateChangedEventArgs change, CancellationToken cancellationToken)
   {
-    // 1 つの購読者の例外で、後の購読者(切断の警報など)に届かなくならないようにする
+    // 1 つの購読者が例外を投げても、後の購読者(切断の警報など)には届ける
     foreach (var handler in StateChanged?.GetInvocationList() ?? [])
     {
       try

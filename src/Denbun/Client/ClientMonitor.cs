@@ -121,7 +121,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   public void InitializationTransfer(string direction, int bytes)
       => logger.LogDebug("{Name}: 接続直後の処理で{Direction} {Bytes} バイト", options.Name, direction, bytes);
 
-  /// <summary>初期化が終わる前に届いたバイトを含む電文。内容を残さずに捨てる。</summary>
+  /// <summary>接続直後の処理が終わる前に届いたバイトを含む電文。内容を残さずに捨てる。</summary>
   public void HiddenFrame(int bytes)
       => logger.LogDebug("{Name}: 接続直後の処理の間に届いたデータを含む電文を捨てました({Bytes} バイト)", options.Name, bytes);
 

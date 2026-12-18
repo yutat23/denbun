@@ -30,7 +30,7 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
     t_building ??= [];
     if (!t_building.Add(registrations))
     {
-      // そのままでは、DI がこれを作り直し続け、止まったように見えた後でスタックオーバーフローになる
+      // そのままでは、DI がこのクラスを作り直し続け、止まったように見えた後でスタックオーバーフローになる
       throw new InvalidOperationException(
           $"{nameof(IDenbunClientRegistry)} を作る途中で、もう一度 {nameof(IDenbunClientRegistry)} が必要になりました。"
           + "Configure に渡した処理の中で、クライアントを使うサービス(機器クラスなど)を取り出していないか確かめてください。"

@@ -57,10 +57,10 @@ internal sealed class Operation
   /// <summary>バイト列で渡された電文を含むか。</summary>
   public bool IsRaw { get; }
 
-  /// <summary>電文ごとの、バイト列で渡されたか。分けて書き込むときの記録に使う。</summary>
+  /// <summary>各電文がバイト列で渡されたかどうか。分けて書き込むときの記録に使う。</summary>
   public IReadOnlyList<bool> RawParts { get; }
 
-  /// <summary>電文ごとの、送信するバイト列。</summary>
+  /// <summary>電文ごとの送信バイト列。</summary>
   public IReadOnlyList<byte[]> Parts { get; }
 
   /// <summary>全電文を連結したバイト列。送信間隔が不要なら 1 回で書き込む。</summary>
@@ -84,7 +84,7 @@ internal sealed class Operation
 
   public TimeSpan ResponseTimeout { get; init; }
 
-  /// <summary>定期照会。通常の操作を先に通す。</summary>
+  /// <summary>定期照会かどうか。通常の操作を先に通す。</summary>
   public bool IsPoll { get; init; }
 
   /// <summary>この接続でだけ送る。null なら、どの接続で送ってもよい。</summary>

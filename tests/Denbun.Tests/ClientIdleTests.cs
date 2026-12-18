@@ -33,7 +33,7 @@ public class ClientIdleTests
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port, o =>
     {
-      // 受信の間隔(50 ミリ秒)に対して、タイマーの粗さや負荷で外れないだけの余裕を取る
+      // 受信の間隔は 50 ミリ秒。タイマーの粗さや負荷で外れないだけの余裕を取る
       o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1);
       o.Classify = f => f.Text == "ALIVE" ? FrameKind.Notification : FrameKind.Response;
     });

@@ -3,8 +3,8 @@ using System.Diagnostics;
 namespace Denbun;
 
 /// <summary>
-/// 続けて起きる同じ警告を、一定の間隔に 1 回にまとめる。まとめた間の件数は、次に警告するときに添える。
-/// 警告のために常駐するタイマーは持たない。まとめた分は、次に同じことが起きたときに知らせる。
+/// 続けて起きる同じ警告を、一定の間隔に 1 回にまとめる。
+/// 常駐するタイマーは持たず、まとめた間の件数は、次に同じことが起きて警告するときに添える。
 /// </summary>
 internal sealed class WarningThrottle(TimeSpan interval)
 {

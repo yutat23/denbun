@@ -34,7 +34,7 @@ public sealed class Frame
   public string Text => _text ??= _encoding.GetString(Payload.ToArray());
 
   /// <summary>
-  /// 電文を区切った終端。終端の種類で正常・異常を表す機器では、これで判定する。
+  /// 電文を区切った終端。終端の種類で正常・異常を表す機器では、この値で判定する。
   /// <see cref="Framing.Custom"/> では空文字。
   /// </summary>
   public string Terminator { get; }
@@ -47,8 +47,8 @@ public sealed class Frame
   /// 接続を作り直したり、停止して再開したりしても小さくならない。連番とは限らない。
   /// </summary>
   /// <remarks>
-  /// 定期照会と通知の処理は、受信した順に呼ばれるとは限らない。同じ状態を両方から更新する場合は、これを比べて、
-  /// 古い電文の内容で上書きしないようにする。<see cref="ReceivedAt"/> は、同じ読み取りで届いた電文では同じ値になることがあり、
+  /// 定期照会と通知の処理は、受信した順に呼ばれるとは限らない。同じ状態を両方から更新する場合は、この値を比べて、
+  /// 古い電文の内容での上書きを防ぐ。<see cref="ReceivedAt"/> は、同じ読み取りで届いた電文では同じ値になることがあり、
   /// 時計の補正で戻ることもあるため、比較には使えない。
   /// </remarks>
   public long Sequence { get; }

@@ -42,7 +42,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   /// <summary>
   /// 接続直後にログインする。ここでの送受信は、ログにも監視画面にも残らない。
   /// 拒否されたら例外を投げる。denbun が接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びる。
-  /// この中では、このミキサーの通常の操作(<see cref="GetVolumeAsync"/> など)を呼ばない。通常の操作は、これが終わるのを待っている。
+  /// この中では、このミキサーの通常の操作(<see cref="GetVolumeAsync"/> など)を呼ばない。通常の操作は、ログインが終わるのを待っている。
   /// </summary>
   /// <param name="session">接続直後の送受信。</param>
   /// <param name="state">このミキサーの状態。ログインを終えた時点を、この接続の始まりとして覚える。</param>
@@ -85,7 +85,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
         : FrameKind.Response;
   }
 
-  /// <summary>ミキサーからの要求に返す返信。</summary>
+  /// <summary>ミキサーからの要求への返信。</summary>
   public static Reply Answer(Frame frame)
       => frame.Text == "?TIME"
           ? Reply.Text("TIME=" + DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture))
@@ -108,7 +108,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   }
 
   /// <summary>音量を照会する。</summary>
-  /// <returns>この照会への応答。<see cref="LastVolume"/> は、これより新しい通知などで変わっていることがある。</returns>
+  /// <returns>この照会への応答。<see cref="LastVolume"/> は、この応答より新しい通知などで変わっていることがある。</returns>
   public async Task<int> GetVolumeAsync(CancellationToken cancellationToken = default)
       => state.Remember(await client.RequestAsync(VolumeQuery, cancellationToken).ConfigureAwait(false)).Value;
 
@@ -161,7 +161,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
 }
 
 /// <summary>
-/// ミキサーの状態。通知、照会、設定の結果と、接続直後の処理から、別々の流れで更新されるので、全てロックの中で読み書きする。
+/// ミキサーの状態。通知、照会、設定、接続直後の処理から同時に更新されることがあるため、全てロックの中で読み書きする。
 /// </summary>
 public sealed class MixerState
 {
@@ -184,7 +184,7 @@ public sealed class MixerState
   }
 
   /// <summary>
-  /// 新しい接続でログインを終えた。それより前に受信した音量は、今の音量とみなさない。
+  /// 新しい接続でログインを終えた時点を覚える。ログインより前に受信した音量は、今の音量とみなさない。
   /// 期限を過ぎた前の接続のログインが遅れて終わっても、境目を前に戻さない。
   /// </summary>
   /// <param name="loginResult">ログインの結果の電文。</param>
@@ -206,7 +206,7 @@ public sealed class MixerState
 
   /// <summary>
   /// 確かめた音量を覚える。受信した順(<see cref="Frame.Sequence"/>)に比べ、後から渡された古い結果で新しい結果を上書きしない。
-  /// 比べることと覚えることは、同じロックの中で行う。
+  /// 同じロックの中で比べて覚える。
   /// </summary>
   /// <returns>渡された結果。覚えなかった場合も、そのまま返す。</returns>
   public VolumeReading Remember(VolumeReading reading)
@@ -245,7 +245,7 @@ public sealed class MixerState
   }
 }
 
-/// <summary>確かめた音量と、それを受信した電文の順番と時刻。</summary>
+/// <summary>確かめた音量と、受信した電文の順番と時刻。</summary>
 public sealed class VolumeReading
 {
   public VolumeReading(int value, Frame frame)

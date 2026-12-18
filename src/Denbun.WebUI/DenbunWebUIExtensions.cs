@@ -46,7 +46,7 @@ public static class DenbunWebUIExtensions
     return services;
   }
 
-  /// <summary>監視画面を、設定ファイルから読み込んで登録する。不明な項目は例外にする。</summary>
+  /// <summary>設定ファイルの内容で監視画面を登録する。不明な項目は例外にする。</summary>
   /// <param name="services">登録先。</param>
   /// <param name="section"><see cref="WebUIOptions"/> の項目を持つセクション。</param>
   public static IServiceCollection AddDenbunWebUI(this IServiceCollection services, IConfigurationSection section)
@@ -75,7 +75,7 @@ public static class DenbunWebUIExtensions
 /// <summary>画面の開始と停止をホストに連動させる。</summary>
 internal sealed class DenbunWebUIHostedService(DenbunWebUI ui) : IHostedLifecycleService
 {
-  // 受け取った時点で記録が始まる。クライアントはこの後の StartAsync で開始するため、最初の接続から残る
+  // DenbunWebUI を受け取った時点で記録が始まる。クライアントはこの後の StartAsync で開始するため、最初の接続から残る
   public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
   public async Task StartAsync(CancellationToken cancellationToken)

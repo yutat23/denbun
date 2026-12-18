@@ -69,7 +69,7 @@ public abstract class Framing
   /// <param name="terminator">既定と異なる終端を使う場合に指定する。</param>
   internal abstract byte[] Encode(string text, string? terminator = null);
 
-  /// <summary>終端を付けず、文字コードの変換だけを行う。</summary>
+  /// <summary>終端を付けず、文字コードだけ変換する。</summary>
   internal abstract byte[] EncodeRaw(string data);
 
   /// <summary>組み立て済みのバイト列を、ログや監視画面で読める形にする。</summary>

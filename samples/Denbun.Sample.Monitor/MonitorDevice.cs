@@ -61,7 +61,7 @@ internal sealed class MonitorDevice(DenbunClient client, char id)
 
   /// <summary>
   /// 確かめた状態を覚える。定期照会の結果もここへ渡す。
-  /// 応答を受信した順に比べるので、後から届いた結果で、それより新しい結果を上書きしない。
+  /// 応答を受信した順に比べるので、後から渡された古い結果で新しい結果を上書きしない。
   /// </summary>
   public bool Remember(PowerState state)
   {
