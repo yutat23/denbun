@@ -145,6 +145,11 @@ public sealed class DenbunClientBuilder
   /// <param name="every">前回の処理が終わってから次を送るまでの間隔。</param>
   /// <param name="onResult">応答を受け取る処理。</param>
   /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。意味は <see cref="DenbunClient.Poll{T}"/> と同じ。</param>
+  /// <returns>続けて登録するための、このビルダー。登録した照会は、クライアントを開始すると始まり、つなぎ直した後も続く。</returns>
+  /// <remarks>
+  /// クライアントの開始前に登録するので、接続した直後に 1 回照会する。起動時の操作を最初の照会より先に済ませたい場合は、ここでは登録せず、
+  /// ホストを起動してその操作を終えた後に、<see cref="IDenbunClientRegistry"/> から取り出したクライアントの <see cref="DenbunClient.Poll{T}"/> を呼ぶ。
+  /// </remarks>
   public DenbunClientBuilder Poll<T>(
       Request<T> request,
       TimeSpan every,

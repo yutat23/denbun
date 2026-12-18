@@ -246,17 +246,17 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
 
-`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. To send a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
+`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
 
-The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle screen or database failures inside the result handler. If it is omitted, failures are logged as warnings.
+The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
 
 ```csharp
 client.Poll(GetRouting, TimeSpan.FromSeconds(30),
     (routing, token) => UpdateScreenAsync(routing, token),
-    onError: (exception, token) => ShowOfflineAsync(exception, token));
+    onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
 
-When registering with dependency injection, each handler takes an `IServiceProvider` as its first argument (`(services, exception, token) => ...`).
+When registering with dependency injection, each handler takes an `IServiceProvider` as its first argument (`(services, exception, token) => ...`). A `Poll` registered with dependency injection is set up before the client starts, so it queries right after connecting. To finish a startup operation first, do not call `Poll` at registration; start the host, finish the operation, then call `Poll` on the client taken from `IDenbunClientRegistry`. Either way, polling continues after reconnecting.
 
 Some devices are never queried and instead show they are alive by sending something at regular intervals, such as a keep-alive request. For these, set `ReceiveIdleTimeout`. If nothing is received for that long, the connection is replaced.
 
@@ -338,7 +338,7 @@ var options = new ClientOptions
 - It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, replies to device requests, and sends in `InitializeAsync`. The first message on a new connection is not delayed, unless `InitializeAsync` (see [Logging in after connecting](#logging-in-after-connecting)) sent or received something.
 - Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
 - With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
-- If the device also needs the interval before the first message on a new connection, wait in initialization (`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`).
+- If the device also needs the interval before the first message on a new connection, wait in initialization (`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`). This also applies to the first connection. Notifications or requests the device sends during the wait may be dropped as part of [initialization](#logging-in-after-connecting).
 
 ### Replying to requests from the device
 
@@ -395,7 +395,7 @@ var options = new ClientOptions
 - When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
 - A `DeviceException` message goes to the warning log. If this was the last connection failure, it is also in the `InnerException` of `NotConnected` for operations that timed out waiting for the connection. It is kept out of `GetSnapshot().LastError` and the trace `Error`, and given separately in `LastDeviceMessage` and `DeviceMessage`. The monitoring page shows it only when `RecordMessages` is `true`.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
-- When it returns, denbun also collects whatever can be read from the socket immediately. Frames containing bytes read during initialization or by this collection are dropped without recording their contents, never used as a response or notification. Frames that start arriving after the collection are received normally. Whether a frame the device sends right after the login falls on one side or the other depends on timing.
+- When it returns, denbun also reads whatever can be read from the socket immediately. Messages containing bytes read during initialization or by this final read are dropped without recording their contents, never used as a response or notification. Messages that start arriving after the final read are received normally. Whether a message the device sends right after the login is dropped or received normally depends on timing.
 - If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
@@ -457,7 +457,7 @@ var options = new ServerOptions
 
 ### Connecting to one device from a configuration file (without DI)
 
-The endpoint and the message format can be written in a configuration file. To read it, add the `Microsoft.Extensions.Configuration.Json` package and copy `appsettings.json` to the output directory (`CopyToOutputDirectory`).
+The endpoint and the message format can be written in a configuration file. To read it, add the `Microsoft.Extensions.Configuration.Json` package and configure `appsettings.json` to be copied to the output directory (`CopyToOutputDirectory`).
 
 ```json
 {
@@ -481,9 +481,10 @@ var configuration = new ConfigurationBuilder()
 
 await using var client = new DenbunClient(ClientOptions.FromConfiguration(configuration.GetSection("Switcher")));
 client.Start();
+Console.WriteLine((await client.RequestAsync("P")).Text);
 ```
 
-The keys are the same as the properties of `ClientOptions`. `FromConfiguration` throws on unknown keys and invalid values. To keep the message format (`Framing`, `Classify`) in a device class instead, see chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese).
+It can hold the endpoint, timeouts, the send interval, delimiters and so on. `Classify`, `InitializeAsync` and `Framing.Custom` are set in code. Unknown keys and unreadable values throw when the configuration is read; missing required settings and out-of-range values throw when the client is created. To keep the message format (`Framing`, `Classify`) in a device class instead, see chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese).
 
 ### Dependency injection and configuration
 

@@ -171,7 +171,7 @@ catch (DenbunException ex)
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
 - `DenbunException.Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
 
-失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(待ち期限の中で接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
+失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(要求は待ち期限まで接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
 
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は要求を受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
 `QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方が含まれます。
@@ -244,17 +244,17 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 接続した直後と、その後は一定間隔で照会します。通常の要求を先に通し、応答がなければ接続を作り直すので、死活監視を兼ねます。
 
-`Poll` は開始の前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。呼んだ時点でつながっていれば、すぐに 1 回照会します。起動時の操作(電源を入れるなど)を最初の照会より先に送りたい場合は、その操作を終えてから `Poll` を呼びます。
+`Poll` はクライアントの開始の前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。呼んだ時点でつながっていれば、すぐに 1 回照会します。起動時の操作(電源を入れるなど)を最初の照会より先に済ませたい場合は、その操作を終えてから `Poll` を呼びます。
 
-4 つ目の引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。呼ばれただけで機器の故障とはみなさず、画面やデータベースの失敗は結果の処理の中で扱ってください。省略すると警告ログに残します。
+4 つ目の引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさず、画面の更新やデータベースの処理の失敗は、結果の処理の中で扱ってください。`onError` を省略すると、失敗は警告ログに残ります。
 
 ```csharp
 client.Poll(GetRouting, TimeSpan.FromSeconds(30),
     (routing, token) => UpdateScreenAsync(routing, token),
-    onError: (exception, token) => ShowOfflineAsync(exception, token));
+    onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
 
-DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。
+DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。DI で登録した `Poll` は、クライアントの開始前に登録されるので、接続した直後に照会します。起動時の操作を先に済ませたい場合は、登録のときには `Poll` を呼ばず、ホストを起動してその操作を終えた後に、`IDenbunClientRegistry` で取り出したクライアントの `Poll` を呼びます。どちらの登録も、つなぎ直した後も続きます。
 
 こちらから照会せず、機器が一定の間隔で送ってくる電文(生存確認の要求など)で動いていることを確かめる機器では、`ReceiveIdleTimeout` を設定します。何も受信しないままこの時間が過ぎると、接続を作り直します。
 
@@ -321,7 +321,7 @@ await client.SendRawAsync(data, cancellationToken);
 
 ### 送信の間隔
 
-続けて送ると取りこぼす機器では、`SendInterval` を設定します。最後に送り終えた時点と応答を受け取った時点の遅い方から、次の電文を送り始めるまで、この時間を空けます。
+続けて送ると取りこぼす機器では、`SendInterval` を設定します。最後に電文を送り終えた時点と、最後に応答を受け取った時点のうち、遅い方から次の電文を送り始めるまで、この時間を空けます。
 
 ```csharp
 var options = new ClientOptions
@@ -336,7 +336,7 @@ var options = new ClientOptions
 - 要求、片道送信、`PrecededBy` の電文の間、機器からの要求への返信、接続直後の処理での送信の、すべての書き込みに適用します。新しい接続の最初の電文には適用しません。ただし、後で説明する[接続直後の処理](#接続直後の処理ログインなど)で送受信した場合は、その処理を終えた時点から数えます。
 - 要求を始める前に待った時間は `QueueTimeout` に含み、`PrecededBy` の電文の間で待った時間は `ResponseTimeout` に含めません。
 - `PrecededBy` を使う場合、最後の電文を書き始める前に届いた応答は `response.Frames` に残りますが、それで要求は終わりません。
-- 接続を作り直した後の最初の電文にも間隔が要る機器では、接続直後の処理で待ちます(`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`)。
+- 新しい接続の最初の電文にも間隔が要る機器では、接続直後の処理で待ちます(`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`)。最初の接続でも待ちます。待っている間に機器が送った通知や要求は、[接続直後の処理](#接続直後の処理ログインなど)の間に届いたものとして捨てられることがあります。
 
 ### 機器からの要求に返信する
 
@@ -391,9 +391,9 @@ var options = new ClientOptions
 - 初期化を待つ時間も、要求の `QueueTimeout` に含みます。
 - ここで送受信した内容は、電文を Information レベルで記録する `LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。デバッグログに、送信か受信かとバイト数だけを残します。
 - 失敗したときは、何番目の処理で失敗したかと、例外の型だけを記録します。メッセージを残すのは `DeviceException` だけで、その `InnerException` は、ログに出さず、呼び出し側にも渡しません。
-- `DeviceException` のメッセージは、警告ログに入ります。この失敗が最後の接続の失敗だった場合は、接続を待って期限切れになった操作の `NotConnected` の `InnerException` にも入ります。`GetSnapshot().LastError` とトレースの `Error` には入れず、`LastDeviceMessage` と `DeviceMessage` に分けて入れます。監視画面には、`RecordMessages` が `true` のときだけ出ます。
+- `DeviceException` のメッセージは、警告ログに入ります。この失敗が直近の接続の失敗だった場合は、接続を待つ間に期限切れになった操作に届く `NotConnected` の、`InnerException` にも含まれます。`GetSnapshot().LastError` とトレースの `Error` には含めず、それぞれ `LastDeviceMessage` と `DeviceMessage` に別に入れます。監視画面には、`RecordMessages` が `true` のときだけ出ます。
 - 送受信が失敗すると、その時点で接続を閉じます。例外を捕まえて正常に戻っても、失敗として扱います。
-- 処理が戻ると、その時点でソケットからすぐに読み取れる分も回収します。初期化中に読み取ったバイトや、この回収で読み取ったバイトを含む電文は、内容を記録せず、応答にも通知にもせずに捨てます。回収が終わってから届き始めた電文は、通常の受信になります。機器が続けて送った電文でも、どちらになるかは通信のタイミングによります。
+- 処理が終わると、その時点でソケットからすぐに読み取れる分も読み出します。処理の中で読み取ったバイトや、この読み出しで得たバイトを含む電文は、内容を記録せず、応答にも通知にもせずに捨てます。読み出しが終わってから届き始めた電文は、通常の受信になります。ログインの直後に機器が続けて送った電文が、捨てられるか通常の受信になるかは、通信のタイミングによります。
 - 例外を投げるか `InitializationTimeout` を過ぎると、接続を閉じて作り直します。待ち時間は失敗のたびに倍になり、要求が待っていても短縮しません。誤ったパスワードを短い間隔で送り続けないためです。
 - DI では、`denbun.Client("名前").OnInitialize((services, session, token) => ...)` で設定します。パスワードの保管先などのサービスを、接続のたびに `services` から取り出せます。`InitializeAsync` と一緒には設定できません。
 
@@ -455,7 +455,7 @@ var options = new ServerOptions
 
 ### 設定ファイルから 1 台につなぐ(DI を使わない場合)
 
-接続先と電文の形は、設定ファイルに書けます。設定ファイルを読むには、パッケージ `Microsoft.Extensions.Configuration.Json` を追加し、`appsettings.json` を出力先にコピーする設定(`CopyToOutputDirectory`)にします。
+接続先と電文の形は、設定ファイルに書けます。設定ファイルを読むには、パッケージ `Microsoft.Extensions.Configuration.Json` を追加し、`appsettings.json` が出力先にコピーされるよう設定します(`CopyToOutputDirectory`)。
 
 ```json
 {
@@ -479,13 +479,14 @@ var configuration = new ConfigurationBuilder()
 
 await using var client = new DenbunClient(ClientOptions.FromConfiguration(configuration.GetSection("Switcher")));
 client.Start();
+Console.WriteLine((await client.RequestAsync("P")).Text);
 ```
 
-書ける項目は `ClientOptions` のプロパティと同じです。不明な項目や値の誤りは、`FromConfiguration` が例外にします。電文の形(`Framing` や `Classify`)を機器クラスに持たせる書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章にあります。
+接続先、各種の期限、送信の間隔、区切り文字などを書けます。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。不明な項目や読み取れない値は読み込むときに、必須の項目の不足や値の範囲の誤りはクライアントを作るときに、例外になります。電文の形(`Framing` や `Classify`)を機器クラスに持たせる書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章にあります。
 
 ### DI と設定ファイル
 
-ASP.NET Core や Generic Host(パッケージ `Microsoft.Extensions.Hosting` の `Host.CreateApplicationBuilder(args)`)のアプリでは、`AddDenbun` で登録します。
+ASP.NET Core や Generic Host のアプリ(パッケージ `Microsoft.Extensions.Hosting` の `Host.CreateApplicationBuilder(args)`)では、クライアントを `AddDenbun` で登録します。
 
 ```csharp
 using Denbun;
@@ -544,7 +545,7 @@ finally
 }
 ```
 
-設定ファイルは、実行したフォルダ(`dotnet run` ならプロジェクトのフォルダ)の `appsettings.json` から読みます。常駐するアプリでは、処理を `BackgroundService` に書き、`host.RunAsync()` で動かします。
+設定ファイルは、作業フォルダ(コマンドを実行したフォルダ。`dotnet run` ならプロジェクトのフォルダ)の `appsettings.json` から読みます。常駐するアプリでは、処理を `BackgroundService` に書き、`host.RunAsync()` で動かします。
 設定の誤りは起動時に例外になります。`Clients` が見つからないか空のときと、`Clients` の中に `Name` を書いたときも例外になります(名前はキーで決まります)。機器が止まっていても、ホストは起動します。
 
 `OnNotification`、`OnRequest`、`Poll` に渡す処理と `OnInitialize` では、`services` から DI のサービスを取り出せます。`Configure` に渡す処理は、クライアントの一覧(`IDenbunClientRegistry`)を作っている途中で呼ばれます。その中で、クライアントを使うサービス(機器クラスなど)を取り出すと、例外になります。そうしたサービスは、通知などを受け取る処理の中で取り出してください。
