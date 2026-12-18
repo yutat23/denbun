@@ -29,6 +29,23 @@ public sealed class ServerOptions
   /// </summary>
   public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(5);
 
+  /// <summary>
+  /// 同時に接続できる相手の数。超えた接続は、受け付けてすぐに閉じ、警告ログに残す。null(既定)は無制限。
+  /// </summary>
+  /// <remarks>
+  /// 上限に達したときは、新しい接続を断る。古い接続を切ると、誤った接続が、使っている端末を追い出せてしまうため。
+  /// 端末の電源断などで古い接続だけが残ると、端末はつなぎ直せなくなるので、<see cref="ReceiveIdleTimeout"/> も設定すること。
+  /// 相手が切断した後、届いた電文を処理している間(<see cref="DisconnectGracePeriod"/>)は、数に含めない。
+  /// </remarks>
+  public int? MaxConnections { get; set; }
+
+  /// <summary>
+  /// 何も受信しないまま、この時間が過ぎたら切断する。null(既定)は無効。
+  /// 一定の間隔で電文を送ってくる相手で、電源断などで残った接続を片付けるのに使う。
+  /// </summary>
+  /// <remarks>こちらからの送信では延びない。受信した電文の処理が詰まって受信を止めている間は数えない。</remarks>
+  public TimeSpan? ReceiveIdleTimeout { get; set; }
+
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
@@ -64,6 +81,16 @@ public sealed class ServerOptions
 
     Timeouts.Validate(SendTimeout, nameof(SendTimeout));
     Timeouts.Validate(DisconnectGracePeriod, nameof(DisconnectGracePeriod));
+    if (MaxConnections is < 1)
+    {
+      throw new ArgumentException($"{nameof(MaxConnections)} は 1 以上か、無制限の null にしてください: {MaxConnections}");
+    }
+
+    if (ReceiveIdleTimeout is { } idle)
+    {
+      Timeouts.Validate(idle, nameof(ReceiveIdleTimeout));
+    }
+
     TcpKeepAlive?.Validate();
 
     var copy = (ServerOptions)MemberwiseClone();

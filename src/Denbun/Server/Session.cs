@@ -18,7 +18,9 @@ public sealed class Session
   private readonly CancellationTokenSource _closing = new();
   private readonly LogLevel _messageLevel;
   private int _closed;
+  private int _receiving = 1;
   private string? _incompleteData;
+  private string? _disconnectReason;
 
   internal Session(long id, Wire wire, ServerOptions options, ILogger logger, TraceSource trace)
   {
@@ -41,6 +43,9 @@ public sealed class Session
 
   /// <summary>接続しているか。</summary>
   public bool IsConnected => Volatile.Read(ref _closed) == 0;
+
+  /// <summary>受信を続けているか。相手が切断した後、届いた電文を処理している間は false。</summary>
+  internal bool IsReceiving => Volatile.Read(ref _receiving) == 1;
 
   /// <summary>相手の要求とは関係なく電文を送る。複数行の返信で、最後の 1 件より前を送るときにも使う。</summary>
   /// <param name="text">本文。終端は自動で付くため含めない。</param>
@@ -137,7 +142,11 @@ public sealed class Session
     await processing.CompletesWithinAsync(_options.DisconnectGracePeriod, _closing.Token).ConfigureAwait(false);
     Disconnect();
     await processing.ConfigureAwait(false);
-    Trace(TraceKind.Disconnected, e => e.IncompleteData = _incompleteData);
+    Trace(TraceKind.Disconnected, e =>
+    {
+      e.IncompleteData = _incompleteData;
+      e.Error = Volatile.Read(ref _disconnectReason);
+    });
   }
 
   private void Trace(TraceKind kind, Action<TraceEventArgs>? configure = null)
@@ -170,7 +179,7 @@ public sealed class Session
     var buffer = new byte[4096];
     try
     {
-      while (await _wire.ReadAsync(buffer).ConfigureAwait(false) is > 0 and var count)
+      while (await ReadAsync(buffer).ConfigureAwait(false) is > 0 and var count)
       {
         decoder.Append(buffer, count);
         while (decoder.TryRead(out var frame))
@@ -201,8 +210,28 @@ public sealed class Session
             _options.Name, Id, ControlText.Escape(_incompleteData));
       }
 
+      Volatile.Write(ref _receiving, 0);
       _received.Writer.TryComplete();
     }
+  }
+
+  /// <summary>受信する。<see cref="ServerOptions.ReceiveIdleTimeout"/> を過ぎても何も届かなければ切断する。</summary>
+  private async Task<int> ReadAsync(byte[] buffer)
+  {
+    var read = _wire.ReadAsync(buffer);
+    if (_options.ReceiveIdleTimeout is { } idle
+        && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false)
+        && !_closing.IsCancellationRequested)
+    {
+      var reason = $"{idle.TotalSeconds:0.###} 秒、何も受信しなかったため切断しました。";
+      Volatile.Write(ref _disconnectReason, reason);
+      _logger.LogInformation("{Name}: セッション {Id}: {Reason}", _options.Name, Id, reason);
+
+      // 接続を閉じると、待っている受信は例外で終わる
+      Disconnect();
+    }
+
+    return await read.ConfigureAwait(false);
   }
 
   private async Task AddAsync(Frame frame)

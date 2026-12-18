@@ -207,4 +207,22 @@ public class HostingTests
 
     Assert.Contains("クライアント a", error.Message);
   }
+  [Fact]
+  public void サーバーの接続数の上限と無受信の期限を設定ファイルから読める()
+  {
+    var section = Section("""
+        {
+          "Denbun": {
+            "Servers": {
+              "terminal": { "Port": 10200, "Framing": { "Send": "\r" }, "MaxConnections": 1, "ReceiveIdleTimeout": "00:01:00" }
+            }
+          }
+        }
+        """);
+
+    var options = ServerOptions.FromConfiguration(section.GetSection("Servers:terminal"));
+
+    Assert.Equal(1, options.MaxConnections);
+    Assert.Equal(TimeSpan.FromMinutes(1), options.ReceiveIdleTimeout);
+  }
 }

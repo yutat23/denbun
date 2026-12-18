@@ -53,6 +53,8 @@ internal static class ConfigurationReader
         case "FRAMING": options.Framing = ReadFraming(item); break;
         case "SENDTIMEOUT": options.SendTimeout = ReadTime(item); break;
         case "DISCONNECTGRACEPERIOD": options.DisconnectGracePeriod = ReadTime(item); break;
+        case "MAXCONNECTIONS": options.MaxConnections = ReadInt(item); break;
+        case "RECEIVEIDLETIMEOUT": options.ReceiveIdleTimeout = ReadTime(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;
         case "LOGMESSAGES": options.LogMessages = ReadBool(item); break;
         default: throw Unknown(item);

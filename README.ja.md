@@ -324,6 +324,23 @@ foreach (var session in server.Sessions)
 }
 ```
 
+操作端末から接続されるサーバーでは、接続数を限ったり、受信が途絶えた接続を切ったりできます。
+
+```csharp
+var options = new ServerOptions
+{
+    Port = 10200,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    MaxConnections = 1,                              // 1 ポートに端末 1 台
+    ReceiveIdleTimeout = TimeSpan.FromSeconds(60),   // 60 秒、何も受信しなければ切断
+};
+```
+
+- `MaxConnections` に達すると、新しい接続は受け付けてすぐに閉じ、警告ログに残します。使っている接続を追い出すことはありません。
+- **`MaxConnections` を設定するなら、`ReceiveIdleTimeout` も設定してください。** 端末の電源断などで古い接続が残ると、それが切れるまで端末はつなぎ直せません。
+- `ReceiveIdleTimeout` は受信だけを数え、端末への送信では延びません。一定の間隔で何かを送ってくる端末に向いています。
+- 相手が切断した後、届いた電文を処理している間のセッションは、上限の数に含めません。
+
 ### DI と設定ファイル
 
 ```csharp

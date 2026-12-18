@@ -326,6 +326,23 @@ foreach (var session in server.Sessions)
 }
 ```
 
+For a server that operator terminals connect to, you can limit connections and close connections that have gone quiet.
+
+```csharp
+var options = new ServerOptions
+{
+    Port = 10200,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    MaxConnections = 1,                              // One terminal per port
+    ReceiveIdleTimeout = TimeSpan.FromSeconds(60),   // Close after 60 seconds with nothing received
+};
+```
+
+- When `MaxConnections` is reached, new connections are closed as soon as they are accepted, and a warning is logged. The connection in use is never pushed out.
+- **Set `ReceiveIdleTimeout` as well when you set `MaxConnections`.** If a terminal loses power, its old connection can remain, and the terminal cannot connect again until that connection is closed.
+- `ReceiveIdleTimeout` counts only what is received; sending to the terminal does not extend it. It suits terminals that send something at regular intervals.
+- A session whose peer has disconnected does not count toward the limit while its remaining messages are being handled.
+
 ### Dependency injection and configuration
 
 ```csharp

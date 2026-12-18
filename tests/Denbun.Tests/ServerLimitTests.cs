@@ -1,0 +1,155 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Denbun.Tests;
+
+/// <summary>操作端末から接続されるサーバーの、接続数の上限と、無受信の切断。</summary>
+public class ServerLimitTests
+{
+  private static DenbunServer CreateServer(Action<ServerOptions> configure, ListLogger<DenbunServer>? logger = null)
+  {
+    var options = new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    };
+    configure(options);
+    var server = new DenbunServer(options, logger);
+    server.Handle((_, frame, _) => Task.FromResult(Reply.Text("ACK " + frame.Text)));
+    return server;
+  }
+
+  private static async Task<FakeDevice.Link> ConnectAsync(DenbunServer server)
+  {
+    var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+    return new FakeDevice.Link(tcp);
+  }
+
+  [Fact]
+  public async Task 上限に達すると新しい接続を断り_使っている接続は残す()
+  {
+    var logger = new ListLogger<DenbunServer>();
+    await using var server = CreateServer(o => o.MaxConnections = 1, logger);
+    await server.StartAsync();
+    using var first = await ConnectAsync(server);
+    await first.WriteAsync("A\r");
+    Assert.Equal("ACK A", await first.ReadAsync());
+
+    using (var second = await ConnectAsync(server))
+    {
+      Assert.Equal(string.Empty, await second.ReadToEndAsync());
+    }
+
+    Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("上限の 1", StringComparison.Ordinal));
+    await first.WriteAsync("B\r");
+    Assert.Equal("ACK B", await first.ReadAsync());
+    Assert.Single(server.Sessions);
+  }
+
+  [Fact]
+  public async Task 相手が切断したら_届いた電文の処理中でも_すぐにつなぎ直せる()
+  {
+    using var release = new SemaphoreSlim(0);
+    await using var server = CreateServer(o =>
+    {
+      o.MaxConnections = 1;
+      o.DisconnectGracePeriod = TimeSpan.FromSeconds(10);
+    });
+    server.Handle(async (_, frame, ct) =>
+    {
+      await release.WaitAsync(ct);
+      return Reply.Text("ACK " + frame.Text);
+    });
+    await server.StartAsync();
+    using (var first = await ConnectAsync(server))
+    {
+      await first.WriteAsync("SLOW\r");
+    }
+
+    // 前の接続は、処理の猶予の間も残っている。それでも、新しい接続は数に入れずに受け付ける
+    await Wait.UntilAsync(() => server.Sessions.Count == 1 && !server.Sessions[0].IsReceiving, "前の接続の受信の終わり");
+    using var second = await ConnectAsync(server);
+    await second.WriteAsync("B\r");
+    release.Release(2);
+    Assert.Equal("ACK B", await second.ReadAsync());
+  }
+
+  [Fact]
+  public async Task 何も受信しないまま期限が過ぎると切断し_理由をトレースに残す()
+  {
+    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(300));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    await server.StartAsync();
+    var watch = Stopwatch.StartNew();
+    using var link = await ConnectAsync(server);
+
+    await link.WaitForCloseAsync();
+    Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(5));
+    await Wait.UntilAsync(() => traces.Any(t => t.Kind == TraceKind.Disconnected), "切断の記録");
+    Assert.Equal("0.3 秒、何も受信しなかったため切断しました。", traces.First(t => t.Kind == TraceKind.Disconnected).Error);
+  }
+
+  [Fact]
+  public async Task 受信が続いている間は切断しない_送信だけでは延びない()
+  {
+    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(300));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    // 期限より短い間隔で送り続ければ、期限の何倍たっても切れない
+    for (var i = 0; i < 6; i++)
+    {
+      await Task.Delay(100);
+      await link.WriteAsync($"{i}\r");
+      Assert.Equal($"ACK {i}", await link.ReadAsync());
+    }
+
+    // こちらから送り続けても、受信がなければ切る
+    var session = Assert.Single(server.Sessions);
+    var sending = Task.Run(async () =>
+    {
+      while (session.IsConnected)
+      {
+        await session.SendAsync("PING").ContinueWith(static _ => { }, TaskScheduler.Default);
+        await Task.Delay(50);
+      }
+    });
+    await link.ReadToEndAsync();
+    await sending.WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
+  public async Task 処理が詰まって受信を止めている間は_無受信と数えない()
+  {
+    using var release = new SemaphoreSlim(0);
+    await using var server = CreateServer(o => o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(300));
+    server.Handle(async (_, frame, ct) =>
+    {
+      await release.WaitAsync(ct);
+      return Reply.Text("ACK " + frame.Text);
+    });
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    // 処理を待つ電文を上限まで積み、受信を止めさせる
+    await link.WriteAsync(string.Concat(Enumerable.Range(0, 110).Select(i => $"{i}\r")));
+    await Task.Delay(800);
+    Assert.True(Assert.Single(server.Sessions).IsConnected);
+    release.Release(110);
+    Assert.Equal("ACK 0", await link.ReadAsync());
+  }
+
+  [Theory]
+  [InlineData(0)]
+  [InlineData(-1)]
+  public void 上限は1以上にする(int max)
+  {
+    var options = new ServerOptions { Framing = Framing.Delimited(Encoding.ASCII, "\r"), MaxConnections = max };
+    Assert.Throws<ArgumentException>(() => new DenbunServer(options));
+  }
+}

@@ -248,17 +248,30 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private void Accept(Socket listener, Socket socket, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
     var wire = new Wire(socket, _options.TcpKeepAlive);
+    var isFull = false;
     lock (_gate)
     {
       if (_listener == listener)
       {
-        var session = new Session(++_lastSessionId, wire, _options, _logger, _trace);
-        _sessions.Add(session.Id, (session, Task.Run(() => RunSessionAsync(session, handler))));
-        return;
+        // 相手が切断した後、届いた電文を処理しているだけのセッションは数えない。端末がすぐにつなぎ直せるように
+        isFull = _options.MaxConnections is { } max && _sessions.Values.Count(static s => s.Session.IsReceiving) >= max;
+        if (!isFull)
+        {
+          var session = new Session(++_lastSessionId, wire, _options, _logger, _trace);
+          _sessions.Add(session.Id, (session, Task.Run(() => RunSessionAsync(session, handler))));
+          return;
+        }
       }
     }
 
-    // 受け付けている間に停止した
+    // 上限に達しているか、受け付けている間に停止した
+    if (isFull)
+    {
+      _logger.LogWarning(
+          "{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を断りました",
+          Name, _options.MaxConnections, wire.RemoteEndPoint);
+    }
+
     wire.Dispose();
   }
 
