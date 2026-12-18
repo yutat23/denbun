@@ -64,8 +64,9 @@ internal sealed class Connection
   // 書き込みは全てここを通し、1 つずつ行う。操作の電文の間に、要求への返信が入らない
   private readonly SemaphoreSlim _writing = new(1, 1);
 
-  // 機器からの要求。届いた順に 1 件ずつ処理する
-  private readonly Channel<Frame> _requests = Channel.CreateBounded<Frame>(new BoundedChannelOptions(MaxPendingRequests) { SingleReader = true });
+  // 機器からの要求と、受信した時点で設定されていた処理。届いた順に 1 件ずつ処理する
+  private readonly Channel<(Frame Frame, Func<Frame, CancellationToken, Task<Reply>> Handler)> _requests =
+      Channel.CreateBounded<(Frame, Func<Frame, CancellationToken, Task<Reply>>)>(new BoundedChannelOptions(MaxPendingRequests) { SingleReader = true });
 
   // 以下を守る。応答の到着、期限切れ、切断のどれが先かは、ここだけで決まる
   private readonly object _gate = new();
@@ -692,7 +693,12 @@ internal sealed class Connection
 
     if (kind == FrameKind.Request)
     {
-      if (!_requests.Writer.TryWrite(frame))
+      // 処理は受信した時点で決める。停止して別の処理を設定し直した後に、前の接続の要求が新しい処理へ渡らないようにする
+      if (_getRequestHandler() is not { } handler)
+      {
+        _monitor.RequestNotHandled(frame);
+      }
+      else if (!_requests.Writer.TryWrite((frame, handler)))
       {
         throw new DispatchException($"機器からの要求が、処理されないまま {MaxPendingRequests} 件たまりました。");
       }
@@ -717,16 +723,17 @@ internal sealed class Connection
   {
     while (await _requests.Reader.WaitToReadAsync().ConfigureAwait(false))
     {
-      while (_requests.Reader.TryRead(out var frame))
+      while (_requests.Reader.TryRead(out var request))
       {
-        if (_getRequestHandler() is not { } handler)
+        var (frame, handler) = request;
+
+        // 接続を閉じると決めた直後は、処理に渡すトークンのキャンセルがまだ届いていないことがある。閉じる理由と同じロックで決める
+        CancellationToken token;
+        lock (_gate)
         {
-          _monitor.RequestNotHandled(frame);
-          continue;
+          token = _reason is not null ? new CancellationToken(canceled: true) : _handlerClosing.Token;
         }
 
-        // 接続を閉じた直後は、処理に渡すトークンのキャンセルがまだ届いていないことがある
-        var token = _closed.Task.IsCompleted ? new CancellationToken(canceled: true) : _handlerClosing.Token;
         try
         {
           var reply = await handler(frame, token).ConfigureAwait(false);

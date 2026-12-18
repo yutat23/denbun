@@ -365,12 +365,14 @@ function buildDetail(row) {
  * 送信欄から同じように送り直せる電文。文字列 1 件の操作に限る。
  * 先に送る電文がある操作は、送信欄では 1 行ずつ応答を待って送るので、元と同じ送り方にならない。
  * バイト列で送った電文は、読める形に直してあるので、文字列として送ると別のバイト列になる。
+ * 改行を含む電文や空の電文も除く。送信欄は 1 行を 1 件として送るので、別々の電文に分かれたり、消えたりする。
  */
 function resendableOf(item) {
   const requests = requestsOf(item);
   if (requests.length !== 1) return null;
   const [request] = requests;
-  return request.messages?.length === 1 && !request.raw && !request.truncated ? request.messages[0] : null;
+  const message = request.messages?.length === 1 && !request.raw && !request.truncated ? request.messages[0] : null;
+  return message && !/[\r\n]/.test(message) ? message : null;
 }
 
 /** 詳細では、電文の終端まで見せる。 */

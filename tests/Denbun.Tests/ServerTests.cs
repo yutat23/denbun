@@ -307,6 +307,73 @@ public class ServerTests
   }
 
   [Fact]
+  public async Task キャンセルが進まず処理が終わらなくても_期限付きの停止は全員を切断して戻る()
+  {
+    using var blocker = new ManualResetEventSlim();
+    await using var server = CreateServer();
+    var registered = new CountdownEvent(2);
+    server.Handle(async (_, _, token) =>
+    {
+      var wait = Task.Delay(Timeout.Infinite, token);
+
+      // 後から登録した処理が先に呼ばれて止まるので、上の待ちのキャンセルまで進まない
+      token.Register(() => blocker.Wait());
+      registered.Signal();
+      await wait;
+      return Reply.None;
+    });
+    await server.StartAsync();
+    try
+    {
+      using var first = await ConnectAsync(server);
+      using var second = await ConnectAsync(server);
+      await first.WriteAsync("A\r");
+      await second.WriteAsync("A\r");
+      Assert.True(await Task.Run(() => registered.Wait(Wait.Limit)));
+
+      using var limit = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(
+          () => Task.Run(() => server.StopAsync(limit.Token)).WaitAsync(TimeSpan.FromSeconds(10)));
+
+      await first.WaitForCloseAsync();
+      await second.WaitForCloseAsync();
+    }
+    finally
+    {
+      blocker.Set();
+    }
+  }
+
+  [Theory]
+  [InlineData("text", false)]
+  [InlineData("raw-string", true)]
+  [InlineData("raw-bytes", true)]
+  public async Task 返信の記録は_組み立て済みの電文かどうかを示す(string kind, bool isRaw)
+  {
+    await using var server = CreateServer();
+    var sending = new TaskCompletionSource<TraceEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending)
+      {
+        sending.TrySetResult(e);
+      }
+    };
+    server.Handle((_, _, _) => Task.FromResult(kind switch
+    {
+      "text" => Reply.Text("ACK"),
+      "raw-string" => Reply.Raw("ACK#"),
+      _ => Reply.Raw("ACK#"u8.ToArray()),
+    }));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await link.WriteAsync("A\r");
+    Assert.Equal("ACK", await link.ReadAsync("#"));
+
+    Assert.Equal(isRaw, (await sending.Task.WaitAsync(Wait.Limit)).IsRaw);
+  }
+
+  [Fact]
   public async Task 複数の受信処理が同時に停止を呼んでも_止まらない()
   {
     await using var server = CreateServer();

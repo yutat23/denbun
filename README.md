@@ -179,6 +179,7 @@ var options = new ClientOptions
 
 - The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it.
 - Only the connection is replaced. A request waiting for its response fails with `PossiblySent`; requests not yet sent wait for the next connection until `QueueTimeout`.
+- The idle time counts from the last receive, not from sending, so it is independent of the response timeout. For example, with `ReceiveIdleTimeout` at 90 seconds and `ResponseTimeout` at 5 seconds, a request sent 89 seconds after the last receive sees the connection replaced after about 1 second and fails with `ConnectionLost` / `PossiblySent`.
 
 ### Notifications from the device
 
@@ -265,7 +266,9 @@ client.Start();
 - The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
 - Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, both sides wait forever.
 - Requests are handled one at a time, in order of arrival on each connection. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
-- Requests that arrived before the connection was lost are still passed to the handler. In that case the token is already canceled and the reply is discarded. Decide from the request whether to only record it or to carry on with the work.
+- Requests that arrived before the connection was lost are still passed to the handler. In that case the token is already canceled and the reply is discarded. Decide from the request whether to only record it or to carry on with the work. If the work must not run after a disconnect, call `token.ThrowIfCancellationRequested()` first.
+- After a reconnect, handlers for the old and the new connection can run at the same time, and a received request can start being handled after the client has stopped. The handler is the one set when the request was received, so if you stop and set `OnRequest` again, requests from the old connection still go to the old handler.
+- A device that did not get the reply may send the same request again, and the handler is then called twice. To avoid duplicates, use a number the device puts in the request.
 
 ### Logging in after connecting
 

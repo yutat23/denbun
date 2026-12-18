@@ -90,6 +90,8 @@ internal sealed class Poller<T>(
         return;
       }
 
+      // 停止や登録の解除の後に、古い結果を渡さない
+      token.ThrowIfCancellationRequested();
       await onResult(result, userToken).ConfigureAwait(false);
     }
     catch (Exception ex) when (!token.IsCancellationRequested)

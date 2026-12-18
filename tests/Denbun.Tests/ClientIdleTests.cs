@@ -135,6 +135,42 @@ public class ClientIdleTests
   }
 
   [Fact]
+  public async Task 最後の受信から長くたって送った要求は_応答の期限より先に無受信の期限で失敗する()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(500);
+      o.ResponseTimeout = TimeSpan.FromSeconds(20);
+    });
+    using var link = await device.AcceptAsync();
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    await Task.Delay(300);
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+
+    var failure = await Create.FailureAsync(client.RequestAsync("A"));
+
+    Assert.Equal(DenbunFailure.ConnectionLost, failure.Reason);
+    Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"{watch.Elapsed}");
+  }
+
+  [Fact]
+  public async Task 応答の期限の方が先に来れば_応答の期限切れになる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.ReceiveIdleTimeout = TimeSpan.FromSeconds(20);
+      o.ResponseTimeout = TimeSpan.FromMilliseconds(300);
+    });
+    using var link = await device.AcceptAsync();
+
+    var failure = await Create.FailureAsync(client.RequestAsync("A"));
+
+    Assert.Equal(DenbunFailure.ResponseTimeout, failure.Reason);
+  }
+
+  [Fact]
   public void 期限は正の時間に限る()
   {
     Assert.Throws<ArgumentOutOfRangeException>(() => new DenbunClient(Create.Options(1, o => o.ReceiveIdleTimeout = TimeSpan.Zero)));

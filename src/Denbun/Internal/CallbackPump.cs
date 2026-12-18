@@ -55,9 +55,10 @@ internal sealed class CallbackPump<T>
       {
         try
         {
-          await _callback(item, _stopping.Token).ConfigureAwait(false);
+          // 停止を決めた後に残りを処理する場合は、キャンセルが別の流れで届く前でも、キャンセル済みのトークンを渡す
+          await _callback(item, _stopped ? new CancellationToken(canceled: true) : _stopping.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        catch (OperationCanceledException) when (_stopped)
         {
           // 停止による中断
         }

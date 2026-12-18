@@ -96,11 +96,13 @@ public class DeviceRequestTests
     using var device = new FakeDevice();
     await using var client = Start(device);
     using var release = new SemaphoreSlim(0);
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var handled = new ConcurrentQueue<(string Text, bool Canceled)>();
     client.OnRequest(async (f, ct) =>
     {
       if (f.Text == "REQ1")
       {
+        started.TrySetResult();
         await release.WaitAsync();
       }
 
@@ -111,7 +113,7 @@ public class DeviceRequestTests
     using (var old = await device.AcceptAsync())
     {
       await old.WriteAsync("REQ1\r");
-      await Task.Delay(50);
+      await started.Task.WaitAsync(Wait.Limit);
       await old.WriteAsync("REQ2\r");
       await Wait.UntilAsync(() => client.GetSnapshot().MessagesReceived == 2, "2 件目の要求の受信");
     }
@@ -123,6 +125,83 @@ public class DeviceRequestTests
 
     Assert.Equal([("REQ1", true), ("REQ2", true)], handled);
     await fresh.AssertSilentAsync(300);
+  }
+
+  [Fact]
+  public async Task 処理は要求を受信した時点で決まり_停止して設定し直しても前の接続の要求は前の処理に渡る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    using var release = new SemaphoreSlim(0);
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var first = new ConcurrentQueue<string>();
+    var second = new ConcurrentQueue<string>();
+    client.OnRequest(async (f, _) =>
+    {
+      if (f.Text == "REQ1")
+      {
+        started.TrySetResult();
+        await release.WaitAsync();
+      }
+
+      first.Enqueue(f.Text);
+      return Reply.None;
+    });
+    client.Start();
+    using (var old = await device.AcceptAsync())
+    {
+      await old.WriteAsync("REQ1\r");
+      await started.Task.WaitAsync(Wait.Limit);
+      await old.WriteAsync("REQ2\r");
+      await Wait.UntilAsync(() => client.GetSnapshot().MessagesReceived == 2, "2 件目の要求の受信");
+      await client.StopAsync().WaitAsync(Wait.Limit);
+    }
+
+    client.OnRequest((f, _) =>
+    {
+      second.Enqueue(f.Text);
+      return Task.FromResult(Reply.None);
+    });
+    client.Start();
+    using var fresh = await device.AcceptAsync();
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    release.Release();
+    await Wait.UntilAsync(() => first.Count == 2, "前の処理");
+
+    await fresh.WriteAsync("REQ3\r");
+    await Wait.UntilAsync(() => second.Count == 1, "新しい処理");
+    Assert.Equal(["REQ1", "REQ2"], first);
+    Assert.Equal(["REQ3"], second);
+  }
+
+  [Theory]
+  [InlineData("text", false)]
+  [InlineData("raw-string", true)]
+  [InlineData("raw-bytes", true)]
+  public async Task 返信の記録は_組み立て済みの電文かどうかを示す(string kind, bool isRaw)
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    var sending = new TaskCompletionSource<TraceEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending)
+      {
+        sending.TrySetResult(e);
+      }
+    };
+    client.OnRequest((_, _) => Task.FromResult(kind switch
+    {
+      "text" => Reply.Text("ACK"),
+      "raw-string" => Reply.Raw("ACK\r"),
+      _ => Reply.Raw("ACK\r"u8.ToArray()),
+    }));
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("REQ\r");
+    Assert.Equal("ACK", await link.ReadAsync());
+
+    Assert.Equal(isRaw, (await sending.Task.WaitAsync(Wait.Limit)).IsRaw);
   }
 
   [Fact]
