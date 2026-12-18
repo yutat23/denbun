@@ -243,7 +243,9 @@ public class WebUITests
     var logs = site.Logs.Messages;
     Assert.Contains(logs, m => m.Contains("127.0.0.1", StringComparison.Ordinal) && m.Contains(site.Client.Name, StringComparison.Ordinal)
         && m.Contains("応答を受信しました", StringComparison.Ordinal));
-    Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains(record ? "応答" : "ResponseTimeout", StringComparison.Ordinal));
+    Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains(record ? "応答" : "ResponseTimeout", StringComparison.Ordinal)
+        && m.Contains("結果: 届いたかどうか分からない", StringComparison.Ordinal));
+    Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains("結果: 送っていない", StringComparison.Ordinal));
     Assert.Equal(record, logs.Any(m => m.Contains("SECRETCMD", StringComparison.Ordinal)));
     Assert.Equal(record, logs.Any(m => m.Contains("SILENT", StringComparison.Ordinal)));
     Assert.Equal(!record, logs.Any(m => m.Contains("9 文字", StringComparison.Ordinal)));

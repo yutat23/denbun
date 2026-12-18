@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 
 namespace Denbun.Tests;
 
@@ -428,8 +429,10 @@ public class PendingOperationTests
       Assert.Equal("a", (await first.WaitAsync(Wait.Limit)).Text);
       var failure = await Create.FailureAsync(second);
       Assert.Equal(DenbunFailure.ConnectionLost, failure.Reason);
-      var count = received.Split("B\r").Length - 1;
-      Assert.True(failure.Delivery == DeliveryState.NotSent ? count == 0 : count <= 1, $"{failure.Delivery} で {count} 回届いた");
+      // 送っていなければ何も届かない。届いたかもしれないなら、途中までを含めて 1 回まで
+      Assert.True(
+          failure.Delivery == DeliveryState.NotSent ? received.Length == 0 : received is "" or "B" or "B\r",
+          $"{failure.Delivery} で {JsonSerializer.Serialize(received)} が届いた");
 
       // 次の接続で最初に届くのは、新しく並べた操作
       using var again = await device.AcceptAsync();
