@@ -11,31 +11,13 @@ await using var stub = new MonitorStub(ServerOptions.FromConfiguration(builder.C
 await stub.StartAsync();
 
 // 接続の設定(Connection)は ClientOptions として読み、電文の形などは機器クラスが加える。機器IDは機器クラスの設定
-var monitors = builder.Configuration.GetSection("Monitors").GetChildren().ToArray();
 builder.Services.AddDenbun(denbun =>
 {
-  foreach (var section in monitors)
+  foreach (var section in builder.Configuration.GetSection("Monitors").GetChildren())
   {
-    var name = section.Key;
-    var options = ClientOptions.FromConfiguration(section.GetSection("Connection"));
-    MonitorDevice.Configure(options);
-
-    // 状態の定期照会。死活監視も兼ねる。
-    // 機器クラスはクライアントを使って作るので、ここでは作らずに、結果を渡すときに取り出す
-    denbun.AddClient(name, options).Poll(MonitorDevice.PowerQuery(ReadId(section)), TimeSpan.FromSeconds(30), (services, state, _) =>
-    {
-      services.GetRequiredKeyedService<MonitorDevice>(name).Remember(state);
-      return Task.CompletedTask;
-    });
+    denbun.AddMonitor(section.Key, ClientOptions.FromConfiguration(section.GetSection("Connection")), ReadId(section));
   }
 });
-
-foreach (var section in monitors)
-{
-  var id = ReadId(section);
-  builder.Services.AddKeyedSingleton(section.Key, (services, key) =>
-      new MonitorDevice(services.GetRequiredService<IDenbunClientRegistry>().GetRequired((string)key!), id));
-}
 
 using var host = builder.Build();
 await host.StartAsync();
@@ -52,9 +34,9 @@ finally
 }
 
 static char ReadId(IConfigurationSection section)
-    => section["MonitorId"] is [var id] && char.IsAsciiDigit(id)
+    => section["MonitorId"] is [var id] && char.IsAsciiLetterOrDigit(id)
         ? id
-        : throw new FormatException($"設定 {section.Path}:MonitorId は 1 桁の数字で指定してください。");
+        : throw new FormatException($"設定 {section.Path}:MonitorId は英数字 1 文字で指定してください。");
 
 static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub stub)
 {
@@ -63,7 +45,7 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
   Console.WriteLine($"ロビー: {await lobby.GetPowerAsync()} / ホール: {await hall.GetPowerAsync()}");
 
   Console.WriteLine("--- 2. モニターが操作を断る。接続はそのまま使える");
-  stub.Unavailable = '2';
+  stub.Refuse('2');
   try
   {
     await hall.SetPowerAsync(on: true);
@@ -73,19 +55,20 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
     Console.WriteLine(ex.Message);
   }
 
-  stub.Unavailable = null;
+  stub.Refuse('2', refuse: false);
 
-  Console.WriteLine("--- 3. 応答の BCC が壊れている。中身を信用せず、接続を作り直す");
-  stub.CorruptNextReply = true;
+  Console.WriteLine("--- 3. 電源は切れたが、応答の BCC が壊れている。応答を信用せず、接続を作り直す");
+  stub.CorruptNextPowerChangeReply('1');
   try
   {
-    await lobby.GetPowerAsync();
+    await lobby.SetPowerAsync(on: false);
   }
   catch (DenbunException ex)
   {
+    // 届いた可能性がある(PossiblySent)ので、送り直さずに照会する
     Console.WriteLine($"{ex.Reason} / {ex.Delivery}: {ex.Message}");
   }
 
-  Console.WriteLine($"覚えている状態は変わらない: ロビー {lobby.LastKnownPower}");
-  Console.WriteLine($"つなぎ直して照会: ロビー {await lobby.GetPowerAsync()}");
+  Console.WriteLine($"確かめた状態は変えない: ロビー {lobby.LastKnownPower}");
+  Console.WriteLine($"つなぎ直して照会: ロビー {await lobby.GetPowerAsync()}(実際には切れていた)");
 }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Denbun.Tests;
+using Microsoft.Extensions.DependencyInjection;
 using Sample;
 
 namespace Denbun.Samples.Tests;
@@ -30,20 +31,122 @@ public sealed class MonitorDeviceTests
   }
 
   [Fact]
+  public void 電文を仕様どおりに組み立てる()
+  {
+    // 組み立て方を誤ったまま送受信の両方で使っても気づけるよう、期待値は仕様から別に計算しておく
+    byte[] expected = [0x01, 0x31, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x57, 0x0D];
+    Assert.Equal(expected, MonitorProtocol.Build('1', "POWER?"));
+  }
+
+  [Theory]
+  [InlineData('#', "POWER?")]
+  [InlineData('1', "POWER?\r")]
+  [InlineData('1', "電源?")]
+  public void 機器IDが英数字でないか_本文がASCIIの表示できる文字でなければ組み立てない(char id, string body)
+      => Assert.Throws<ArgumentException>(() => MonitorProtocol.Build(id, body));
+
+  [Fact]
+  public void 本文が255文字を超えると組み立てない()
+  {
+    Assert.Equal(255 + 6, MonitorProtocol.Build('1', new string('A', 255)).Length);
+    Assert.Throws<ArgumentException>(() => MonitorProtocol.Build('1', new string('A', 256)));
+  }
+
+  [Fact]
   public async Task BCCがCRと同じ値でも_長さで切り出す()
   {
-    // 応答 POWER=1 の BCC が 0x0D になる機器ID
-    var id = Enumerable.Range('A', 26).Select(c => (char)c).First(c => MonitorProtocol.Build(c, "POWER=1")[^2] == 0x0D);
+    // 機器ID Y の POWER=1 は、BCC が 0x0D になる
+    byte[] reply = [0x01, 0x59, 0x30, 0x37, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3D, 0x31, 0x0D, 0x0D];
     using var device = new FakeDevice();
     using var client = Started(device.Port);
-    var monitor = new MonitorDevice(client, id);
+    var monitor = new MonitorDevice(client, 'Y');
 
     var query = monitor.GetPowerAsync();
     using var link = await device.AcceptAsync();
-    Assert.Equal(MonitorProtocol.Build(id, "POWER?"), await link.ReadBytesAsync(QueryLength));
-    await link.WriteBytesAsync(MonitorProtocol.Build(id, "POWER=1"));
+    await link.ReadBytesAsync(QueryLength);
+    await link.WriteBytesAsync(reply);
 
     Assert.True(await query.WaitAsync(Wait.Limit));
+  }
+
+  [Fact]
+  public async Task スタブは壊れた要求を実行せず_応答もしない()
+  {
+    await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
+    await stub.StartAsync();
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, stub.Port);
+    var stream = tcp.GetStream();
+    var corrupted = MonitorProtocol.Build('1', "POWER=1");
+    corrupted[^2] ^= 0xFF;
+
+    await stream.WriteAsync(corrupted);
+    await stream.WriteAsync(MonitorProtocol.Build('1', "POWER?"));
+
+    // 壊れた要求には応答せず、次の照会には電源が切れたままと答える
+    var expected = MonitorProtocol.Build('1', "POWER=0");
+    var received = new byte[expected.Length];
+    await stream.ReadExactlyAsync(received).AsTask().WaitAsync(Wait.Limit);
+    Assert.Equal(expected, received);
+    Assert.False(stub.IsOn('1'));
+  }
+
+  [Fact]
+  public async Task 電源を切った応答が壊れていても_確かめた状態は変えず_つなぎ直した照会で実際の状態が分かる()
+  {
+    await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
+    await stub.StartAsync();
+    using var lobbyClient = Started(stub.Port);
+    using var hallClient = Started(stub.Port);
+    var lobby = new MonitorDevice(lobbyClient, '1');
+    var hall = new MonitorDevice(hallClient, '2');
+    await lobby.SetPowerAsync(on: true);
+
+    stub.CorruptNextPowerChangeReply('1');
+
+    // 他の機器の応答や、照会の応答は壊さない
+    Assert.False(await hall.GetPowerAsync());
+    await hall.SetPowerAsync(on: true);
+    Assert.True(await lobby.GetPowerAsync());
+
+    var ex = await Create.FailureAsync(lobby.SetPowerAsync(on: false));
+    Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
+    Assert.Equal(DeliveryState.PossiblySent, ex.Delivery);
+    Assert.True(lobby.LastKnownPower);
+    Assert.False(stub.IsOn('1'));
+
+    Assert.False(await lobby.GetPowerAsync());
+    Assert.False(lobby.LastKnownPower);
+  }
+
+  [Fact]
+  public async Task DIに2台登録しても_定期照会の結果は混ざらない()
+  {
+    await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
+    await stub.StartAsync();
+    using (var setup = Started(stub.Port))
+    {
+      await new MonitorDevice(setup, '1').SetPowerAsync(on: true);
+    }
+
+    var services = new ServiceCollection();
+    services.AddDenbun(denbun =>
+    {
+      denbun.AddMonitor("lobby", Create.Options(stub.Port), '1');
+      denbun.AddMonitor("hall", Create.Options(stub.Port), '2');
+    });
+    await using var provider = services.BuildServiceProvider();
+    foreach (var client in provider.GetRequiredService<IDenbunClientRegistry>().Clients)
+    {
+      client.Start();
+    }
+
+    // つないだ直後に定期照会が届く
+    var lobby = provider.GetRequiredKeyedService<MonitorDevice>("lobby");
+    var hall = provider.GetRequiredKeyedService<MonitorDevice>("hall");
+    await Wait.UntilAsync(() => lobby.LastKnownPower is not null && hall.LastKnownPower is not null, "定期照会の結果を覚える");
+    Assert.True(lobby.LastKnownPower);
+    Assert.False(hall.LastKnownPower);
   }
 
   [Fact]

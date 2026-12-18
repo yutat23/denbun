@@ -7,7 +7,7 @@ namespace Sample;
 /// <summary>
 /// 架空のモニターの電文。組み立て方と確かめ方は、全てここに置く。
 /// <code>
-/// SOH(0x01)  機器ID(1 文字)  本文の長さ(16 進 2 桁)  本文(ASCII)  BCC(1 バイト)  CR(0x0D)
+/// SOH(0x01)  機器ID(英数字 1 文字)  本文の長さ(16 進 2 桁)  本文(ASCII)  BCC(1 バイト)  CR(0x0D)
 /// </code>
 /// BCC は、機器ID から本文の最後までの各バイトの排他的論理和。CR と同じ 0x0D になることもあるので、終端ではなく長さで切り出す。
 /// </summary>
@@ -39,8 +39,21 @@ internal static class MonitorProtocol
   });
 
   /// <summary>電文を組み立てる。</summary>
+  /// <param name="id">機器ID。英数字 1 文字。</param>
+  /// <param name="body">本文。ASCII の表示できる文字で、255 文字まで。</param>
   public static byte[] Build(char id, string body)
   {
+    if (!char.IsAsciiLetterOrDigit(id))
+    {
+      throw new ArgumentException($"機器ID は英数字 1 文字です: {id}", nameof(id));
+    }
+
+    // 長さは 16 進 2 桁。ASCII にない文字は、黙って ? に置き換えられてしまう
+    if (body.Length > 0xFF || body.Any(c => c is < ' ' or > '~'))
+    {
+      throw new ArgumentException("本文は、ASCII の表示できる文字で 255 文字までです。", nameof(body));
+    }
+
     var data = new byte[body.Length + Overhead];
     data[0] = Soh;
     Encoding.ASCII.GetBytes($"{id}{body.Length:X2}{body}", 0, body.Length + 3, data, 1);
@@ -50,10 +63,18 @@ internal static class MonitorProtocol
   }
 
   /// <summary>
-  /// 届いた電文が壊れていないかを確かめる。壊れていれば例外を投げ、接続を作り直させる。
+  /// 届いた電文を確かめる。壊れていれば例外を投げ、接続を作り直させる。
   /// どこまでが壊れていたか分からないので、続きを読み進めない。
   /// </summary>
   public static FrameKind Classify(Frame frame)
+  {
+    Validate(frame);
+    return FrameKind.Response;
+  }
+
+  /// <summary>電文の最後が CR で、BCC が一致するかを確かめる。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
+  /// <exception cref="FormatException">壊れている場合。</exception>
+  public static void Validate(Frame frame)
   {
     var data = frame.Payload.Span;
     if (data[^1] != Cr)
@@ -65,8 +86,6 @@ internal static class MonitorProtocol
     {
       throw new FormatException("BCC が一致しません。");
     }
-
-    return FrameKind.Response;
   }
 
   /// <summary>応答の本文を取り出す。別の機器への応答なら例外を投げる。</summary>

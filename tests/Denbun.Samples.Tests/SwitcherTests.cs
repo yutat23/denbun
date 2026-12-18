@@ -22,6 +22,7 @@ public sealed class SwitcherTests
       Assert.Equal(new[] { 9, 2, 3, 4 }, await switcher.GetRoutingAsync());
 
       await Assert.ThrowsAsync<DeviceException>(() => switcher.SwitchAsync(output: 99, input: 1));
+      await Assert.ThrowsAsync<DeviceException>(() => switcher.SwitchAsync(output: 1, input: 0));
       Assert.Equal(new[] { 9, 2, 3, 4 }, await switcher.GetRoutingAsync());
     }
     finally
@@ -38,6 +39,8 @@ public sealed class SwitcherTests
   [InlineData("0;2;3;4")]
   [InlineData("-1;2;3;4")]
   [InlineData(" 1;2;3;4")]
+  [InlineData("+1;2;3;4")]
+  [InlineData("99999999999;2;3;4")]
   [InlineData("")]
   public async Task 状態の応答は_出力4個分の1以上の整数に限る(string body)
   {

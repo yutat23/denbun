@@ -43,7 +43,7 @@ internal sealed class SwitcherStub(IConfiguration configuration, ILogger<DenbunS
     var parts = command[1..].Split('=');
     if (parts.Length != 2
         || !int.TryParse(parts[0], out var output) || output < 1 || output > _routing.Length
-        || !int.TryParse(parts[1], out var input))
+        || !int.TryParse(parts[1], out var input) || input < 1)
     {
       return Reply.Text("", "!");
     }
