@@ -302,7 +302,8 @@ public sealed class MixerTests
     await using (client)
     {
       client.Start();
-      using var link = await LoginAsync(device, "secret", loginResult: "LOGIN OK\r!VOL=80\r");
+      // ログイン直後の通知は捨てられることがある。照会の応答と値を変え、照会の結果を覚えたことを確かめる
+      using var link = await LoginAsync(device, "secret", loginResult: "LOGIN OK\r!VOL=70\r");
 
       Assert.Equal("VOL?", await link.ReadAsync());
       await link.WriteAsync("VOL=80\r");

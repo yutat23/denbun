@@ -7,12 +7,12 @@
 ## 向いている機器
 
 映像切替器、電源制御器、計測器など、`P` + CR を送ると `1;2;3#` が返るような機器を相手にする用途に向いています。
-終端の付け外し、要求と応答の対応付け、再接続、期限の管理を引き受けます。
+終端の付け外し、要求と応答の対応付け、再接続、期限(タイムアウト)の管理を引き受けます。
 
 - 機器と TCP でつなぎ、つないだままにして使います。機器の代わりに応答するスタブ(サーバー)も書けます。
-- 区切り文字で終わる電文、長さを持つ電文、バイナリの電文を扱えます。
+- 区切り文字で終わる電文、長さを書いた欄を持つ電文、バイナリの電文を扱えます。
 - 照会と応答のほか、応答のない電文、機器からの通知、機器からの要求、接続直後のログインに対応します。
-- TCP 以外(UDP、シリアルなど)と、暗号化した通信には対応しません。
+- TCP 以外(UDP、シリアルなど)と、暗号化された通信(TLS など)には対応しません。
 
 ## 対応環境
 
@@ -51,13 +51,15 @@ Console.WriteLine(frame.Text);       // "1;2;3"(終端は含まない)
 Console.WriteLine(frame.Terminator); // "#"
 ```
 
-クライアントは機器 1 台につき 1 つ作り、使い回します。接続はつないだままにするので、電文ごとに接続と切断を繰り返すことはありません。
-全てのメンバーは複数のスレッドから同時に呼べます。要求は 1 件ずつ順に送られます。
+クライアントは機器 1 台につき 1 つ作り、使い回します。接続は切らずに使い続けるので、電文ごとに接続と切断を繰り返すことはありません。
+すべてのメンバーは複数のスレッドから同時に呼べます。要求は 1 件ずつ順に送られます。
 以下の例の `client` は、ここで作ったクライアントです。
+`192.0.2.10:5000` は例の接続先です。機器が手元にない場合は、[動かしてみる](#動かしてみる)のサンプルで試せます。
 
 ### 要求を定義する
 
 電文と応答の読み方は、使い回せる `Request` にまとめます。
+`Request` はクラスの `static readonly` フィールドに置きます(例ではクラスの宣言を省いています)。
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
@@ -72,21 +74,22 @@ static readonly Request<int[]> GetRouting = Request
 
 `Parse` では、応答が期待した形かまで確かめます。投げた例外の種類で、その後の動きが変わります。
 
-| `Parse` の結果 | 呼び出し側 | 接続 |
+| `Parse` の結果 | 呼び出し側に届くもの | 接続 |
 |---|---|---|
 | 値を返した | その値 | そのまま |
-| `DeviceException` を投げた | そのまま届く | そのまま |
+| `DeviceException` を投げた | その `DeviceException` | そのまま |
 | それ以外の例外を投げた(`int.Parse` の失敗など) | `DenbunException`(`ProtocolViolation`) | 作り直す |
 
-`DeviceException` は、仕様書に異常や拒否と書かれた応答だけに使ってください。予想外の応答は、別の要求の応答かもしれません。接続を作り直して、次の要求に持ち越さないようにします。
-`Parse` は通信の処理の中で、呼び出し側がキャンセルした後にも呼ばれます。短い変換だけを書き、状態の保存などは結果を受け取ってから行います。
+`DeviceException` は、仕様書に異常や拒否と書かれた応答だけに使ってください。予想外の応答は、別の要求の応答かもしれません。それ以外の例外なら接続を作り直すので、ずれを次の要求に持ち越しません。
+`Parse` は通信の処理の途中で呼ばれます。送信の後に呼び出し側がキャンセルしても、応答が届けば呼ばれます。通信を止めないよう短い変換だけを書き、状態の保存などは結果を受け取ってから行います。
 
 ### 機器クラスにまとめる
 
 機器ごとの電文は、`DenbunClient` を受け取る普通のクラスにまとめると使い回せます。
-次の例は、上の `GetRouting` と同じ照会に、切替を加えたものです。
+次の例は、上の `GetRouting` と同じ照会に、切替を加えたものです。クラスは別のファイルに置きます。
 
 ```csharp
+// Switcher.cs
 // 架空の映像切替器。X{出力}={入力} で切り替え(成功すると # だけを返す)、P で状態を照会する
 sealed class Switcher(DenbunClient client)
 {
@@ -116,22 +119,25 @@ sealed class Switcher(DenbunClient client)
 ```
 
 ```csharp
+// Program.cs。client は最初の例で作ったもの
 var switcher = new Switcher(client);
-await switcher.SwitchAsync(output: 1, input: 9, cancellationToken); // 切替の応答を確かめる
-int[] routing = await switcher.GetRoutingAsync(cancellationToken);   // 切替後の状態を照会する
+await switcher.SwitchAsync(output: 1, input: 9); // 切替の応答を確かめる
+int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会する
 ```
 
-1 つの要求は、既定では最初の応答で完了します。この機器のように照会だけでなく切替にも応答が返る場合は、切替と照会を別の要求にして、順に待ちます。
+1 つの要求は、既定では最初の応答で完了します。この機器のように照会だけでなく切替にも応答が返る場合は、切替と照会を別の要求にして、1 つずつ送って応答を待ちます。
 
 [サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) は、これに出力の数や入力の番号の検査を加えたものです。
 バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで含めた書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)で順に説明しています。
 
 ### 失敗したとき
 
+失敗に備えるには、先ほどの `SwitchAsync` の呼び出しを次のように囲みます。
+
 ```csharp
 try
 {
-    await switcher.SwitchAsync(output: 1, input: 9, cancellationToken);
+    await switcher.SwitchAsync(output: 1, input: 9);
 }
 catch (DeviceException ex)
 {
@@ -149,22 +155,22 @@ catch (DenbunException ex)
 
 | 起きたこと | 呼び出し側に届くもの | 接続 |
 |---|---|---|
-| 期限内に送信を始められない | `DenbunException`(`NotConnected` / `QueueTimeout`)。電文は送らない | そのまま |
-| 期限内に応答がそろわない | `DenbunException`(`ResponseTimeout`) | 作り直す |
+| 期限内に送信を始められなかった | `DenbunException`(`NotConnected` / `QueueTimeout`)。電文は送らない | 変わらない |
+| 期限内に応答がそろわなかった | `DenbunException`(`ResponseTimeout`) | 作り直す |
 | 応答を待つ間に切れた | `DenbunException`(`ConnectionLost`) | つなぎ直す |
 | 呼び出し側がキャンセルした | `DenbunCanceledException`(`OperationCanceledException` の派生) | キャンセルでは切れない |
 | 機器が拒否した | `Parse` の中で投げた `DeviceException` | そのまま |
-| 応答を解釈できない | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
+| 応答を解釈できなかった | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
 - 電文を自動で送り直すことはありません。
 - 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
-- つなぎ直しても同じ要求が期限切れや解釈できない応答になる場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
-- `NotConnected` は接続できないまま待ち期限(`QueueTimeout`)を過ぎた場合、`QueueTimeout` は接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器の要求への返信を待っていたなど)。
+- つなぎ直した後も期限切れや解釈できない応答が続く場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
+- 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
-- `DenbunException` の `Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
+- `DenbunException.Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
 
-期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
-`QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方を含みます。
+期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は要求を受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
+`QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方が含まれます。
 要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変えられます。
 
 ### 動かしてみる
@@ -173,7 +179,7 @@ catch (DenbunException ex)
 dotnet run --project samples/Denbun.Sample
 ```
 
-機器がなくても、同梱のスタブを相手に、切替、照会、定期照会、結果が分からない切替の扱いまで動きます。
+機器がなくても、同梱のスタブを相手に、切替、照会、定期照会、結果が分からない切替の扱いまで、一通り試せます。
 ほかのサンプルは[サンプル](#サンプル)の一覧にあります。
 
 ## 機器の動きに合わせた書き方
@@ -183,7 +189,7 @@ dotnet run --project samples/Denbun.Sample
 | 応答を返さない電文がある | [応答のない電文](#応答のない電文) |
 | 状態を一定の間隔で確かめたい | [定期照会](#定期照会) |
 | 機器が自分から電文を送ってくる | [機器からの通知](#機器からの通知) |
-| 電文の長さが先頭にある、バイナリの電文 | [長さで区切る電文とバイナリの電文](#長さで区切る電文とバイナリの電文) |
+| 長さが先頭にある電文や、バイナリの電文を扱いたい | [長さで区切る電文とバイナリの電文](#長さで区切る電文とバイナリの電文) |
 | 電文を続けて送ると機器が取りこぼす | [送信の間隔](#送信の間隔) |
 | 機器が問い合わせてきて、返信が要る | [機器からの要求に返信する](#機器からの要求に返信する) |
 | 接続直後にログインなどが要る | [接続直後の処理(ログインなど)](#接続直後の処理ログインなど) |
@@ -215,7 +221,7 @@ static readonly Request<int[]> GetRouting = Request
         : response.Last.Text.Split(';').Select(int.Parse).ToArray());
 ```
 
-`response.Frames` には、条件を満たした最後の電文も含めて、届いた順に全て入ります。複数行の応答も同じように `Until` で受け取ります。
+`response.Frames` には、条件を満たした最後の電文も含めて、届いた順にすべて入ります。複数行の応答も同じように `Until` で受け取ります。
 
 `PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
 必ず応答が返る電文を `PrecededBy` に渡すと、その応答で要求が終わり、本来の応答が残ります。
@@ -266,7 +272,7 @@ client.Start();
 
 機器が自発的に電文を送る場合は、必ず `Classify` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
 `Notification` とした電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。空行のような意味のない電文は `FrameKind.Ignore` にすると捨てます。
-`Classify` は届いた全ての電文について呼ばれます。例外を投げると、その電文を使わずに接続を作り直します。
+`Classify` は届いたすべての電文について呼ばれます。例外を投げると、その電文を使わずに接続を作り直します。
 
 通知の処理が遅れて 1000 件たまると、その後の通知は捨てます。捨てた数は `client.GetSnapshot().DroppedNotifications` で分かります。
 
@@ -296,7 +302,7 @@ await client.SendRawAsync(data, cancellationToken);
 ```
 
 先に送る電文は `PrecededByRaw` で、サーバーの返信は `Reply.Raw(byte[])` で渡します。`Framing.Custom` で文字列を送ろうとすると `ArgumentException` になります。
-チェックサムの確認は、`Classify` に書くと全ての電文に適用されます。例外を投げれば、接続を作り直します。
+チェックサムの確認は、`Classify` に書くとすべての電文に適用されます。例外を投げれば、接続を作り直します。
 
 ### 送信の間隔
 
@@ -312,7 +318,7 @@ var options = new ClientOptions
 };
 ```
 
-- 要求、片道送信、`PrecededBy` の電文の間、機器の要求への返信、接続直後の処理での送信の、全ての書き込みに適用します。新しい接続の最初の電文には適用しません。ただし、後で説明する[接続直後の処理](#接続直後の処理ログインなど)で送受信した場合は、その処理を終えた時点から数えます。
+- 要求、片道送信、`PrecededBy` の電文の間、機器からの要求への返信、接続直後の処理での送信の、すべての書き込みに適用します。新しい接続の最初の電文には適用しません。ただし、後で説明する[接続直後の処理](#接続直後の処理ログインなど)で送受信した場合は、その処理を終えた時点から数えます。
 - 要求を始める前に待った時間は `QueueTimeout` に含み、`PrecededBy` の電文の間で待った時間は `ResponseTimeout` に含めません。
 - `PrecededBy` を使う場合、最後の電文を書き始める前に届いた応答は `response.Frames` に残りますが、それで要求は終わりません。
 
@@ -369,8 +375,9 @@ var options = new ClientOptions
 - 初期化を待つ時間も、要求の `QueueTimeout` に含みます。
 - ここで送受信した内容は、電文を Information レベルで記録する `LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。デバッグログに、送信か受信かとバイト数だけを残します。
 - 失敗したときは、何番目の処理で失敗したかと、例外の型だけを記録します。メッセージを残すのは `DeviceException` だけで、その `InnerException` は、ログに出さず、呼び出し側にも渡しません。
+- `DeviceException` のメッセージは、警告ログと、待っていた操作が受け取る例外の `InnerException` に入ります。`GetSnapshot().LastError` とトレースの `Error` には入れず、`LastDeviceMessage` と `DeviceMessage` に分けて入れます。監視画面には、`RecordMessages` が `true` のときだけ出ます。
 - 送受信が失敗すると、その時点で接続を閉じます。例外を捕まえて正常に戻っても、失敗として扱います。
-- 処理が戻った時点で届いていたバイトも、初期化中に届いたものとして扱います。内容は記録せず、それを含む電文は、応答にも通知にもせずに捨てます。
+- 処理が戻った時点で受信済みのバイト(OS が受け取っていて、まだ読んでいない分を含む)も、初期化中に届いたものとして扱います。内容は記録せず、それを含む電文は、応答にも通知にもせずに捨てます。戻った後に届いたバイトは、機器が続けて送ったものでも、通常の受信になります。
 - 例外を投げるか `InitializationTimeout` を過ぎると、接続を閉じて作り直します。待ち時間は失敗のたびに倍になり、要求が待っていても短縮しません。誤ったパスワードを短い間隔で送り続けないためです。
 - DI では、`denbun.Client("名前").OnInitialize((services, session, token) => ...)` で設定します。パスワードの保管先などのサービスを、接続のたびに `services` から取り出せます。`InitializeAsync` と一緒には設定できません。
 
@@ -525,18 +532,18 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 ### ログと監視画面に残る内容
 
-電文にパスワードや個人の情報が入る機器では、どこに何が残るかを確かめてください。
+電文にパスワードや個人情報が入る機器では、どこに何が残るかを確かめてください。
 
 | 出力先 | 残るもの | 内容を残さないようにするには |
 |---|---|---|
 | 送受信の電文のログ(クライアントとサーバー) | 電文の内容。`LogMessages` が `true` なら Information、`false` なら Debug | `LogMessages` を `false` にし、ログの出力レベルを Information 以上にする |
-| 解釈できない応答、終端のない受信データ、処理できなかった機器の要求の警告・エラーログ | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残す | 設定では消せない。ログの保管先と閲覧できる人を限る |
-| 例外 | `DenbunException.Message` には受信内容が入らない。`InnerException` と `ToString()` には入ることがある | ログに例外を丸ごと書く場合は、保管先を限る |
-| `DeviceException` のメッセージ | `Parse` の中で書いた文。呼び出し側と監視画面に届く | 受信内容を入れない |
-| 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` だけはメッセージも残す | 何もしなくてよい |
+| 警告・エラーのログ(解釈できない応答、終端のない受信データ、処理できなかった機器からの要求、処理が設定されていない通知) | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残る | 設定では出力を止められない。ログの保管先と閲覧できる人を制限する |
+| 例外 | `DenbunException.Message` には受信内容が入らない。`InnerException` と `ToString()` には入ることがある | ログに例外を丸ごと書く場合は、保管先を制限する |
+| `DeviceException` のメッセージ | `Parse` や接続直後の処理の中で書いた文。呼び出し側、ログ、監視画面に届く | 受信内容や認証情報を入れない |
+| 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` のメッセージは、警告ログと、待っていた操作の `InnerException` に残る | `DeviceException` のメッセージに受信内容や認証情報を入れない |
 | `Traced` イベント | 電文の内容 | 受け取る側で扱いを決める |
-| 監視画面の記録 | 電文の内容 | `RecordMessages` を `false` にする。時刻、長さ、結果の種類だけを残し、`DeviceException` のメッセージも残さない |
-| 監視画面からの送信のログ | 送信元、送信先、結果。`RecordMessages` が `true` なら内容も | `RecordMessages` を `false` にする。内容の代わりに長さを残す |
+| 監視画面の記録と接続先の状態 | 電文の内容、`DeviceException` のメッセージ | `RecordMessages` を `false` にする。時刻、長さ、結果の種類だけが残り、`DeviceException` のメッセージも表示されなくなる |
+| 監視画面からの送信のログと結果 | 送信元、送信先、結果。`RecordMessages` が `true` なら内容も | `RecordMessages` を `false` にする。内容の代わりに長さが残り、文字コードで表せなかった文字も示さない |
 
 ## 注意
 

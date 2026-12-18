@@ -12,7 +12,7 @@ It takes care of terminators, matching responses to requests, reconnection and t
 - It connects to the device over TCP and keeps the connection open. You can also write a stub (server) that responds in place of the device.
 - Messages can end with a delimiter, carry their length, or be binary.
 - Besides queries and responses, it handles messages without a response, notifications from the device, requests from the device, and logging in after connecting.
-- Transports other than TCP (UDP, serial and so on) and encrypted connections are not supported.
+- Transports other than TCP (UDP, serial and so on) and encrypted connections (such as TLS) are not supported.
 
 Exception messages, logs and XML documentation are in Japanese.
 
@@ -56,10 +56,12 @@ Console.WriteLine(frame.Terminator); // "#"
 Create one client per device and reuse it. The connection stays open; it is not reopened for each message.
 All members can be called from multiple threads at once. Requests are sent one at a time, in order.
 In the examples below, `client` is the client created here.
+`192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Trying it out](#trying-it-out).
 
 ### Defining requests
 
 Put the message and the way to read its response into a reusable `Request`.
+Keep a `Request` in a `static readonly` field of a class (the examples leave out the class declaration).
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
@@ -81,14 +83,15 @@ Check in `Parse` that the response has the expected form. What happens next depe
 | Threw anything else, e.g. `int.Parse` failed | `DenbunException` (`ProtocolViolation`) | Replaced |
 
 Use `DeviceException` only for responses that the specification defines as errors or rejections. An unexpected response may belong to another request, so the connection is replaced instead of carrying the mismatch over to the next one.
-`Parse` runs as part of the communication, even after the caller has canceled. Keep it to a short conversion, and save state after you receive the result.
+`Parse` runs in the middle of the communication. If the caller cancels after the message is sent, it still runs when the response arrives. Keep it to a short conversion so it does not hold up the communication, and save state after you receive the result.
 
 ### Putting a device in a class
 
 To reuse the messages of a device, put them in an ordinary class that takes a `DenbunClient`.
-The example below adds a switch command to the same query as `GetRouting` above.
+The example below adds a switch command to the same query as `GetRouting` above. Put the class in its own file.
 
 ```csharp
+// Switcher.cs
 // A made-up video switcher. X{output}={input} switches (replies with just # on success); P queries the state
 sealed class Switcher(DenbunClient client)
 {
@@ -118,22 +121,25 @@ sealed class Switcher(DenbunClient client)
 ```
 
 ```csharp
+// Program.cs. client is the one created in the first example
 var switcher = new Switcher(client);
-await switcher.SwitchAsync(output: 1, input: 9, cancellationToken); // Checks the response to the switch
-int[] routing = await switcher.GetRoutingAsync(cancellationToken);   // Queries the state after switching
+await switcher.SwitchAsync(output: 1, input: 9); // Checks the response to the switch
+int[] routing = await switcher.GetRoutingAsync(); // Queries the state after switching
 ```
 
-A request completes on its first response by default. If the device responds to switch commands as well as queries, as this one does, send the switch and the query as separate requests, one after the other.
+A request completes on its first response by default. If the device responds to switch commands as well as queries, as this one does, send the switch and the query as separate requests, and wait for each response in turn.
 
 The [Switcher in the sample](./samples/Denbun.Sample/Switcher.cs) is this class with checks on the number of outputs and the input numbers.
 A guide to writing device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
 
 ### When something fails
 
+To handle failures, wrap the earlier `SwitchAsync` call like this.
+
 ```csharp
 try
 {
-    await switcher.SwitchAsync(output: 1, input: 9, cancellationToken);
+    await switcher.SwitchAsync(output: 1, input: 9);
 }
 catch (DeviceException ex)
 {
@@ -151,7 +157,7 @@ catch (DenbunException ex)
 
 | What happened | What the caller gets | Connection |
 |---|---|---|
-| Sending could not start in time | `DenbunException` (`NotConnected` / `QueueTimeout`). Nothing is sent | Kept |
+| Sending could not start in time | `DenbunException` (`NotConnected` / `QueueTimeout`). Nothing is sent | Unchanged |
 | The response was not complete in time | `DenbunException` (`ResponseTimeout`) | Replaced |
 | Disconnected while waiting | `DenbunException` (`ConnectionLost`) | Reconnected |
 | The caller canceled | `DenbunCanceledException` (an `OperationCanceledException`) | Not closed by the cancellation |
@@ -160,8 +166,8 @@ catch (DenbunException ex)
 
 - Messages are never resent automatically.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
-- If the same request keeps timing out or getting uninterpretable responses after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). While a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
-- `NotConnected` means the client could not connect before `QueueTimeout` elapsed; `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
+- If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). However, while a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
+- The reason `NotConnected` means the client could not connect before `ClientOptions.QueueTimeout` elapsed; the reason `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
 - Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
 - `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
 
@@ -175,7 +181,7 @@ Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
 dotnet run --project samples/Denbun.Sample
 ```
 
-It runs without a device, against the included stub: switching, querying, polling, and handling a switch whose result is unknown.
+It runs without a device, against the included stub, and walks through switching, querying, polling, and handling a switch whose result is unknown.
 The other samples are listed under [Samples](#samples).
 
 ## Writing for how the device behaves
@@ -371,8 +377,9 @@ var options = new ClientOptions
 - Time spent on the login counts toward a request's `QueueTimeout`.
 - Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages` (which logs message contents at Information level). Only the direction and byte count are logged, at Debug level.
 - When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
+- A `DeviceException` message goes to the warning log and to the `InnerException` of the exception that waiting operations receive. It is kept out of `GetSnapshot().LastError` and the trace `Error`, and given separately in `LastDeviceMessage` and `DeviceMessage`. The monitoring page shows it only when `RecordMessages` is `true`.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
-- Bytes that have already arrived when it returns are treated as part of the login: their contents are not recorded, and frames containing them are dropped, never used as a response or notification.
+- Bytes already received when it returns (including bytes the OS has received but denbun has not read yet) are treated as part of the login: their contents are not recorded, and frames containing them are dropped, never used as a response or notification. Bytes that arrive after it returns are received normally, even if the device sent them right after the login.
 - If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
@@ -532,13 +539,13 @@ If messages carry passwords or personal information, check where each kind of ou
 | Output | What it keeps | How to keep message content out |
 |---|---|---|
 | Message logs (client and server) | Message content, at Information when `LogMessages` is `true`, otherwise at Debug | Set `LogMessages` to `false` and log at Information or above |
-| Warnings and errors for uninterpretable replies, unterminated received data, and device requests that could not be handled | The received content, regardless of `LogMessages`, so it can be compared with the specification | Not configurable. Restrict where logs are stored and who can read them |
+| Warnings and errors (uninterpretable replies, unterminated received data, device requests that could not be handled, notifications with no handler) | The received content, regardless of `LogMessages`, so it can be compared with the specification | Not configurable. Restrict where logs are stored and who can read them |
 | Exceptions | `DenbunException.Message` never contains received data. `InnerException` and `ToString()` may | Restrict storage if you log whole exceptions |
-| `DeviceException` messages | The text you write in `Parse`. It reaches the caller and the monitoring page | Do not put received data in it |
-| Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. Only `DeviceException` keeps its message | Nothing to do |
+| `DeviceException` messages | The text you write in `Parse` or during initialization. It reaches the caller, the logs and the monitoring page | Do not put received data or credentials in it |
+| Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. A `DeviceException` message is kept in the warning log and in the `InnerException` of waiting operations | Do not put received data or credentials in `DeviceException` messages |
 | `Traced` events | Message content | Up to the subscriber |
-| Monitoring page history | Message content | Set `RecordMessages` to `false`. Only time, length and kind of result are kept, and `DeviceException` messages are dropped |
-| Log of sends from the monitoring page | Sender, target and result, plus the content when `RecordMessages` is `true` | Set `RecordMessages` to `false`. The length is logged instead of the content |
+| Monitoring page history and connection status | Message content and `DeviceException` messages | Set `RecordMessages` to `false`. Only time, length and kind of result are kept, and `DeviceException` messages are no longer shown |
+| Log and result of sends from the monitoring page | Sender, target and result, plus the content when `RecordMessages` is `true` | Set `RecordMessages` to `false`. The length is logged instead of the content, and characters that could not be encoded are not shown |
 
 ## Notes
 
