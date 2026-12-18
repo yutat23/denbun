@@ -200,7 +200,11 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <param name="request">送る要求。</param>
   /// <param name="every">前回の処理が終わってから次を送るまでの間隔。</param>
   /// <param name="onResult">応答を受け取る処理。</param>
-  /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。</param>
+  /// <param name="onError">
+  /// 失敗したときの処理。省略すると警告ログに残す。照会の失敗だけでなく、<paramref name="onResult"/> が投げた例外も届く。
+  /// 呼ばれたことだけで機器の故障とみなさないこと。状態の保存や画面の更新の失敗を区別したい場合は、<paramref name="onResult"/> の中で処理する。
+  /// この処理が例外を投げてもエラーログに残し、照会は続ける。
+  /// </param>
   /// <returns>Dispose すると照会をやめる。</returns>
   public IDisposable Poll<T>(
       Request<T> request,
@@ -355,7 +359,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
           connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
           DeliveryState.NotSent,
           connected
-              ? $"先に並んだ操作が終わらず、{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に送信を始められませんでした。"
+              ? $"接続していますが、{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に送信を始められませんでした。先に並んだ操作、送信の間隔、機器の要求への返信のいずれかを待っていました。"
               : $"{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に接続できませんでした。",
           supervisor.LastConnectError));
     }

@@ -141,6 +141,7 @@ public sealed class DenbunClientBuilder
   }
 
   /// <inheritdoc cref="DenbunClient.Poll{T}"/>
+  /// <remarks>失敗は警告ログに残る。失敗の処理(<c>onError</c>)を渡すには、<see cref="Configure"/> の中で <see cref="DenbunClient.Poll{T}"/> を呼ぶ。</remarks>
   public DenbunClientBuilder Poll<T>(
       Request<T> request,
       TimeSpan every,

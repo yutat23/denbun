@@ -148,7 +148,7 @@ catch (DenbunException ex)
 - Messages are never resent automatically.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
 - If the same request keeps timing out or getting uninterpretable responses after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). While a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
-- `NotConnected` means the client could not connect before `QueueTimeout` elapsed; `QueueTimeout` means it was connected but earlier requests did not finish in time.
+- `NotConnected` means the client could not connect before `QueueTimeout` elapsed; `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
 - Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
 - `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
 
@@ -166,6 +166,8 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 ```
 
 Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
+
+The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle screen or database failures inside the result handler.
 
 Some devices are never queried and instead show they are alive by sending something at regular intervals, such as a keep-alive request. For these, set `ReceiveIdleTimeout`. If nothing is received for that long, the connection is replaced.
 

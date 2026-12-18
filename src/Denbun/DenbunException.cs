@@ -9,7 +9,7 @@ public enum DenbunFailure
   /// <summary>期限内に接続できなかった。</summary>
   NotConnected,
 
-  /// <summary>先に並んでいる操作が終わらず、期限内に送信を始められなかった。</summary>
+  /// <summary>接続していたが、期限内に送信を始められなかった。先に並んだ操作、送信の間隔、機器の要求への返信などを待っていた。</summary>
   QueueTimeout,
 
   /// <summary>待っている操作が多すぎる。</summary>
