@@ -27,6 +27,9 @@ internal sealed class CustomFraming : Framing
 
     _readLength = readLength ?? throw new ArgumentNullException(nameof(readLength));
     _encoding = (Encoding)(encoding ?? Encoding.ASCII).Clone();
+
+    // 接続直後の処理で待つ文字列を、変換できない文字を '?' に変えて探さない
+    _encoding.EncoderFallback = EncoderFallback.ExceptionFallback;
     _encoding.DecoderFallback = new DecoderReplacementFallback("\uFFFD");
     _maxFrameBytes = maxFrameBytes;
   }

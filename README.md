@@ -230,7 +230,7 @@ var options = new ClientOptions
 };
 ```
 
-- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, and replies to device requests. The first message on a new connection is not delayed, unless `InitializeAsync` (see [Logging in after connecting](#logging-in-after-connecting)) sent or received something.
+- It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, replies to device requests, and sends in `InitializeAsync`. The first message on a new connection is not delayed, unless `InitializeAsync` (see [Logging in after connecting](#logging-in-after-connecting)) sent or received something.
 - Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
 - With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
 
@@ -277,7 +277,10 @@ var options = new ClientOptions
 
 - Until it returns, the state stays `Connecting`. Requests wait in the queue.
 - `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
-- **Read the result before returning.** What arrives after it returns is logged as usual, and can be mistaken for the response to the first request.
+- **Read the result before returning.** What arrives after it returns is logged as usual, and can be mistaken for the response to the first request. For a device that sends nothing after a successful login, you may return right after sending, but you cannot tell whether the login succeeded.
+- Include any trailing symbols and spaces of the prompt in the text passed to `ReceiveUntilAsync`. Whatever follows the match is left for the next receive.
+- Pass `token` to your own waits and reads in the handler as well. A handler that does not return after the timeout keeps running after the reconnect.
+- Time spent on the login counts toward a request's `QueueTimeout`.
 - Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages` (which logs message contents at Information level). Only the direction and byte count are logged, at Debug level.
 - When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.

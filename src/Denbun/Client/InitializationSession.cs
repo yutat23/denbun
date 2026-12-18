@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Sockets;
 
 namespace Denbun;
@@ -23,6 +24,11 @@ public sealed class InitializationSession
   private readonly Framing _framing;
   private readonly ClientMonitor _monitor;
   private readonly byte[] _buffer = new byte[4096];
+  private readonly TimeSpan _sendInterval;
+  private readonly Stopwatch _age = Stopwatch.StartNew();
+
+  // 最後に書き込みを終えた時刻か、電文を受け取った時刻の遅い方(_age で測る)。まだなければ null
+  private TimeSpan? _lastActivity;
 
   // 終端を探して読み進めるときに使う。電文として切り出すときは、全て Decoder に移す。どちらか一方だけが空でない
   private readonly List<byte> _raw = [];
@@ -34,8 +40,9 @@ public sealed class InitializationSession
   // この接続を使わない理由。送受信が失敗した接続は、処理が例外を捕まえて戻っても使わない
   private string? _brokenReason;
 
-  internal InitializationSession(Wire wire, Framing framing, ClientMonitor monitor)
+  internal InitializationSession(Wire wire, Framing framing, TimeSpan sendInterval, ClientMonitor monitor)
   {
+    _sendInterval = sendInterval;
     _wire = wire;
     _framing = framing;
     _monitor = monitor;
@@ -62,7 +69,7 @@ public sealed class InitializationSession
       throw new ArgumentNullException(nameof(message));
     }
 
-    return RunAsync(nameof(SendAsync), cancellationToken, () => WriteAsync(_framing.Encode(message)));
+    return RunAsync(nameof(SendAsync), cancellationToken, () => WriteAsync(_framing.Encode(message), cancellationToken));
   }
 
   /// <summary>組み立て済みのバイト列を送る。終端は付けず、調べもしない。</summary>
@@ -72,7 +79,7 @@ public sealed class InitializationSession
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
   {
     var copy = OutgoingMessage.CopyNonEmpty(data ?? throw new ArgumentNullException(nameof(data)), nameof(data));
-    return RunAsync(nameof(SendRawAsync), cancellationToken, () => WriteAsync(copy));
+    return RunAsync(nameof(SendRawAsync), cancellationToken, () => WriteAsync(copy, cancellationToken));
   }
 
   /// <summary>電文を 1 件受け取る。切り出し方は <see cref="ClientOptions.Framing"/> に従う。</summary>
@@ -251,10 +258,17 @@ public sealed class InitializationSession
         return true;
       });
 
-  private async Task WriteAsync(byte[] data)
+  private async Task WriteAsync(byte[] data, CancellationToken cancellationToken)
   {
+    // 通常の操作と同じ間隔を空ける。待つ時間は InitializationTimeout に含む
+    if (_lastActivity is { } last && last + _sendInterval - _age.Elapsed is var wait && wait > TimeSpan.Zero)
+    {
+      await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
+    }
+
     _monitor.InitializationTransfer("送信", data.Length);
     await _wire.WriteAsync(data).ConfigureAwait(false);
+    _lastActivity = _age.Elapsed;
   }
 
   private async Task<int> ReadMoreAsync()
@@ -285,6 +299,7 @@ public sealed class InitializationSession
       Decoder.Append(_buffer, count);
     }
 
+    _lastActivity = _age.Elapsed;
     return frame;
   }
 
@@ -300,6 +315,7 @@ public sealed class InitializationSession
         var length = index + pattern.Length;
         var received = _raw.GetRange(0, length).ToArray();
         _raw.RemoveRange(0, length);
+        _lastActivity = _age.Elapsed;
         return _framing.TextEncoding.GetString(received);
       }
 
@@ -349,18 +365,23 @@ internal static class Initialization
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
   public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor, CancellationToken stopping)
   {
-    var session = new InitializationSession(wire, options.Framing!, monitor);
+    var session = new InitializationSession(wire, options.Framing!, options.SendInterval, monitor);
     var initialize = options.InitializeAsync!;
 
     // 停止用のトークンにはつながない。つなぐと、利用側が登録した処理が戻らないとき、停止を呼んだ側まで止まる
     var cancel = new CancellationTokenSource();
 
     // 最初の await までに処理が止まっても、期限を守れるように、別のスレッドで始める
+    var returnedNull = false;
     var task = Task.Run(async () =>
     {
       if (initialize(session, cancel.Token) is { } running)
       {
         await running.ConfigureAwait(false);
+      }
+      else
+      {
+        returnedNull = true;
       }
     });
 
@@ -401,6 +422,12 @@ internal static class Initialization
     if (task.IsCanceled)
     {
       return new Failure($"{position}で、キャンセルされました。");
+    }
+
+    if (returnedNull)
+    {
+      // 設定し忘れた処理を、何もせずに成功したとみなさない
+      return new Failure("InitializeAsync が null を返しました。何もしない場合は Task.CompletedTask を返してください。");
     }
 
     if (wasBusy)

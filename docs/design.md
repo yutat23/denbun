@@ -262,6 +262,7 @@ client.OnRequest((f, ct) => Task.FromResult(Reply.Raw(HealthReply(f))));
 終わっていない操作があっても、完了は待たずに、この時刻だけで決める。
 
 - すべての書き込みを 1 か所に通し、書き始める直前に間隔を確かめる。操作と、機器からの要求への返信が、別々に数えることはない。
+- 接続直後の処理の送信にも適用する。基準は、その処理の中で最後に書き込みを終えた時刻か、電文を受け取った時刻の遅い方。待つ時間は `InitializationTimeout` に含む。
 - 間隔を待ち終えてから、待ち行列の先頭を取り出す。待っている間のキャンセルは `NotSent` になり、定期照会より通常の操作を優先する規則も変わらない。待ち時間は `QueueTimeout` に含む。
 - 通知の受信では延ばさない。通知が続くと、いつまでも送れなくなるため。
 - `PrecededBy` で複数の電文を送る場合は、電文の間も空ける。最後の応答まで、他の操作は始まらない。
@@ -287,6 +288,7 @@ options.InitializationTimeout = TimeSpan.FromSeconds(10);   // 既定値
 - 終わるまでは `Connecting` のままにし、`Connected` の通知も出さない。状態は増やさない。
 - `InitializationSession` でできることは、`SendAsync`、`SendRawAsync`、`ReceiveAsync`(1 電文)、`ReceiveUntilAsync`(指定した文字列が現れるまで)の 4 つ。届いた電文は `Classify` を通さず、届いた順に渡す。
 - 処理はスレッドプールで始める。最初の `await` の前で止まる処理でも、期限は守られる。
+- 処理が `null` を返したら失敗とする。設定し忘れた処理を、何もせずに成功したとみなさないため。何もしない場合は `Task.CompletedTask` を返す。
 - 設定ファイルで変えられるのは `InitializationTimeout` だけ。処理は `ConfigureOptions` で渡す。
 
 #### 終わり方

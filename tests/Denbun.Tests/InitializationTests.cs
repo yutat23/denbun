@@ -696,6 +696,115 @@ public class InitializationTests
     Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
     Assert.Empty(notifications);
   }
+  [Fact]
+  public async Task 初期化中の送信にも_送信の間隔を空ける()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (s, ct) =>
+    {
+      await s.SendAsync("USER", ct);
+      await s.SendRawAsync("PASS\r"u8.ToArray(), ct);
+      await s.ReceiveAsync(ct);
+    }, o => o.SendInterval = TimeSpan.FromMilliseconds(300));
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    Assert.Equal("USER", await link.ReadAsync());
+    var watch = Stopwatch.StartNew();
+    Assert.Equal("PASS", await link.ReadAsync());
+    Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(5));
+    await link.WriteAsync("OK\r");
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+  }
+
+  [Fact]
+  public async Task InitializeAsyncがnullを返すと_成功にしない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, (_, _) => null!);
+    client.Start();
+    var request = client.SendAsync("A");
+    using (var link = await device.AcceptAsync())
+    {
+      await link.WaitForCloseAsync();
+    }
+
+    Assert.Contains("InitializeAsync が null を返しました。", await WaitForErrorAsync(client, "null"));
+    Assert.False(request.IsCompleted);
+  }
+
+  /// <summary>IAC は 3 バイト、「*r」で始まる応答は「**end」と空行まで、それ以外は CRLF までを 1 電文にする。</summary>
+  private static int? MeetingLength(ReadOnlySpan<byte> data)
+  {
+    if (data[0] == 0xFF)
+    {
+      return 3;
+    }
+
+    var end = data[0] == (byte)'*' ? "**end\r\n\r\n"u8 : "\r\n"u8;
+    var index = data.IndexOf(end);
+    return index < 0 ? null : index + end.Length;
+  }
+
+  private static async Task MeetingLoginAsync(InitializationSession session, CancellationToken cancellationToken)
+  {
+    await session.SendRawAsync(Encoding.ASCII.GetBytes($"login {Secret}\r\r\n"), cancellationToken);
+    while (true)
+    {
+      var frame = await session.ReceiveAsync(cancellationToken);
+      if (frame.Payload.Span[0] == 0xFF || !frame.Text.StartsWith("*r", StringComparison.Ordinal))
+      {
+        // 折衝と案内の行は読み飛ばす
+        continue;
+      }
+
+      if (!frame.Text.StartsWith("*r ok", StringComparison.Ordinal))
+      {
+        throw new DeviceException("ログインを拒否されました。");
+      }
+
+      return;
+    }
+  }
+
+  [Fact]
+  public async Task 型J_案内と折衝を読み飛ばし_分割して届く複数行の結果まで読んでから操作を送る()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create(device, MeetingLoginAsync, o => o.Framing = Framing.Custom(MeetingLength), logger);
+    client.Start();
+    var request = client.RequestAsync(Request.Raw("*s status\r\n"u8.ToArray()));
+    using var link = await device.AcceptAsync();
+
+    Assert.Equal($"login {Secret}\r", await link.ReadAsync("\r\n"));
+    await link.WriteBytesAsync([0xFF, 0xFB, 0x01, .. "TextShell ready\r\nNote: welcome\r\n*r ok\r\n**e"u8]);
+    await link.AssertSilentAsync(200);
+    await link.WriteAsync("nd\r\n\r\n");
+
+    Assert.Equal("*s status", await link.ReadAsync("\r\n"));
+    await link.WriteAsync("*r ok\r\npower on\r\n**end\r\n\r\n");
+    Assert.Contains("power on", (await request.WaitAsync(Wait.Limit)).Last.Text, StringComparison.Ordinal);
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(Secret, StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task 型J_ログインを断られたら_操作を送らずにつなぎ直す()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, MeetingLoginAsync, o => o.Framing = Framing.Custom(MeetingLength));
+    client.Start();
+    var request = client.RequestAsync(Request.Raw("*s status\r\n"u8.ToArray()));
+    using (var link = await device.AcceptAsync())
+    {
+      await link.ReadAsync("\r\n");
+      await link.WriteAsync("*r ng\r\n**end\r\n\r\n");
+      Assert.Equal(string.Empty, await link.ReadToEndAsync());
+    }
+
+    Assert.Contains("機器が断りました: ログインを拒否されました。", await WaitForErrorAsync(client, "拒否"));
+    Assert.False(request.IsCompleted);
+  }
 }
 
 /// <summary>ログが出た時点で、指定した処理を呼ぶ。</summary>
