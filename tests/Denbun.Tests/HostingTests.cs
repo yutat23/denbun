@@ -331,4 +331,97 @@ public class HostingTests
 
     Assert.Equal("a", await resolved.Task.WaitAsync(Wait.Limit));
   }
+
+  [Fact]
+  public void 別のDIコンテナーのクライアントは_Configureの中でも取り出せ_失敗の後も次を作れる()
+  {
+    var inner = new ServiceCollection();
+    inner.AddDenbun(denbun => denbun.AddClient("inner", Create.Options(2)));
+    using var innerProvider = inner.BuildServiceProvider();
+
+    var cyclic = new ServiceCollection();
+    cyclic.AddSingleton(provider => new StateStore { Value = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a").Name });
+    cyclic.AddDenbun(denbun => denbun.AddClient("a", Create.Options(1)).Configure((provider, _) => provider.GetRequiredService<StateStore>()));
+    using var cyclicProvider = cyclic.BuildServiceProvider();
+    Assert.ThrowsAny<Exception>(() => cyclicProvider.GetRequiredService<IDenbunClientRegistry>());
+
+    DenbunClient? found = null;
+    var outer = new ServiceCollection();
+    outer.AddDenbun(denbun => denbun
+        .AddClient("outer", Create.Options(1))
+        .Configure((_, _) => found = innerProvider.GetRequiredService<IDenbunClientRegistry>().GetRequired("inner")));
+    using var outerProvider = outer.BuildServiceProvider();
+
+    Assert.Equal("outer", outerProvider.GetRequiredService<IDenbunClientRegistry>().GetRequired("outer").Name);
+    Assert.Equal("inner", found?.Name);
+  }
+
+  [Fact]
+  public async Task 機器の要求への返信でDIのサービスを使える()
+  {
+    using var device = new FakeDevice();
+    var services = new ServiceCollection();
+    services.AddSingleton(new StateStore { Value = "ACK" });
+    services.AddDenbun(denbun => denbun
+        .AddClient("a", Create.Options(device.Port, options =>
+            options.Classify = frame => frame.Text.StartsWith('?') ? FrameKind.Request : FrameKind.Response))
+        .OnRequest((provider, frame, _) =>
+            Task.FromResult(Reply.Text(provider.GetRequiredService<StateStore>().Value + frame.Text))));
+    using var provider = services.BuildServiceProvider();
+    provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a").Start();
+    using var link = await device.AcceptAsync();
+
+    await link.WriteAsync("?PING\r");
+
+    Assert.Equal("ACK?PING", await link.ReadAsync());
+  }
+
+  [Fact]
+  public async Task 接続直後の処理で_DIのサービスを接続のたびに使える()
+  {
+    using var device = new FakeDevice();
+    var services = new ServiceCollection();
+    var store = new StateStore { Value = "pw1" };
+    services.AddSingleton(store);
+    services.AddDenbun(denbun => denbun
+        .AddClient("a", Create.Options(device.Port))
+        .OnInitialize(async (provider, session, token) =>
+        {
+          await session.SendAsync(provider.GetRequiredService<StateStore>().Value!, token);
+          var result = await session.ReceiveAsync(token);
+          if (result.Text != "OK")
+          {
+            throw new DeviceException("断られました。");
+          }
+        }));
+    using var provider = services.BuildServiceProvider();
+    var client = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("a");
+    client.Start();
+
+    using (var first = await device.AcceptAsync())
+    {
+      Assert.Equal("pw1", await first.ReadAsync());
+      await first.WriteAsync("OK\r");
+      await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+      store.Value = "pw2";
+    }
+
+    using var second = await device.AcceptAsync();
+    Assert.Equal("pw2", await second.ReadAsync());
+  }
+
+  [Fact]
+  public void 接続直後の処理は_InitializeAsyncとOnInitializeのどちらか一方だけ設定できる()
+  {
+    var services = new ServiceCollection();
+    services.AddDenbun(denbun =>
+    {
+      var withOptions = denbun.AddClient("a", Create.Options(1, options => options.InitializeAsync = (_, _) => Task.CompletedTask));
+      Assert.Throws<InvalidOperationException>(() => withOptions.OnInitialize((_, _, _) => Task.CompletedTask));
+
+      var withBuilder = denbun.AddClient("b", Create.Options(1)).OnInitialize((_, _, _) => Task.CompletedTask);
+      Assert.Throws<InvalidOperationException>(() => withBuilder.OnInitialize((_, _, _) => Task.CompletedTask));
+      Assert.Throws<ArgumentException>(() => withBuilder.ConfigureOptions(options => options.InitializeAsync = (_, _) => Task.CompletedTask));
+    });
+  }
 }

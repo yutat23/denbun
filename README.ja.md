@@ -303,7 +303,7 @@ var options = new ClientOptions
 - 送受信が失敗すると、その時点で接続を閉じます。例外を捕まえて正常に戻っても、失敗として扱います。
 - 処理が戻った時点で届いていたバイトも、初期化中に届いたものとして扱います。内容は記録せず、それを含む電文は、応答にも通知にもせずに捨てます。
 - 例外を投げるか `InitializationTimeout` を過ぎると、接続を閉じて作り直します。待ち時間は失敗のたびに倍になり、要求が待っていても短縮しません。誤ったパスワードを短い間隔で送り続けないためです。
-- DI では、`denbun.Client("名前").ConfigureOptions(o => o.InitializeAsync = ...)` で設定します。
+- DI では、`denbun.Client("名前").OnInitialize((services, session, token) => ...)` で設定します。パスワードの保管先などのサービスを、接続のたびに `services` から取り出せます。`InitializeAsync` と一緒には設定できません。
 
 ### サーバー(機器のスタブ)
 
@@ -397,6 +397,8 @@ builder.Services.AddDenbun(denbun =>
 
 `Clients` のキーが名前になり、`IDenbunClientRegistry.GetRequired("switcher")` で取得できます。開始と停止はホストに連動します。
 設定の誤りは起動時に例外になります。`Clients` が見つからないか空のときと、`Clients` の中に `Name` を書いたときも例外になります(名前はキーで決まります)。機器が止まっていても、ホストは起動します。
+
+`OnNotification`、`OnRequest`、`Poll` に渡す処理と `OnInitialize` では、`services` から DI のサービスを取り出せます。`Configure` に渡す処理は、クライアントの一覧(`IDenbunClientRegistry`)を作っている途中で呼ばれます。その中で、クライアントを使うサービス(機器クラスなど)を取り出すと、例外になります。そうしたサービスは、通知などを受け取る処理の中で取り出してください。
 
 データベースの内容などから登録するときは `AddClient` を使います。全台に共通の設定は、`ClientOptions.FromConfiguration` で設定ファイルから読めます。
 

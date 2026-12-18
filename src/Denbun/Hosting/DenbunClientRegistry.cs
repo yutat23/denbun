@@ -18,15 +18,17 @@ public interface IDenbunClientRegistry
 
 internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDisposable, IDisposable
 {
-  // DI はサービスを同じスレッドで続けて解決するので、作っている途中かをスレッドごとに覚える
+  // DI はサービスを同じスレッドで続けて解決するので、作っている途中の登録をスレッドごとに覚える。
+  // 別の DI コンテナーのクライアントを使うことは妨げないよう、登録ごとに見分ける
   [ThreadStatic]
-  private static bool t_building;
+  private static HashSet<DenbunRegistrations>? t_building;
 
   private readonly Dictionary<string, DenbunClient> _byName = [];
 
   public DenbunClientRegistry(DenbunRegistrations registrations, IServiceProvider services, ILoggerFactory? loggerFactory = null)
   {
-    if (t_building)
+    t_building ??= [];
+    if (!t_building.Add(registrations))
     {
       // そのままでは、DI がこれを作り直し続け、止まったように見えた後でスタックオーバーフローになる
       throw new InvalidOperationException(
@@ -36,12 +38,11 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
     }
 
     var clients = new List<DenbunClient>();
-    t_building = true;
     try
     {
       foreach (var registration in registrations.Clients)
       {
-        var client = new DenbunClient(registration.Options, loggerFactory?.CreateLogger<DenbunClient>());
+        var client = new DenbunClient(registration.CreateOptions(services), loggerFactory?.CreateLogger<DenbunClient>());
         clients.Add(client);
         _byName.Add(registration.Name, client);
       }
@@ -67,7 +68,11 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
     }
     finally
     {
-      t_building = false;
+      t_building.Remove(registrations);
+      if (t_building.Count == 0)
+      {
+        t_building = null;
+      }
     }
 
     Clients = clients;

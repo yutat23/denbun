@@ -305,7 +305,7 @@ var options = new ClientOptions
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
 - Bytes that have already arrived when it returns are treated as part of the login: their contents are not recorded, and frames containing them are dropped, never used as a response or notification.
 - If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
-- With dependency injection, set it in `denbun.Client("name").ConfigureOptions(o => o.InitializeAsync = ...)`.
+- With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
 ### Server (device stubs)
 
@@ -399,6 +399,8 @@ builder.Services.AddDenbun(denbun =>
 
 The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
 Configuration mistakes throw at startup. So does a missing or empty `Clients` section, and a `Name` inside `Clients` (the key is the name). The host starts even if the device is down.
+
+The handlers passed to `OnNotification`, `OnRequest`, `Poll` and `OnInitialize` can get services from `services`. The action passed to `Configure` runs while the client list (`IDenbunClientRegistry`) is being built. Getting a service that uses a client (such as a device class) there throws an exception. Get such services in the handlers that receive notifications and results instead.
 
 Use `AddClient` to register clients from a database or similar. Read the settings shared by all devices from the configuration file with `ClientOptions.FromConfiguration`.
 

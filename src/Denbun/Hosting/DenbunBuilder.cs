@@ -165,6 +165,45 @@ public sealed class DenbunClientBuilder
 
     return Configure((services, client) => client.OnNotification((frame, token) => handler(services, frame, token)));
   }
+
+  /// <inheritdoc cref="DenbunClient.OnRequest"/>
+  public DenbunClientBuilder OnRequest(Func<IServiceProvider, Frame, CancellationToken, Task<Reply>> handler)
+  {
+    if (handler is null)
+    {
+      throw new ArgumentNullException(nameof(handler));
+    }
+
+    return Configure((services, client) => client.OnRequest((frame, token) => handler(services, frame, token)));
+  }
+
+  /// <summary>
+  /// 接続するたびに、通常の操作を始める前に行う処理を設定する。<see cref="ClientOptions.InitializeAsync"/> と同じだが、
+  /// パスワードの保管先など、DI のサービスを使える。サービスは接続のたびに、この処理の中で取り出す。
+  /// </summary>
+  /// <remarks>
+  /// <para>
+  /// <see cref="ClientOptions.InitializeAsync"/> と一緒には設定できない。設定ファイルから登録した後に、<see cref="DenbunBuilder.Client"/> から設定できる。
+  /// </para>
+  /// <para>サービスを取り出す時間も <see cref="ClientOptions.InitializationTimeout"/> に含む。scoped のサービスが必要なら、この中でスコープを作る。</para>
+  /// </remarks>
+  /// <exception cref="InvalidOperationException">既に設定されている場合。</exception>
+  public DenbunClientBuilder OnInitialize(Func<IServiceProvider, InitializationSession, CancellationToken, Task> initialize)
+  {
+    if (initialize is null)
+    {
+      throw new ArgumentNullException(nameof(initialize));
+    }
+
+    if (_registration.Initialize is not null || _registration.Options.InitializeAsync is not null)
+    {
+      throw new InvalidOperationException(
+          $"クライアント {_registration.Name} には、接続直後の処理が既に設定されています。{nameof(ClientOptions.InitializeAsync)} と {nameof(OnInitialize)} は、どちらか 1 つだけ設定してください。");
+    }
+
+    _registration.Initialize = initialize;
+    return this;
+  }
 }
 
 internal sealed class DenbunRegistrations
@@ -194,6 +233,12 @@ internal sealed class ClientRegistration
     {
       try
       {
+        if (Initialize is not null && value.InitializeAsync is not null)
+        {
+          throw new ArgumentException(
+              $"{nameof(ClientOptions.InitializeAsync)} と {nameof(DenbunClientBuilder.OnInitialize)} は、どちらか 1 つだけ設定してください。");
+        }
+
         _options = value.ValidatedCopy();
         _options.Name = Name;
       }
@@ -204,5 +249,21 @@ internal sealed class ClientRegistration
     }
   }
 
+  /// <summary><see cref="DenbunClientBuilder.OnInitialize"/> で設定した処理。</summary>
+  public Func<IServiceProvider, InitializationSession, CancellationToken, Task>? Initialize { get; set; }
+
   public List<Action<IServiceProvider, DenbunClient>> Configure { get; } = [];
+
+  /// <summary>クライアントに渡す設定。DI のサービスを使う処理は、ここで設定に加える。</summary>
+  public ClientOptions CreateOptions(IServiceProvider services)
+  {
+    if (Initialize is not { } initialize)
+    {
+      return Options;
+    }
+
+    var options = Options.ValidatedCopy();
+    options.InitializeAsync = (session, token) => initialize(services, session, token);
+    return options;
+  }
 }
