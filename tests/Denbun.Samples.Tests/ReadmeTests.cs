@@ -157,11 +157,13 @@ public sealed class ReadmeTests
   public async Task DIを使わない設定ファイルの例は_設定ファイルの接続先に照会する(string readme)
   {
     await using var stub = await Stub.StartAsync();
+    // README の取り出しに失敗したときに空のファイルを残さないよう、内容を先に作る
+    var json = Connect(Find(readme, "json", c => c.Contains("\"Switcher\": {")), stub);
     var settings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
     // すでにあれば失敗する。自分で作ったものだけを消す
     using (var file = new StreamWriter(new FileStream(settings, FileMode.CreateNew)))
     {
-      file.Write(Connect(Find(readme, "json", c => c.Contains("\"Switcher\": {")), stub));
+      file.Write(json);
     }
 
     try
