@@ -398,7 +398,7 @@ builder.Services.AddDenbun(denbun =>
 ```json
 {
   "DeviceDefaults": {
-    "Framing": { "Encoding": "shift_jis", "Send": "\r" },
+    "Framing": { "Encoding": "shift_jis", "Send": "\r", "Receive": ["#", "?", "!"] },
     "ResponseTimeout": "00:00:02"
   }
 }

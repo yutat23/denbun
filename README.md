@@ -400,7 +400,7 @@ Use `AddClient` to register clients from a database or similar. Read the setting
 ```json
 {
   "DeviceDefaults": {
-    "Framing": { "Encoding": "shift_jis", "Send": "\r" },
+    "Framing": { "Encoding": "shift_jis", "Send": "\r", "Receive": ["#", "?", "!"] },
     "ResponseTimeout": "00:00:02"
   }
 }
