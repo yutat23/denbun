@@ -73,8 +73,9 @@ public class ClientTests
       await Task.Delay(5);
     }
 
-    // 1 回目と 5 回目の間には、待ち時間が 4 回ある
-    Assert.True(watch.ElapsedMilliseconds >= 350, $"{watch.ElapsedMilliseconds} ミリ秒で 4 回接続しました。");
+    // 1 回目と 5 回目の間には、待ち時間が 4 回ある。待たなければ数ミリ秒で終わる。
+    // Windows のタイマーは十数ミリ秒単位で、待ち時間が重なると短く測られるので、余裕を取る
+    Assert.True(watch.ElapsedMilliseconds >= 300, $"{watch.ElapsedMilliseconds} ミリ秒で 4 回接続しました。");
   }
 
   [Fact]

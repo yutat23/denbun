@@ -682,10 +682,20 @@ internal sealed class Connection
         }
       }
 
-      _monitor.SendingReply(text, data);
       Task write;
       try
       {
+        // 間隔を待つ間に切れた返信を、送ったと記録しない
+        await WaitForIntervalAsync().ConfigureAwait(false);
+        lock (_gate)
+        {
+          if (_reason is not null)
+          {
+            return;
+          }
+        }
+
+        _monitor.SendingReply(text, data);
         write = await StartWriteAsync(data, null, isLast: false).ConfigureAwait(false);
       }
       catch (OperationCanceledException)
@@ -799,7 +809,9 @@ internal sealed class Connection
     _wire.Dispose();
     _closing.Cancel();
     _closed.TrySetResult(true);
-    _monitor.Cancel(_handlerClosing);
+
+    // 利用側が登録した処理は、戻らないこともある。接続の後始末と、操作の結果を待たせない
+    Task.Run(() => _monitor.Cancel(_handlerClosing)).Forget();
   }
 
   /// <summary>届いた電文の対応を決められない。操作のせいだと分かっている場合は、<see cref="Cause"/> に入れる。</summary>

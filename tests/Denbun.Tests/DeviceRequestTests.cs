@@ -183,6 +183,29 @@ public class DeviceRequestTests
   }
 
   [Fact]
+  public async Task 要求の処理がキャンセル時に戻らなくても_操作は期限で終わり_つなぎ直す()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300));
+    using var release = new ManualResetEventSlim();
+    client.OnRequest((_, ct) =>
+    {
+      ct.Register(() => release.Wait(Wait.Limit));
+      return Task.FromResult(Reply.None);
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+
+    var request = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("REQ\r");
+
+    Assert.Equal(DenbunFailure.ResponseTimeout, (await Create.FailureAsync(request).WaitAsync(TimeSpan.FromSeconds(10))).Reason);
+    using var fresh = await device.AcceptAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    release.Set();
+  }
+
+  [Fact]
   public async Task 型E_長さつきのバイナリ電文で_機器からの確認要求に返信する()
   {
     using var device = new FakeDevice();
