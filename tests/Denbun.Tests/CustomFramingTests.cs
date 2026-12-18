@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Denbun.Tests;
 
-/// <summary>届いている分から全長を決める切り出し方。機器の型は docs/design.md の 9.1 の表と対応する。</summary>
+/// <summary>届いている分から全長を決める切り出し方。機器の型は docs/device-guide.ja.md の付録の表と対応する。</summary>
 public class CustomFramingTests
 {
   /// <summary>型 C: 7 文字のヘッダーの末尾 2 文字が、本文の長さ(16 進)。後ろに検査値と CR が付く。</summary>
