@@ -55,7 +55,14 @@ public sealed class DenbunBuilder
   /// <summary>
   /// 設定の <c>Clients</c> にある全てのクライアントを登録する。キーが名前になる。
   /// </summary>
-  /// <param name="section"><c>Clients</c> を含むセクション。</param>
+  /// <remarks>
+  /// 設定の場所を間違えて 1 台も登録されないまま起動しないよう、<c>Clients</c> に 1 件もなければ例外にする。
+  /// 設定ファイルを使わずに登録する場合は、これを呼ばずに <see cref="AddClient"/> を使う。
+  /// </remarks>
+  /// <param name="section"><c>Clients</c> を含むセクション(例: <c>Denbun</c>)。</param>
+  /// <exception cref="FormatException">
+  /// <c>Clients</c> がないか空の場合、<c>Clients</c> の中に <c>Name</c> がある場合、項目や値に誤りがある場合。
+  /// </exception>
   public DenbunBuilder AddFromConfiguration(IConfigurationSection section)
   {
     if (section is null)
@@ -63,12 +70,35 @@ public sealed class DenbunBuilder
       throw new ArgumentNullException(nameof(section));
     }
 
-    foreach (var client in section.GetSection("Clients").GetChildren())
+    var clients = section.GetSection("Clients").GetChildren().ToArray();
+    if (clients.Length == 0)
     {
+      var hint = string.Equals(section.Key, "Clients", StringComparison.OrdinalIgnoreCase)
+          ? $"Clients そのものではなく、それを含むセクションを渡してください(例: GetSection(\"{ParentPath(section.Path)}\"))。"
+          : section.Exists()
+              ? "項目名と、渡したセクションの場所を確認してください。"
+              : "渡したセクションが設定にありません。名前を確認してください。";
+      throw new FormatException($"設定 {section.Path}:Clients に、登録するクライアントがありません。{hint}");
+    }
+
+    foreach (var client in clients)
+    {
+      // 名前はキーで決まる。中に書いた名前は使われないので、食い違いに気づけるよう誤りにする
+      if (client.GetSection("Name").Exists())
+      {
+        throw new FormatException($"設定 {client.Path}:Name は書けません。Clients のキー({client.Key})が名前になります。");
+      }
+
       AddClient(client.Key, ClientOptions.FromConfiguration(client));
     }
 
     return this;
+  }
+
+  private static string ParentPath(string path)
+  {
+    var index = path.LastIndexOf(':');
+    return index < 0 ? "Denbun" : path.Substring(0, index);
   }
 
   /// <summary>登録済みのクライアントに、定期照会などを追加する。設定ファイルから登録したものに使う。</summary>

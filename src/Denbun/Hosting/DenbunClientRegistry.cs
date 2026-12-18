@@ -23,22 +23,36 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
   public DenbunClientRegistry(DenbunRegistrations registrations, IServiceProvider services, ILoggerFactory? loggerFactory = null)
   {
     var clients = new List<DenbunClient>();
-    foreach (var registration in registrations.Clients)
+    try
     {
-      var client = new DenbunClient(registration.Options, loggerFactory?.CreateLogger<DenbunClient>());
-      clients.Add(client);
-      _byName.Add(registration.Name, client);
+      foreach (var registration in registrations.Clients)
+      {
+        var client = new DenbunClient(registration.Options, loggerFactory?.CreateLogger<DenbunClient>());
+        clients.Add(client);
+        _byName.Add(registration.Name, client);
+      }
+
+      foreach (var registration in registrations.Clients)
+      {
+        foreach (var configure in registration.Configure)
+        {
+          configure(services, _byName[registration.Name]);
+        }
+      }
+    }
+    catch
+    {
+      // 作り終えたクライアントは、開始する前でも通知などの処理を動かしている。
+      // 途中で開始されていれば通信も残るので、ホストの構築に失敗したら後始末する
+      foreach (var client in clients)
+      {
+        client.Dispose();
+      }
+
+      throw;
     }
 
     Clients = clients;
-
-    foreach (var registration in registrations.Clients)
-    {
-      foreach (var configure in registration.Configure)
-      {
-        configure(services, _byName[registration.Name]);
-      }
-    }
   }
 
   public IReadOnlyList<DenbunClient> Clients { get; }

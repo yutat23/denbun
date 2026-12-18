@@ -394,7 +394,7 @@ builder.Services.AddDenbun(denbun =>
 ```
 
 `Clients` のキーが名前になり、`IDenbunClientRegistry.GetRequired("switcher")` で取得できます。開始と停止はホストに連動します。
-設定の誤りは起動時に例外になります。機器が止まっていても、ホストは起動します。
+設定の誤りは起動時に例外になります。`Clients` が見つからないか空のときと、`Clients` の中に `Name` を書いたときも例外になります(名前はキーで決まります)。機器が止まっていても、ホストは起動します。
 
 データベースの内容などから登録するときは `AddClient` を使います。全台に共通の設定は、`ClientOptions.FromConfiguration` で設定ファイルから読めます。
 

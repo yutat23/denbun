@@ -244,4 +244,52 @@ public class HostingTests
 
     Assert.Equal(TimeSpan.FromSeconds(90), options.ReceiveIdleTimeout);
   }
+
+  [Theory]
+  [InlineData("Denbun", "{ \"Denbun\": { \"Clinets\": { \"a\": { \"Port\": 1 } } } }", "項目名と")]
+  [InlineData("Denbun", "{ \"Denbun\": { \"Servers\": { \"a\": { \"Port\": 1 } } } }", "項目名と")]
+  [InlineData("Denbon", "{ \"Denbun\": { \"Clients\": { \"a\": { \"Port\": 1 } } } }", "設定にありません")]
+  [InlineData("Denbun:Clients", "{ \"Denbun\": { \"Clients\": { \"a\": { \"Port\": 1 } } } }", "GetSection(\"Denbun\")")]
+  public void 設定の場所を間違えて1台も登録されないときは_場所を示す例外になる(string path, string json, string hint)
+  {
+    var configuration = new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build();
+
+    var error = Assert.Throws<FormatException>(
+        () => new ServiceCollection().AddDenbun(denbun => denbun.AddFromConfiguration(configuration.GetSection(path))));
+
+    Assert.Contains(path + ":Clients", error.Message);
+    Assert.Contains(hint, error.Message);
+  }
+
+  [Fact]
+  public void Clientsの中には名前を書けない()
+  {
+    var section = Section("""
+        { "Denbun": { "Clients": { "a": { "Name": "b", "Host": "127.0.0.1", "Port": 1, "Framing": { "Send": "\r" } } } } }
+        """);
+
+    var error = Assert.Throws<FormatException>(
+        () => new ServiceCollection().AddDenbun(denbun => denbun.AddFromConfiguration(section)));
+
+    Assert.Contains("Denbun:Clients:a:Name", error.Message);
+  }
+
+  [Fact]
+  public void 登録の途中で失敗すると_作り終えたクライアントを破棄し_元の例外を返す()
+  {
+    DenbunClient? first = null;
+    var services = new ServiceCollection();
+    services.AddDenbun(denbun =>
+    {
+      denbun.AddClient("a", Create.Options(1)).Configure((_, client) => first = client);
+      denbun.AddClient("b", Create.Options(2)).Configure((_, _) => throw new InvalidOperationException("設定の誤り"));
+    });
+    using var provider = services.BuildServiceProvider();
+
+    var error = Assert.ThrowsAny<Exception>(() => provider.GetRequiredService<IDenbunClientRegistry>());
+
+    Assert.Equal("設定の誤り", (error as InvalidOperationException ?? error.InnerException)?.Message);
+    Assert.NotNull(first);
+    Assert.Throws<ObjectDisposedException>(first.Start);
+  }
 }

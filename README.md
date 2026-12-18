@@ -396,7 +396,7 @@ builder.Services.AddDenbun(denbun =>
 ```
 
 The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
-Configuration mistakes throw at startup. The host starts even if the device is down.
+Configuration mistakes throw at startup. So does a missing or empty `Clients` section, and a `Name` inside `Clients` (the key is the name). The host starts even if the device is down.
 
 Use `AddClient` to register clients from a database or similar. Read the settings shared by all devices from the configuration file with `ClientOptions.FromConfiguration`.
 
