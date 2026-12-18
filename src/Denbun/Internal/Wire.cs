@@ -26,16 +26,10 @@ internal sealed class Wire : IDisposable
   public async Task<int> ReadAsync(byte[] buffer)
       => await _stream.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None).ConfigureAwait(false);
 
-  /// <summary>既に届いている分だけを読む。待たない。</summary>
-  /// <returns>読んだバイト数。届いていなければ 0。</returns>
-  public int ReadAvailable(byte[] buffer)
-  {
-    var available = _socket.Available;
-    return available > 0 ? _socket.Receive(buffer, 0, Math.Min(available, buffer.Length), SocketFlags.None) : 0;
-  }
-
-  /// <summary>届いているデータがないのに読み取れる状態か。相手が閉じたか、接続に誤りがある。待たない。</summary>
-  public bool IsClosedByPeer() => _socket.Available == 0 && _socket.Poll(0, SelectMode.SelectRead);
+  /// <summary>読み取れる状態なら読む。待たない。</summary>
+  /// <returns>読み取れる状態でなければ null。相手が閉じていれば 0。</returns>
+  public int? ReadIfReady(byte[] buffer)
+      => _socket.Poll(0, SelectMode.SelectRead) ? _socket.Receive(buffer, 0, buffer.Length, SocketFlags.None) : null;
 
   public async Task WriteAsync(byte[] data)
       => await _stream.WriteAsync(data, 0, data.Length, CancellationToken.None).ConfigureAwait(false);

@@ -130,15 +130,15 @@ public sealed class InitializationSession
     {
       for (var collected = 0; ;)
       {
-        var count = _wire.ReadAvailable(_buffer);
+        if (_wire.ReadIfReady(_buffer) is not { } count)
+        {
+          break;
+        }
+
         if (count == 0)
         {
           // 相手が既に閉じていれば、成功として通知し、最初の操作を送る前に分かる
-          if (_wire.IsClosedByPeer())
-          {
-            MarkBroken("処理が戻った時点で、相手が接続を閉じていました。");
-          }
-
+          MarkBroken("処理が戻った時点で、相手が接続を閉じていました。");
           break;
         }
 
