@@ -25,8 +25,6 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private Task _accepting = Task.CompletedTask;
   private long _lastSessionId;
 
-  // 上限で拒否した接続の警告をまとめるための状態。_gate で守る
-
   /// <summary>上限で拒否した接続の警告を、この間隔に 1 回にまとめる。つなぎ直しを繰り返す端末で、ログをあふれさせない。</summary>
   internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
 

@@ -796,6 +796,43 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 間隔を待つ間に期限を過ぎたら_書き始めずに失敗させる()
+  {
+    // タイマーが遅れて、期限を過ぎてから戻った場合
+    var clock = new Queue<int>([100, 1000]);
+    var waits = new List<TimeSpan>();
+    var error = await Assert.ThrowsAsync<DenbunException>(() => WaitToWriteAsync(clock, waits));
+    Assert.Equal((DenbunFailure.QueueTimeout, DeliveryState.NotSent), (error.Reason, error.Delivery));
+    Assert.Contains("期限が過ぎた", error.Message);
+    Assert.Equal([TimeSpan.FromMilliseconds(400)], waits);
+  }
+
+  [Fact]
+  public async Task 間隔を待つ処理が早く戻ったら_残りを待ってから書き始める()
+  {
+    var clock = new Queue<int>([100, 499, 500]);
+    var waits = new List<TimeSpan>();
+    await WaitToWriteAsync(clock, waits);
+    Assert.Equal([TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1)], waits);
+    Assert.Empty(clock);
+  }
+
+  /// <summary>前回の送信を 0 ms、間隔を 500 ms、期限を 1000 ms として、時計と待つ処理を差し替えて呼ぶ。</summary>
+  private static Task WaitToWriteAsync(Queue<int> clock, List<TimeSpan> waits)
+      => InitializationSession.WaitToWriteAsync(
+          TimeSpan.Zero,
+          TimeSpan.FromMilliseconds(500),
+          TimeSpan.FromMilliseconds(1000),
+          () => TimeSpan.FromMilliseconds(clock.Dequeue()),
+          () => false,
+          (wait, _) =>
+          {
+            waits.Add(wait);
+            return Task.CompletedTask;
+          },
+          CancellationToken.None);
+
+  [Fact]
   public async Task 送信の間隔を空けると期限に間に合わない電文は_送らずに初期化を失敗させる()
   {
     using var device = new FakeDevice();
@@ -827,9 +864,11 @@ public class InitializationTests
     await using var client = Create(device, async (s, ct) =>
     {
       await s.SendAsync("USER", ct);
-      waiting.TrySetResult();
       // 停止の知らせを受け取らない処理でも、送らずに止まる
-      await s.SendAsync("PASS", CancellationToken.None);
+      var sending = s.SendAsync("PASS", CancellationToken.None);
+      Assert.False(sending.IsCompleted);
+      waiting.TrySetResult();
+      await sending;
     }, o =>
     {
       o.SendInterval = TimeSpan.FromSeconds(1);

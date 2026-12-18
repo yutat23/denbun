@@ -68,7 +68,10 @@ public sealed class InitializationSession
   /// <summary>電文を送る。終端は自動で付く。</summary>
   /// <param name="message">電文。終端は含めない。</param>
   /// <param name="cancellationToken">キャンセルすると、接続直後の処理は失敗し、接続を作り直す。</param>
-  /// <exception cref="DenbunException">接続が切れた場合。</exception>
+  /// <exception cref="DenbunException">
+  /// 接続が切れた場合。期限までに書き始められない場合は <see cref="DenbunFailure.QueueTimeout"/> で、
+  /// <see cref="DenbunException.Delivery"/> は <see cref="DeliveryState.NotSent"/>(この電文について。先に送った電文のことではない)。
+  /// </exception>
   public Task SendAsync(string message, CancellationToken cancellationToken = default)
   {
     if (message is null)
@@ -82,7 +85,10 @@ public sealed class InitializationSession
   /// <summary>組み立て済みのバイト列を送る。終端は付けず、調べもしない。</summary>
   /// <param name="data">送るバイト列。</param>
   /// <param name="cancellationToken">キャンセルすると、接続直後の処理は失敗し、接続を作り直す。</param>
-  /// <exception cref="DenbunException">接続が切れた場合。</exception>
+  /// <exception cref="DenbunException">
+  /// 接続が切れた場合。期限までに書き始められない場合は <see cref="DenbunFailure.QueueTimeout"/> で、
+  /// <see cref="DenbunException.Delivery"/> は <see cref="DeliveryState.NotSent"/>(この電文について。先に送った電文のことではない)。
+  /// </exception>
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
   {
     var copy = OutgoingMessage.CopyNonEmpty(data ?? throw new ArgumentNullException(nameof(data)), nameof(data));
@@ -267,30 +273,63 @@ public sealed class InitializationSession
 
   private async Task WriteAsync(byte[] data, CancellationToken cancellationToken)
   {
-    // 通常の操作と同じ間隔を空ける。待つ時間は InitializationTimeout に含む。
-    // 待った後も、期限、停止、間隔を確かめ直してから書く。外側の期限の監視と競っても、期限の後には書き始めない
+    // 通常の操作と同じ間隔を空ける。待つ時間は InitializationTimeout に含む
+    await WaitToWriteAsync(
+        _lastActivity, _sendInterval, _timeout, () => _age.Elapsed, () => Volatile.Read(ref _state) == Ended, Task.Delay, cancellationToken)
+        .ConfigureAwait(false);
+
+    // 確かめた直後に書き始める。記録は利用側のロガーを呼ぶので、その時間で期限を過ぎないよう後にする
+    var writing = _wire.WriteAsync(data);
+    _monitor.InitializationTransfer("送信", data.Length);
+    await writing.ConfigureAwait(false);
+    _lastActivity = _age.Elapsed;
+  }
+
+  /// <summary>
+  /// 書き始めてよくなるまで待つ。待った後も、終了、期限、間隔を確かめ直す。
+  /// 外側の期限の監視と競っても、タイマーが遅れて戻っても、期限の後には書き始めない。
+  /// </summary>
+  /// <param name="lastActivity">最後に書き込みを終えたか、電文を受け取った時刻。送受信は 1 つずつなので、待つ間は変わらない。</param>
+  /// <param name="interval">送信の間隔。</param>
+  /// <param name="timeout">接続直後の処理の期限。</param>
+  /// <param name="elapsed">接続直後の処理を始めてからの時間を返す。試験で時計を差し替えるために受け取る。</param>
+  /// <param name="isEnded">見捨てられたか。</param>
+  /// <param name="delay">待つ処理。試験で差し替えるために受け取る。</param>
+  /// <param name="cancellationToken">利用側のキャンセル。</param>
+  /// <exception cref="DenbunException">期限までに書き始められない場合(<see cref="DenbunFailure.QueueTimeout"/>、<see cref="DeliveryState.NotSent"/>)。</exception>
+  internal static async Task WaitToWriteAsync(
+      TimeSpan? lastActivity,
+      TimeSpan interval,
+      TimeSpan timeout,
+      Func<TimeSpan> elapsed,
+      Func<bool> isEnded,
+      Func<TimeSpan, CancellationToken, Task> delay,
+      CancellationToken cancellationToken)
+  {
     while (true)
     {
-      if (Volatile.Read(ref _state) == Ended)
+      if (isEnded())
       {
         throw new ObjectDisposedException(nameof(InitializationSession));
       }
 
-      var delay = GetWriteDelay(_lastActivity, _sendInterval, _age.Elapsed, _timeout)
-          ?? throw new DenbunException(
-              DenbunFailure.QueueTimeout, DeliveryState.NotSent, "送信の間隔を空けると、接続直後の処理の期限までに送り始められません。");
-      if (delay <= TimeSpan.Zero)
+      var now = elapsed();
+      if (GetWriteDelay(lastActivity, interval, now, timeout) is not { } wait)
       {
-        break;
+        throw new DenbunException(DenbunFailure.QueueTimeout, DeliveryState.NotSent, now >= timeout ? DeadlinePassed : IntervalTooLong);
       }
 
-      await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-    }
+      if (wait <= TimeSpan.Zero)
+      {
+        return;
+      }
 
-    _monitor.InitializationTransfer("送信", data.Length);
-    await _wire.WriteAsync(data).ConfigureAwait(false);
-    _lastActivity = _age.Elapsed;
+      await delay(wait, cancellationToken).ConfigureAwait(false);
+    }
   }
+
+  private const string DeadlinePassed = "接続直後の処理の期限が過ぎたため、送りませんでした。";
+  private const string IntervalTooLong = "送信の間隔を空けると、期限までに送り始められないため、送りませんでした。";
 
   /// <summary>書き始める前に待つ時間。</summary>
   /// <param name="lastActivity">最後に書き込みを終えたか、電文を受け取った時刻。まだなければ null。</param>
@@ -496,7 +535,8 @@ internal static class Initialization
   {
     DenbunException { Reason: DenbunFailure.ConnectionLost } => "接続が切れました。",
     DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
-    DenbunException { Reason: DenbunFailure.QueueTimeout } => "送信の間隔を空けると、期限までに送り始められないため、送りませんでした。",
+    // この処理が自分で投げた、内容を含まない説明だけ
+    DenbunException { Reason: DenbunFailure.QueueTimeout } queue => queue.Message,
     _ => $"{exception.GetType().Name} が投げられました。",
   };
 }

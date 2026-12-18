@@ -282,29 +282,36 @@ public class ClientTests
     using var device = new FakeDevice();
     var logger = new ListLogger<DenbunClient>();
     await using var client = Create.Started(device.Port, logger: logger);
-    var release = new TaskCompletionSource();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var handled = 0;
-    client.OnNotification(async (frame, _) =>
+    client.OnNotification(async (_, _) =>
     {
+      entered.TrySetResult();
       await release.Task;
       Interlocked.Increment(ref handled);
     });
     using var link = await device.AcceptAsync();
 
-    const int Count = 10_000;
-    await link.WriteAsync(string.Concat(Enumerable.Repeat("N\r", Count)));
-    await Wait.UntilAsync(() => client.GetSnapshot().MessagesReceived == Count, "全ての受信");
-    var dropped = client.GetSnapshot().DroppedNotifications;
-    Assert.InRange(dropped, Count - 1001, Count - 1000);
-    var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("破棄しました", StringComparison.Ordinal)).ToArray();
-    var warning = Assert.Single(warnings);
-    Assert.Contains("前回の警告から 1 件、累計 1 件", warning.Message);
+    try
+    {
+      // 1 件目で処理を止めてから送る。1000 件が待ち、残りの 10000 件を捨てる
+      await link.WriteAsync("N\r");
+      await entered.Task.WaitAsync(Wait.Limit);
+      await link.WriteAsync(string.Concat(Enumerable.Repeat("N\r", 11_000)));
+      await Wait.UntilAsync(() => client.GetSnapshot().DroppedNotifications == 10_000, "破棄");
+      var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("破棄しました", StringComparison.Ordinal));
+      Assert.Contains("前回の警告から 1 件、累計 1 件", warning.Message);
+    }
+    finally
+    {
+      release.TrySetResult();
+    }
 
-    release.SetResult();
-    await Wait.UntilAsync(() => Volatile.Read(ref handled) + dropped == Count, "残りの処理");
+    await Wait.UntilAsync(() => Volatile.Read(ref handled) == 1_001, "待っていた通知の処理");
     await link.WriteAsync("N\r");
-    await Wait.UntilAsync(() => Volatile.Read(ref handled) + dropped == Count + 1, "処理が追いついた後の通知");
-    Assert.Equal(dropped, client.GetSnapshot().DroppedNotifications);
+    await Wait.UntilAsync(() => Volatile.Read(ref handled) == 1_002, "処理が追いついた後の通知");
+    Assert.Equal(10_000, client.GetSnapshot().DroppedNotifications);
   }
 
   [Fact]
