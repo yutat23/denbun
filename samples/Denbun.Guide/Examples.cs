@@ -4,10 +4,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Sample;
 
+// アプリの側のコードなので、ConfigureAwait は付けない
+#pragma warning disable CA2007
+
 namespace Guide;
 
-/// <summary>ガイドに載せる、アプリの側のコード。コンパイルできることを確かめるために置く。</summary>
-internal static class Examples
+/// <summary>ガイドに載せる、アプリの側のコード。コンパイルできることと、動くことを確かめるために置く。</summary>
+public static class Examples
 {
   // 複数の電文で応答する機器。# で終わる電文が届くまでを 1 つの応答にする
   public static readonly Request<string[]> GetLog = Request
@@ -15,30 +18,34 @@ internal static class Examples
       .Until(frame => frame.Terminator == "#")
       .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
 
-  // 切替には何も返さず、照会で結果を確かめる機種の場合。照会の電文の前に、切替の電文を送る
-  public static Request<int[]> SwitchThenQuery(int output, int input)
+  // 切替に何も返さない機種の場合。照会の電文の前に、切替の電文を送り、照会の応答で結果を確かめる。
+  // 失敗のときだけ応答する機種では、このままだと、その応答を照会の応答として受け取ってしまう。Until も加える(README の「応答のない電文」)
+  internal static Request<int[]> SwitchThenQuery(int output, int input)
       => Switcher.Routing.PrecededBy($"X{output}={input}");
 
   public static async Task<int[]> UseSwitcherAsync()
   {
-    var client = new DenbunClient(new ClientOptions
+    await using var client = new DenbunClient(new ClientOptions
     {
       Host = "192.0.2.10",
       Port = 5000,
       Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
     });
+    var switcher = new Switcher(client);
     client.Start();
 
-    var switcher = new Switcher(client);
-    await switcher.SwitchAsync(output: 1, input: 9).ConfigureAwait(false);
-    int[] routing = await switcher.GetRoutingAsync().ConfigureAwait(false);
+    await switcher.SwitchAsync(output: 1, input: 9);
+    int[] routing = await switcher.GetRoutingAsync();
     return routing;
   }
 
-  public static Mixer StartMixer(Func<CancellationToken, Task<string>> readPasswordAsync)
+  /// <summary>
+  /// クライアントを作り、ミキサーに必要な処理を登録する。クライアントは呼び出し側が開始し、使い終えたら破棄する。
+  /// </summary>
+  public static (DenbunClient Client, Mixer Mixer) CreateMixer(ClientOptions options, Func<CancellationToken, Task<string>> readPasswordAsync)
   {
+    // 状態は、接続直後の処理とミキサーで同じものを使う
     var state = new MixerState();
-    var options = new ClientOptions { Host = "192.0.2.20", Port = 6000 };
     Mixer.Configure(options);
     options.InitializeAsync = (session, token) => Mixer.LoginAsync(session, state, readPasswordAsync, token);
 
@@ -50,8 +57,24 @@ internal static class Examples
       return Task.CompletedTask;
     });
     client.OnRequest((frame, token) => Task.FromResult(Mixer.Answer(frame)));
-    client.Start();
-    return mixer;
+
+    // 接続した直後と 30 秒ごとに照会する。ログインの直後に失われた通知や、切れていた間の変化もこれで分かる
+    client.Poll(Mixer.VolumeQuery, TimeSpan.FromSeconds(30), (reading, token) =>
+    {
+      mixer.Remember(reading);
+      return Task.CompletedTask;
+    });
+    return (client, mixer);
+  }
+
+  public static async Task UseMixerAsync(Func<CancellationToken, Task<string>> readPasswordAsync)
+  {
+    var (client, mixer) = CreateMixer(new ClientOptions { Host = "192.0.2.20", Port = 6000 }, readPasswordAsync);
+    await using (client)
+    {
+      client.Start();
+      await mixer.SetVolumeAsync(40);
+    }
   }
 
   public static void AddMixers(IServiceCollection services, IConfiguration configuration)
@@ -66,6 +89,15 @@ internal static class Examples
             services.GetRequiredService<IPasswordStore>().GetPasswordAsync(name, token));
       }
     });
+  }
+
+  public static async Task UseMonitorsAsync(IServiceProvider services)
+  {
+    // ホストを起動した後に取り出す。クライアントの開始と停止は、ホストが行う
+    var lobby = services.GetRequiredKeyedService<MonitorDevice>("lobby");
+    await lobby.SetPowerAsync(on: true);
+    bool power = await lobby.GetPowerAsync();
+    Console.WriteLine($"ロビーの電源: {power}");
   }
 
   /// <summary>パスワードの保管先。アプリで用意するサービスの例。</summary>

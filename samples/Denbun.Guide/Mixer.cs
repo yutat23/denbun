@@ -9,7 +9,7 @@ namespace Guide;
 /// <code>
 /// 接続直後    ミキサーが PASSWORD: を送る(終端なし)。パスワードを送ると LOGIN OK か LOGIN NG が返る
 /// VOL?        音量の照会。VOL=0 から VOL=100 が返る
-/// VOL=40      音量の設定。設定を終えると OK、断ると NG。OK は、その音量が今の音量になったことを表す
+/// VOL=40      音量の設定。設定を終えると OK、拒否すると NG。OK は、その音量が今の音量になったことを表す
 /// !VOL=40     通知。つまみで音量が変わると、ミキサーから届く
 /// ?TIME       ミキサーからの要求。TIME=2026-12-18T10:00:00 のように今の時刻を返す
 /// </code>
@@ -41,7 +41,8 @@ public sealed class Mixer(DenbunClient client, MixerState state)
 
   /// <summary>
   /// 接続直後にログインする。ここでの送受信は、ログにも監視画面にも残らない。
-  /// 断られたら例外を投げる。接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びる。
+  /// 拒否されたら例外を投げる。denbun が接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びる。
+  /// この中では、このミキサーの通常の操作(<see cref="GetVolumeAsync"/> など)を呼ばない。通常の操作は、これが終わるのを待っている。
   /// </summary>
   /// <param name="session">接続直後の送受信。</param>
   /// <param name="state">このミキサーの状態。ログインを終えた時点を、この接続の始まりとして覚える。</param>
@@ -62,12 +63,17 @@ public sealed class Mixer(DenbunClient client, MixerState state)
     var password = await getPassword(cancellationToken).ConfigureAwait(false);
     await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
     var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
-    if (result.Text != "LOGIN OK")
+    switch (result.Text)
     {
-      throw new DeviceException("ミキサーがパスワードを受け付けませんでした。");
+      case "LOGIN OK":
+        state.BeginConnection(result);
+        break;
+      case "LOGIN NG":
+        // 拒否された理由は、ログに残る。接続直後の処理で投げた例外のうち、メッセージを残すのは DeviceException だけ
+        throw new DeviceException("ミキサーがパスワードを受け付けませんでした。");
+      default:
+        throw new FormatException("ログインの結果ではありません。");
     }
-
-    state.BeginConnection(result);
   }
 
   /// <summary>届いた電文の種類。先頭の 1 文字で見分ける。</summary>
@@ -109,8 +115,8 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   /// <summary>音量を設定する。</summary>
   /// <remarks>
   /// 切断している間に操作が長く残らないよう、2 秒以内に送れなければ、送らずに失敗させる。
-  /// つながっていなければ <see cref="DenbunFailure.NotConnected"/>、先に並んだ操作などを待っていれば <see cref="DenbunFailure.QueueTimeout"/> になる。
-  /// 2 秒以内につながれば送る。送った後の実行の時刻は制限しない。
+  /// 期限内につながり、送る順番が来れば送る。期限が切れた時点でつながっていなければ <see cref="DenbunFailure.NotConnected"/>、
+  /// つながっていれば <see cref="DenbunFailure.QueueTimeout"/> になる。送った後に、ミキサーがいつ実行するかまでは制限しない。
   /// </remarks>
   public async Task SetVolumeAsync(int value, CancellationToken cancellationToken = default)
   {
@@ -125,7 +131,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
         .Parse(response => response.Last.Text switch
         {
           "OK" => new VolumeReading(value, response.Last),
-          "NG" => throw new DeviceException("ミキサーが音量の設定を断りました。"),
+          "NG" => throw new DeviceException("ミキサーが音量の設定を拒否しました。"),
           var text => throw new FormatException("音量の設定への応答ではありません: " + text),
         });
     state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
@@ -162,8 +168,8 @@ public sealed class MixerState
   private readonly object _gate = new();
   private VolumeReading? _volume;
 
-  // 今の接続でログインを終えた電文の受信順。これより後に受信した音量だけを、今の音量とみなす
-  private long _connectedAfter = long.MaxValue;
+  // 今の接続でログインを終えた電文の受信順。これより後に受信した音量だけを、今の音量とみなす。まだログインしていなければ null
+  private long? _connectedAfter;
 
   /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
   public VolumeReading? LastVolume
@@ -177,7 +183,10 @@ public sealed class MixerState
     }
   }
 
-  /// <summary>新しい接続でログインを終えた。それより前に受信した音量は、今の音量とみなさない。</summary>
+  /// <summary>
+  /// 新しい接続でログインを終えた。それより前に受信した音量は、今の音量とみなさない。
+  /// 期限を過ぎた前の接続のログインが遅れて終わっても、境目を前に戻さない。
+  /// </summary>
   /// <param name="loginResult">ログインの結果の電文。</param>
   public void BeginConnection(Frame loginResult)
   {
@@ -188,7 +197,10 @@ public sealed class MixerState
 
     lock (_gate)
     {
-      _connectedAfter = loginResult.Sequence;
+      if (_connectedAfter is null || loginResult.Sequence > _connectedAfter.Value)
+      {
+        _connectedAfter = loginResult.Sequence;
+      }
     }
   }
 
@@ -220,7 +232,8 @@ public sealed class MixerState
   {
     lock (_gate)
     {
-      if (_volume is { } reading && reading.Sequence > _connectedAfter && DateTimeOffset.Now - reading.ReceivedAt <= maxAge)
+      if (_volume is { } reading && _connectedAfter is { } connectedAfter && reading.Sequence > connectedAfter
+          && DateTimeOffset.Now - reading.ReceivedAt <= maxAge)
       {
         volume = reading.Value;
         return true;

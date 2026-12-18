@@ -25,6 +25,11 @@ public static class MixerRegistration
       throw new ArgumentNullException(nameof(denbun));
     }
 
+    if (getPassword is null)
+    {
+      throw new ArgumentNullException(nameof(getPassword));
+    }
+
     Mixer.Configure(options);
 
     // 状態はクライアントを使わないので、どこからでも取り出せる。

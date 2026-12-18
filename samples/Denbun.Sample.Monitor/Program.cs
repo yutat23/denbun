@@ -44,7 +44,7 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
   await lobby.SetPowerAsync(on: true);
   Console.WriteLine($"ロビー: {await lobby.GetPowerAsync()} / ホール: {await hall.GetPowerAsync()}");
 
-  Console.WriteLine("--- 2. モニターが操作を断る。接続はそのまま使える");
+  Console.WriteLine("--- 2. モニターが操作を拒否する。接続はそのまま使える");
   stub.Refuse('2');
   try
   {

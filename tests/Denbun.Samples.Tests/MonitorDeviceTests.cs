@@ -265,7 +265,7 @@ public sealed class MonitorDeviceTests
   }
 
   [Fact]
-  public async Task 機器が断っても_状態を変えずに同じ接続を使い続ける()
+  public async Task 機器が拒否しても_状態を変えずに同じ接続を使い続ける()
   {
     using var device = new FakeDevice();
     using var client = Started(device.Port);

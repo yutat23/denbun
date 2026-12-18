@@ -5,7 +5,7 @@ namespace Sample;
 /// <summary>
 /// 架空のモニター。電源の操作と照会ができる。機器に固有の知識は、このファイルと <see cref="MonitorProtocol"/> だけに置く。
 /// <code>
-/// POWER=1 / POWER=0   電源を入れる / 切る。受け付けると POWER:OK、断ると POWER:NG
+/// POWER=1 / POWER=0   電源を入れる / 切る。受け付けると POWER:OK、拒否すると POWER:NG
 /// POWER?              電源の状態。POWER=1 か POWER=0、照会できないときは POWER:NG
 /// </code>
 /// POWER:OK は、電源を切り替え終えたことを表す。そのため、応答を受信した時点の状態として覚えてよい。
@@ -49,7 +49,7 @@ internal sealed class MonitorDevice(DenbunClient client, char id)
       {
         "POWER=1" => new PowerState(true, response.Last.Sequence),
         "POWER=0" => new PowerState(false, response.Last.Sequence),
-        "POWER:NG" => throw new DeviceException("モニターが電源の照会を断りました。"),
+        "POWER:NG" => throw new DeviceException("モニターが電源の照会を拒否しました。"),
         var body => throw new FormatException($"電源の照会への応答ではありません: {body}"),
       });
 
@@ -81,7 +81,7 @@ internal sealed class MonitorDevice(DenbunClient client, char id)
       .Parse(response => MonitorProtocol.ReadBody(response.Last, id) switch
       {
         "POWER:OK" => new PowerState(on, response.Last.Sequence),
-        "POWER:NG" => throw new DeviceException("モニターが電源の操作を断りました。"),
+        "POWER:NG" => throw new DeviceException("モニターが電源の操作を拒否しました。"),
         var body => throw new FormatException($"電源の操作への応答ではありません: {body}"),
       });
 }

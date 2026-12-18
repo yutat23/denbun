@@ -30,7 +30,7 @@ public sealed class MixerTests
   }
 
   [Fact]
-  public async Task パスワードを断られたら_操作を送らずにつなぎ直す()
+  public async Task パスワードを拒否されたら_操作を送らずにつなぎ直す()
   {
     using var device = new FakeDevice();
     using var client = Started(device.Port, out var mixer, _ => Task.FromResult("secret"));
@@ -241,7 +241,7 @@ public sealed class MixerTests
   }
 
   [Fact]
-  public async Task 音量の設定を受け付けたら覚え_断られても不明な応答でも変えない()
+  public async Task 音量の設定を受け付けたら覚え_拒否されても不明な応答でも変えない()
   {
     using var device = new FakeDevice();
     using var client = Started(device.Port, out var mixer);
@@ -261,7 +261,7 @@ public sealed class MixerTests
       await Assert.ThrowsAsync<DeviceException>(() => refused.WaitAsync(Wait.Limit));
       Assert.Equal(40, mixer.LastVolume!.Value);
 
-      // 断られても接続はそのまま使える
+      // 拒否されても接続はそのまま使える
       var unknown = mixer.SetVolumeAsync(60);
       Assert.Equal("VOL=60", await link.ReadAsync());
       await link.WriteAsync("WHAT\r");
@@ -292,6 +292,71 @@ public sealed class MixerTests
     await Wait.UntilAsync(() => handled.Count == 1, "通知を処理する");
 
     Assert.Equal(expected, mixer.LastVolume!.Value);
+  }
+
+  [Fact]
+  public async Task ガイドの書き方なら_アプリが照会しなくても_接続直後の定期照会で今の音量が分かる()
+  {
+    using var device = new FakeDevice();
+    var (client, mixer) = Examples.CreateMixer(Create.Options(device.Port), _ => Task.FromResult("secret"));
+    await using (client)
+    {
+      client.Start();
+      using var link = await LoginAsync(device, "secret", loginResult: "LOGIN OK\r!VOL=80\r");
+
+      Assert.Equal("VOL?", await link.ReadAsync());
+      await link.WriteAsync("VOL=80\r");
+
+      await Wait.UntilAsync(() => mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var volume) && volume == 80, "定期照会の結果を今の音量にする");
+    }
+  }
+
+  [Fact]
+  public async Task ログインの結果が分からなければ_つなぎ直す()
+  {
+    using var device = new FakeDevice();
+    using var client = Started(device.Port, out var mixer);
+
+    using (var first = await device.AcceptAsync())
+    {
+      await first.WriteAsync("PASSWORD:");
+      Assert.Equal("secret", await first.ReadAsync());
+      await first.WriteAsync("WELCOME\r");
+      Assert.Equal("", await first.ReadToEndAsync().WaitAsync(Wait.Limit));
+    }
+
+    using var link = await LoginAsync(device, "secret", client);
+    Assert.True(client.IsConnected);
+  }
+
+  [Fact]
+  public async Task 前の接続のログインが遅れて終わっても_接続の境目を戻さない()
+  {
+    using var device = new FakeDevice();
+    using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var frames = new List<Frame>();
+    for (var i = 0; i < 3; i++)
+    {
+      var request = client.RequestAsync("X");
+      await link.ReadAsync();
+      await link.WriteAsync("OK\r");
+      frames.Add(await request.WaitAsync(Wait.Limit));
+    }
+
+    var state = new MixerState();
+    state.BeginConnection(frames[2]);
+    state.BeginConnection(frames[0]);
+    state.Remember(new VolumeReading(5, frames[1]));
+
+    Assert.False(state.TryGetCurrentVolume(TimeSpan.FromMinutes(1), out _));
+  }
+
+  [Fact]
+  public void パスワードの取り出し方を渡さなければ_登録した時点で例外になる()
+  {
+    var services = new ServiceCollection();
+    services.AddDenbun(denbun => Assert.Throws<ArgumentNullException>(() => denbun.AddMixer("a", Create.Options(1), null!)));
   }
 
   private sealed class PasswordStore : Dictionary<string, string>;

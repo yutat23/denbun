@@ -18,7 +18,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
   public bool IsOn(char id) => _power.TryGetValue(id, out var on) && on;
 
-  /// <summary>この機器IDへの照会も操作も断る(POWER:NG)。</summary>
+  /// <summary>この機器IDへの照会も操作も拒否する(POWER:NG)。</summary>
   public void Refuse(char id, bool refuse = true) => _refused[id] = refuse;
 
   /// <summary>この機器IDの次の電源操作は実行するが、その応答の BCC を壊す。照会や、他の機器の応答には影響しない。</summary>
