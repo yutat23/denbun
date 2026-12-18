@@ -83,7 +83,8 @@ Check in `Parse` that the response has the expected form. What happens next depe
 | Threw anything else, e.g. `int.Parse` failed | `DenbunException` (`ProtocolViolation`) | Replaced |
 
 Use `DeviceException` only for responses that the specification defines as errors or rejections. An unexpected response may belong to another request, so the connection is replaced instead of carrying the mismatch over to the next one.
-`Parse` runs in the middle of the communication. If the caller cancels after the message is sent, it still runs when the response arrives. Keep it to a short conversion so it does not hold up the communication, and save state after you receive the result.
+Always check the response inside `Parse`. As soon as `Parse` returns a value, denbun records the operation as successful and moves on to the next one. If `Parse` only extracts the body and you check it after `RequestAsync` returns, traces and the monitoring page still show a rejected operation as successful. The connection is not replaced on an unexpected response, and denbun does not wrap exceptions thrown after `RequestAsync` returns in a `DenbunException`, so they slip past the `catch` blocks that handle communication failures. Put checks shared by several requests in a function that you call from `Parse`.
+`Parse` runs inside the communication loop. If the caller cancels after the message is sent, `Parse` still runs when the response arrives. Limit `Parse` to checking the response and converting it to a value so it does not hold up the communication, and save state after you receive the result.
 
 ### Putting a device in a class
 
@@ -299,7 +300,7 @@ If the handler falls behind and 1000 notifications are waiting, new notification
 
 ### Length-prefixed and binary messages
 
-For a device that delimits messages by length instead of a terminator, pass a function that returns the total length of the first message from the bytes received so far, or `null` if more bytes are needed.
+For a device that delimits messages by length instead of a terminator, pass a function (`FrameLengthReader`) that takes the bytes received so far (`ReadOnlySpan<byte>`) and returns the total length of the first message, or `null` if more bytes are needed.
 
 ```csharp
 // The 4th byte is the body length; the header and trailer add 5 more bytes

@@ -5,7 +5,7 @@ namespace Denbun;
 /// <summary>
 /// 届いている分を見て、先頭の電文の全長を返す。まだ分からなければ null を返す。
 /// </summary>
-/// <param name="received">まだ電文として切り出していない受信データ。先頭が、次の電文の始まり。</param>
+/// <param name="received">まだ電文として切り出していない受信データ(<c>ReadOnlySpan&lt;byte&gt;</c>)。先頭が、次の電文の始まり。</param>
 /// <returns>先頭の電文の全長(バイト数)。ヘッダーや検査値も含める。</returns>
 /// <remarks>
 /// 受信処理の中で呼ばれるため、すぐに返すこと。長さが不正なら例外を投げる。どちらの場合も、接続を作り直す。
