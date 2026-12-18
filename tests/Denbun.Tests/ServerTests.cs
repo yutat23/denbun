@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -22,6 +23,76 @@ public class ServerTests
     var tcp = new TcpClient();
     await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
     return new FakeDevice.Link(tcp);
+  }
+
+  [Fact]
+  public async Task 送信を記録した後のキャンセルでは_記録どおり最後まで送る()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    using var cancel = new CancellationTokenSource();
+    var sent = new ConcurrentQueue<string>();
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending)
+      {
+        sent.Enqueue(e.Messages[0]);
+        cancel.Cancel();
+      }
+    };
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    var session = Assert.Single(server.Sessions);
+    await session.SendAsync("STOP", cancel.Token);
+    Assert.Equal("STOP", await link.ReadAsync("#"));
+    Assert.Equal(["STOP"], sent);
+  }
+
+  [Fact]
+  public async Task 記録する前に取り消した電文は_送らず_送信記録にも残さない()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var sent = new ConcurrentQueue<string>();
+    using var holding = new SemaphoreSlim(0);
+    var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending)
+      {
+        sent.Enqueue(e.Messages[0]);
+        if (e.Messages[0] == "FIRST")
+        {
+          // 先の送信を記録の途中で止め、次の電文を順番待ちにする
+          held.TrySetResult();
+          holding.Wait(Wait.Limit);
+        }
+      }
+    };
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    var session = Assert.Single(server.Sessions);
+    var first = Task.Run(() => session.SendAsync("FIRST"));
+    await held.Task.WaitAsync(Wait.Limit);
+    using var waiting = new CancellationTokenSource();
+    try
+    {
+      var queued = session.SendAsync("SKIP", waiting.Token);
+      waiting.Cancel();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(Wait.Limit));
+    }
+    finally
+    {
+      holding.Release();
+    }
+
+    await first.WaitAsync(Wait.Limit);
+    await session.SendAsync("NEXT");
+    Assert.Equal("FIRST", await link.ReadAsync("#"));
+    Assert.Equal("NEXT", await link.ReadAsync("#"));
+    Assert.Equal(["FIRST", "NEXT"], sent);
   }
 
   [Fact]

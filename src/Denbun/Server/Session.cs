@@ -52,7 +52,7 @@ public sealed class Session
 
   /// <summary>相手の要求とは関係なく電文を送る。複数行の返信で、最後の 1 件より前を送るときにも使う。</summary>
   /// <param name="text">本文。終端は自動で付くため含めない。</param>
-  /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
+  /// <param name="cancellationToken">送信の記録を始める前なら送らずにやめる。記録を始めた後は、Traced の処理の中でキャンセルしても最後まで書き込む。</param>
   /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
   public Task SendAsync(string text, CancellationToken cancellationToken = default)
       => SendAsync(_options.Framing!.Encode(text), text, cancellationToken);
@@ -63,7 +63,7 @@ public sealed class Session
   /// 終端。本文に含まれていないかを調べるのは、既定の終端とこの終端だけ。
   /// 相手が他の終端も認識する場合は、本文に含めないこと。
   /// </param>
-  /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
+  /// <param name="cancellationToken">送信の記録を始める前なら送らずにやめる。記録を始めた後は、Traced の処理の中でキャンセルしても最後まで書き込む。</param>
   /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
   public Task SendAsync(string text, string terminator, CancellationToken cancellationToken = default)
       => SendAsync(
@@ -71,7 +71,7 @@ public sealed class Session
 
   /// <summary>組み立て済みのバイト列を送る。終端は付けず、調べもしない。</summary>
   /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。</param>
-  /// <param name="cancellationToken">書き込みを始める前なら送らずにやめる。始めた後は最後まで書き込む。</param>
+  /// <param name="cancellationToken">送信の記録を始める前なら送らずにやめる。記録を始めた後は、Traced の処理の中でキャンセルしても最後まで書き込む。</param>
   /// <exception cref="DenbunException">相手が切断した、または期限内に書き込めなかった場合。</exception>
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
   {
@@ -89,6 +89,9 @@ public sealed class Session
         throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "相手は既に切断しています。");
       }
 
+      // 送るかどうかは、記録の前に決める。記録した後にやめると、送っていない電文が送信記録に残る
+      cancellationToken.ThrowIfCancellationRequested();
+
       // 書き込んだ後に記録すると、それを受けた相手の次の電文の方が先に記録されることがある
       Log("送信", text);
       Trace(TraceKind.Sending, e =>
@@ -98,7 +101,6 @@ public sealed class Session
         e.IsRaw = isRaw;
       });
 
-      // 途中でやめると相手側で電文が壊れるため、書き込みは中断しない
       var write = _wire.WriteAsync(data);
       if (!await write.CompletesWithinAsync(_options.SendTimeout, CancellationToken.None).ConfigureAwait(false))
       {
