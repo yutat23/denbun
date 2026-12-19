@@ -144,7 +144,9 @@ internal sealed class Connection
         ? new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。")
         : new CloseReason(DenbunFailure.ConnectionLost, "セッションを終了しました。"))))
     {
-      await Task.WhenAll(Task.Run(ReceiveAsync, CancellationToken.None), ExecuteOperationsAsync()).ConfigureAwait(false);
+      // ReceiveAsync は最初の await までに初期化・登録の未読分を検査する。
+      var receiving = ReceiveAsync();
+      await Task.WhenAll(receiving, ExecuteOperationsAsync()).ConfigureAwait(false);
     }
 
     _requests.Writer.TryComplete();
@@ -544,6 +546,9 @@ internal sealed class Connection
       }
 
       UpdatePending(0);
+      // ここまでに不正と分かれば接続を閉じ、通常の送信を始めない。分割電文の続きは送信と並行して待つ。
+      // ソケットが常に読み取り可能でも送信側に処理を渡す。
+      await Task.Yield();
       // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。
       // Exchange 自体を持ち越すと、通知の続きが来るまで過去の応答を保持してしまう。
       (long? OperationId, bool CanComplete) pending = default;

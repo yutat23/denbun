@@ -20,6 +20,55 @@ public class SessionRequestTests
   });
 
   [Fact]
+  public async Task 双方向の切断確定後は送信処理の終了を待つ間も次の要求を実行しない()
+  {
+    await using var server = Server();
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    var handled = new ConcurrentQueue<string>();
+    var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Traced += (_, e) => traces.Enqueue(e);
+    server.Handle(async (_, frame, token) =>
+    {
+      handled.Enqueue(frame.Text);
+      await resume.Task.WaitAsync(token);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    await link.WriteAsync("?1\r?2\r");
+    await Wait.UntilAsync(() => handled.Count == 1 && traces.Any(e => e.Frame?.Text == "?2"), "次の要求が処理待ち");
+    var id = Assert.Single(traces, e => e.Frame?.Text == "?2").CorrelationId;
+    using var parsing = new ManualResetEventSlim();
+    using var release = new ManualResetEventSlim();
+    var query = session.RequestAsync(Request.Create("Q").Parse(r =>
+    {
+      parsing.Set();
+      release.Wait(Wait.Limit);
+      return r.Last.Text;
+    }));
+    try
+    {
+      Assert.Equal("Q", await link.ReadAsync());
+      await link.WriteAsync("OK\r");
+      Assert.True(parsing.Wait(Wait.Limit));
+      link.ShutdownSend();
+      await Wait.UntilAsync(() => server.Sessions.Count == 0, "切断確定");
+      resume.SetResult();
+      await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.RequestFinished && e.CorrelationId == id), "処理終了");
+      Assert.False(session.IsConnected);
+      Assert.Equal(["?1"], handled);
+      Assert.NotNull(Assert.Single(traces, e => e.Kind == TraceKind.RequestFinished && e.CorrelationId == id).Error);
+    }
+    finally
+    {
+      resume.TrySetResult();
+      release.Set();
+    }
+    Assert.Equal("OK", await query.WaitAsync(Wait.Limit));
+  }
+
+  [Fact]
   public async Task 直前の要求中に届き始めた余分な応答を次の要求に使わず本来の応答まで読む()
   {
     await using var server = Server();

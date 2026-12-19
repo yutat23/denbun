@@ -60,7 +60,9 @@ public sealed partial class Session
   public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
 
   /// <summary>接続しているか。</summary>
-  public bool IsConnected => Volatile.Read(ref _closed) == 0;
+  // 双方向では切断確定後の後始末を待たず、処理待ちの要求も送信もここで止める。
+  // 分類しない場合だけは相手の送信終了後も猶予期間中に返信できる。
+  public bool IsConnected => Volatile.Read(ref _closed) == 0 && (_requests is null || Volatile.Read(ref _receiving) == 1);
 
   /// <summary>受信を続けているか。相手が切断した後、既に届いている電文を処理している間は false。</summary>
   internal bool IsReceiving => IsConnected && Volatile.Read(ref _receiving) == 1;

@@ -680,14 +680,20 @@ public class InitializationTests
 
     using var device = new FakeDevice();
     var logger = new ListLogger<DenbunClient>();
-    await using var client = Create(device, async (s, ct) => await s.ReceiveAsync(ct), o => o.Framing = Framing.Custom(Length), logger);
+    await using var client = Create(device, async (s, ct) => await s.ReceiveAsync(ct), o =>
+    {
+      o.Framing = Framing.Custom(Length);
+      o.AutoReconnect = false;
+    }, logger);
     client.Start();
+    var queued = client.RequestAsync(Request.Raw("COMMAND"u8.ToArray()));
     using (var link = await device.AcceptAsync())
     {
       await link.WriteBytesAsync([.. "OK\n"u8, 0xEE, 0x01]);
-      await link.WaitForCloseAsync();
+      Assert.Empty(await link.ReadToEndAsync());
     }
 
+    Assert.Equal(DeliveryState.NotSent, (await Tests.Create.FailureAsync(queued)).Delivery);
     await client.StopAsync();
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(Secret, StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(Secret, StringComparison.Ordinal));
