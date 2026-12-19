@@ -199,6 +199,7 @@ public class RepeatedNotificationFaultTests
         ApplyPolls();
         await Wait.UntilAsync(() => state.Processed(payload), $"{payload} の処理");
         Assert.Equal(after, state.Value);
+        Assert.Equal(after, session.Device.Value);
       });
       expectedPolls.Add(after);
       expectedValue = after;

@@ -145,6 +145,9 @@ public class RepeatedPollingFaultTests
           _ => throw new ArgumentOutOfRangeException(nameof(scene), scene.Kind, "進め方が決まっていない場面です。"),
         });
         Assert.Equal(expected, session.PollEvents.Skip(count).Select(e => e.Value));
+
+        // 場面の通信を終え、照会も止まっている。模擬機器の値が予定の値と一致する
+        Assert.Equal(after, session.Device.Value);
       });
       expectedPolls.AddRange(expected);
       expectedValue = after;
@@ -245,7 +248,8 @@ public class RepeatedPollingFaultTests
       {
         set = session.SetAsync(value, number);
         await Wait.UntilAsync(() => session.Device.Of(DeviceEventKind.Faulted, number).Count == 1, "設定の受信");
-        poll.PauseWhen = e => e.Value is not null;
+        // この場面で onError が届けば、その時点で失敗。次の正常な結果まで待たない
+        poll.PauseWhen = _ => true;
         poll.Resume();
         await Wait.UntilAsync(() => session.Client.GetSnapshot().QueuedOperations == 1, "照会が並ぶ");
         staleTarget = session.Client.Supervisor!.Current;
