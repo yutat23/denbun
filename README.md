@@ -552,6 +552,8 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 
 After step 2, click the `操作 #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `この操作を保存` to export just this request and its related traffic.
 
+For manual switching, the terminal pins its request to the current controller connection. When the [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) starts handling `?SET`, it captures the switcher's connection number before asking the terminal for its ID. If the switcher reconnects during `?ID` or while the command is queued, `ForConnection` prevents the old command from reaching the new connection. If already reconnected, the controller replies `NOT_SENT` without broadcasting an outage. A `?GET` query is still useful after reconnection, so `WaitForConnection` lets it wait up to 500 ms before transmission.
+
 Select `switcher` to see the `映像切替状態` poll. It runs on connection and one second after each run finishes. A terminal's `?GET` triggers a separate query. The controller checks the response sequence and connection count to discard stale readings. Polling pauses while disconnected, so the controller listens to `StateChanged` for disconnects.
 
 All addresses are 127.0.0.1. To customize ports, use the argument order shown in `device 15202`, `controller 15201 15202`, `A 15201` and `B 15201`.

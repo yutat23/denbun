@@ -69,17 +69,18 @@ internal sealed class Switcher(DenbunClient client)
       => client.RequestAsync(Routing, cancellationToken);
 
   // 端末に状態を配信するときは、別の操作や再接続より前の結果を見分ける。
-  public Request<(int Input, long Sequence, long Connection)> FirstInput { get; } = Request
+  public static Request<(int Input, long Sequence, long Connection)> FirstInput { get; } = Request
       .Create("P")
       .Parse(response => (ParseRouting(GetBody(response))[0], response.Last.Sequence, response.Last.ConnectionNumber));
 
+  public static Request<long> Switch(int output, int input)
+      => Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+          ? response.Last.Sequence
+          // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
+          : throw new FormatException("切替の応答に本文があります。"));
+
   public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
-      => client.RequestAsync(
-          Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
-              ? response.Last.Sequence
-              // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
-              : throw new FormatException("切替の応答に本文があります。")),
-          cancellationToken);
+      => client.RequestAsync(Switch(output, input), cancellationToken);
 
   private static int[] ParseRouting(string body)
   {
@@ -123,7 +124,7 @@ internal sealed class Switcher(DenbunClient client)
 
 - クライアントの寿命は、作ったアプリが管理します。機器クラスはクライアントを受け取るだけで、破棄しません。
 - 毎回同じ電文を送る要求(`Routing`)は、`static` にして使い回せます。定期照会にもそのまま渡せます。
-- 値によって電文が変わる要求(`SwitchAsync`)は、呼ばれるたびに作ります。
+- 値によって電文が変わる要求は `Switcher.Switch(output, input)` で毎回作ります。接続条件を指定する場合は、この要求に `WithConnectionPolicy` を付けてからクライアントに渡します。
 - `SwitchAsync` の戻り値は応答の受信順です。[3 階層の例](../samples/Denbun.Sample.Terminals/SwitchController.cs)では `FirstInput` の定期照会結果と比べて、切替より前の状態を後から端末に通知しないようにします。切替が成功したかだけを知りたいときは、上の例のように戻り値を使わずに呼べます。
 - 終端は機種ごとに決まるので、通常は機器クラスにまとめます。この例では短く書くため、設定ファイルにも書ける `Framing` をアプリ側に置いています。`Classify` なども含めて、機種で決まる設定は機器クラスにまとめます(第 3 章)。
 

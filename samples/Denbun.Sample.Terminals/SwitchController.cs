@@ -7,7 +7,6 @@ namespace Sample;
 /// <summary>出力 1 を制御する。端末側のサーバーと切替器側のクライアントを同じプロセスで動かす。</summary>
 internal sealed class SwitchController(DenbunServer server, DenbunClient device) : BackgroundService
 {
-  private readonly Switcher _switcher = new(device);
   private readonly SemaphoreSlim _operations = new(1, 1);
   private readonly SemaphoreSlim _disconnected = new(0);
   private IDisposable? _poll;
@@ -28,7 +27,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
   {
     server.Handle(HandleAsync);
     device.StateChanged += OnStateChanged;
-    _poll = device.Poll("映像切替状態", _switcher.FirstInput, TimeSpan.FromSeconds(1), OnRoutingAsync);
+    _poll = device.Poll("映像切替状態", Switcher.FirstInput, TimeSpan.FromSeconds(1), OnRoutingAsync);
     return base.StartAsync(cancellationToken);
   }
 
@@ -75,8 +74,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     try
     {
       // 応答を待つ間は操作を優先する。通知の順番が来るまでに切り替わったり、つなぎ直した場合は捨てる。
-      var current = device.GetSnapshot();
-      if (current.State == ConnectionState.Connected && current.ConnectionCount == reading.Connection && reading.Sequence > _lastSequence)
+      if (IsCurrent(reading.Connection) && reading.Sequence > _lastSequence)
       {
         _lastSequence = reading.Sequence;
         await PublishAsync($"INPUT {reading.Input}");
@@ -86,6 +84,12 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     {
       _operations.Release();
     }
+  }
+
+  private bool IsCurrent(long connection)
+  {
+    var current = device.GetSnapshot();
+    return current.State == ConnectionState.Connected && current.ConnectionCount == connection;
   }
 
   private async Task<Reply> HandleAsync(Session session, Frame frame, CancellationToken token)
@@ -101,21 +105,27 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
       return Reply.None;
     }
 
+    // 手動切替は、端末 ID の確認や順番待ちを始める前の接続だけで実行する。
+    var accepted = device.GetSnapshot();
+    if (accepted.State != ConnectionState.Connected)
+    {
+      return Reply.Text("OFFLINE").WithOutcome(RequestOutcome.NotSent);
+    }
+
     var id = await TerminalProtocol.CheckIdAsync(session, token);
     var input = frame.Text[^1] - '0';
+    var request = Switcher.Switch(1, input).WithConnectionPolicy(ConnectionPolicy.ForConnection(accepted.ConnectionCount));
     // 切替とその通知をひとまとまりにする。古い照会結果が後から通知されないようにする。
     await _operations.WaitAsync(token);
     try
     {
-      if (!device.IsConnected)
+      Console.WriteLine($"端末 {id} から切替器へ X1={input}");
+      _lastSequence = await device.RequestAsync(request, token);
+      if (IsCurrent(accepted.ConnectionCount))
       {
-        await PublishAsync("OFFLINE");
-        return Reply.Text("OFFLINE").WithOutcome(RequestOutcome.NotSent);
+        await PublishAsync($"INPUT {input}");
       }
 
-      Console.WriteLine($"端末 {id} から切替器へ X1={input}");
-      _lastSequence = await _switcher.SwitchAsync(1, input, token);
-      await PublishAsync($"INPUT {input}");
       return Reply.Text("OK").WithOutcome(RequestOutcome.Succeeded);
     }
     catch (DeviceException)
@@ -126,10 +136,17 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     {
       // 応答だけが失われたかもしれない。切替を送り直さず、復旧後の照会で状態を確認する。
       Console.WriteLine($"切替器 {ex.Reason} / {ex.Delivery}");
-      await PublishAsync("OFFLINE");
+      // 接続が既に復旧していれば、古い要求の失敗で新しい状態を上書きしない。
+      var current = device.GetSnapshot();
+      if (current.State != ConnectionState.Connected
+          || (ex.Delivery == DeliveryState.PossiblySent && current.ConnectionCount == accepted.ConnectionCount))
+      {
+        await PublishAsync("OFFLINE");
+      }
+
       return ex.Delivery == DeliveryState.PossiblySent
           ? Reply.Text("UNKNOWN").WithOutcome(RequestOutcome.Unknown)
-          : Reply.Text("OFFLINE").WithOutcome(RequestOutcome.NotSent);
+          : Reply.Text(current.State == ConnectionState.Connected ? "NOT_SENT" : "OFFLINE").WithOutcome(RequestOutcome.NotSent);
     }
     finally
     {
@@ -142,23 +159,29 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     await _operations.WaitAsync(token);
     try
     {
-      var state = "OFFLINE";
-      if (device.IsConnected)
+      // 照会は復旧後も有効。未送信なら QueueTimeout まで次の接続を待てる。
+      var query = Switcher.FirstInput.WithConnectionPolicy(ConnectionPolicy.WaitForConnection);
+      try
       {
-        try
+        var reading = await device.RequestAsync(query, token);
+        if (IsCurrent(reading.Connection))
         {
-          var reading = await device.RequestAsync(_switcher.FirstInput, token);
           _lastSequence = reading.Sequence;
-          state = $"INPUT {reading.Input}";
-        }
-        catch (Exception ex) when (ex is DenbunException or DeviceException)
-        {
-          Console.WriteLine($"切替器の照会に失敗しました。{ex.Message}");
+          var state = $"INPUT {reading.Input}";
+          await PublishAsync(state);
+          return state;
         }
       }
+      catch (Exception ex) when (ex is DenbunException or DeviceException)
+      {
+        Console.WriteLine($"切替器の照会に失敗しました。{ex.Message}");
+      }
 
-      await PublishAsync(state);
-      return state;
+      if (!device.IsConnected)
+      {
+        await PublishAsync("OFFLINE");
+      }
+      return "OFFLINE";
     }
     finally
     {

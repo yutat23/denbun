@@ -10,6 +10,90 @@ namespace Denbun.Samples.Tests;
 public sealed class SwitchControllerTests
 {
   [Fact]
+  public async Task 端末IDの確認中に切替器が再接続したら古い操作を送らず復旧後の状態を保つ()
+  {
+    using var stub = new FakeDevice();
+    var options = SwitchController.Device(stub.Port);
+    options.ReconnectInitialDelay = TimeSpan.FromMilliseconds(20);
+    await using var device = new DenbunClient(options);
+    await using var server = new DenbunServer(TerminalProtocol.Server(0));
+    using var controller = new SwitchController(server, device);
+    await controller.StartAsync(default);
+    await server.StartAsync();
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    var notices = new ConcurrentQueue<string>();
+    await using var a = StartTerminal("A", server.Port, notices);
+    var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    a.OnRequest(async (_, token) =>
+    {
+      checking.TrySetResult();
+      await resume.Task.WaitAsync(token);
+      return Reply.Text("ID A");
+    });
+    await a.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    device.Start();
+    Task<Frame> change;
+    using (var first = await stub.AcceptAsync())
+    {
+      Assert.Equal("P", await first.ReadAsync());
+      await first.WriteAsync("1;2;3;4#");
+      await Wait.UntilAsync(() => notices.Contains("!INPUT 1"), "初回の照会");
+      change = a.RequestAsync("?SET 7");
+      await checking.Task.WaitAsync(Wait.Limit);
+    }
+
+    using var second = await stub.AcceptAsync();
+    Assert.Equal("P", await second.ReadAsync());
+    await second.WriteAsync("4;2;3;4#");
+    await Wait.UntilAsync(() => notices.Contains("!INPUT 4"), "再接続後の照会");
+    resume.SetResult();
+    Assert.Equal("NOT_SENT", (await change.WaitAsync(Wait.Limit)).Text);
+    await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.RequestFinished), "操作の完了");
+    Assert.Equal(RequestOutcome.NotSent, Assert.Single(traces, e => e.Kind == TraceKind.RequestFinished).Outcome);
+
+    // 復旧後に受け付けた操作だけが届く。古い操作の失敗を切断として配信しない。
+    var fresh = a.RequestAsync("?SET 5");
+    Assert.Equal("X1=5", await second.ReadAsync());
+    await second.WriteAsync("#");
+    Assert.Equal("OK", (await fresh.WaitAsync(Wait.Limit)).Text);
+    await Wait.UntilAsync(() => notices.Contains("!INPUT 5"), "切替の通知");
+    Assert.Equal(["!INPUT 4", "!INPUT 5"], notices.TakeLast(2));
+    await controller.StopAsync(default);
+  }
+
+  [Fact]
+  public async Task 送信待ちの状態照会は切断後も期限内なら次の接続で実行する()
+  {
+    using var stub = new FakeDevice();
+    var options = SwitchController.Device(stub.Port);
+    options.ReconnectInitialDelay = TimeSpan.FromMilliseconds(20);
+    options.QueueTimeout = TimeSpan.FromSeconds(5);
+    await using var device = new DenbunClient(options);
+    await using var server = new DenbunServer(TerminalProtocol.Server(0));
+    using var controller = new SwitchController(server, device);
+    await controller.StartAsync(default);
+    await server.StartAsync();
+    await using var a = StartTerminal("A", server.Port, new());
+    device.Start();
+    Task<Frame> query;
+    using (var first = await stub.AcceptAsync())
+    {
+      Assert.Equal("P", await first.ReadAsync());
+      device.PausePoll(Assert.Single(device.GetPolls()).Id);
+      query = a.RequestAsync("?GET");
+      await Wait.UntilAsync(() => device.GetSnapshot().QueuedOperations == 1, "定期照会の後ろで待つ端末の照会");
+    }
+
+    using var second = await stub.AcceptAsync();
+    Assert.Equal("P", await second.ReadAsync());
+    await second.WriteAsync("6;2;3;4#");
+    Assert.Equal("INPUT 6", (await query.WaitAsync(Wait.Limit)).Text);
+    await controller.StopAsync(default);
+  }
+
+  [Fact]
   public async Task 定期照会の応答待ちで切り替えても古い状態を後から通知しない()
   {
     using var stub = new FakeDevice();

@@ -114,16 +114,19 @@ try
       }
       else if (line is [>= '1' and <= '9'])
       {
-        if (!client!.IsConnected)
+        var current = client!.GetSnapshot();
+        if (current.State != ConnectionState.Connected)
         {
           Console.WriteLine("サーバー未接続のため送信しません。");
           continue;
         }
 
-        var result = await client.RequestAsync(Request.Create($"?SET {line}").Parse(r => r.Last.Text switch
+        var request = Request.Create($"?SET {line}").WithConnectionPolicy(ConnectionPolicy.ForConnection(current.ConnectionCount));
+        var result = await client.RequestAsync(request.Parse(r => r.Last.Text switch
         {
           "OK" => "切替完了",
           "OFFLINE" => "切替器と通信できず、切替は未送信です。",
+          "NOT_SENT" => "切替は未送信です。現在の入力を確認してください。",
           "REJECTED" => "切替器が操作を拒否しました。",
           "UNKNOWN" => "切替結果は不明です。再送せず、復旧後の通知を確認してください。",
           _ => throw new FormatException(),
