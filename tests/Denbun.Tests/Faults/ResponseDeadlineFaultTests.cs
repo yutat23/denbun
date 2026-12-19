@@ -69,12 +69,10 @@ public class ResponseDeadlineFaultTests(ITestOutputHelper output)
           // 遅れた応答を書き終えてから照会する。古い接続の処理が遅れている間に、新しい接続の照会が先に実行されないように
           await session.AssertWriteAttemptedAsync(number);
           session.AssertFaulted(number, FaultKind.Delay);
-          var reply = ExpectedBytes.Received($"OK {number}", lengthFramed: false);
-          var replies = session.Traces.Where(t => t.Kind == TraceKind.Received && t.Frame?.Text == reply).ToList();
           var waited = session.Device.Between(number, DeviceEventKind.Received, DeviceEventKind.Writing);
           detail = string.Create(
               CultureInfo.InvariantCulture,
-              $"指定遅延={milliseconds}ms 模擬機器の実測遅延={waited.TotalMilliseconds:0.0000}ms 結果={trace.Kind} {trace.Reason} Elapsed={trace.Elapsed?.TotalMilliseconds:0.0000}ms 受信={replies.Count}");
+              $"指定遅延={milliseconds}ms 模擬機器の実測遅延={waited.TotalMilliseconds:0.0000}ms 結果={trace.Kind} {trace.Reason} Elapsed={trace.Elapsed?.TotalMilliseconds:0.0000}ms");
 
           // どちらの結果でも、送った電文は 1 つで、キャンセルではない。模擬機器は実行して、遅れて応答を書いた
           Assert.False(trace.IsCanceled);
@@ -86,11 +84,6 @@ public class ResponseDeadlineFaultTests(ITestOutputHelper output)
             session.AssertDelayed(number, TimeSpan.FromMilliseconds(milliseconds));
           }
 
-          // 応答を受信したなら、この操作の受信として 1 回だけ記録した。照会や通知の受信にはしない
-          Assert.InRange(replies.Count, 0, 1);
-          Assert.All(replies, t => Assert.Equal(trace.OperationId, t.OperationId));
-          Assert.All(session.Traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId), t => Assert.Equal(reply, t.Frame?.Text));
-
           // 期限切れでも、模擬機器は実行してから待つので、照会は新しい値を読む
           sets.Add((number, value, true));
           var check = await session.GetAsync();
@@ -98,25 +91,48 @@ public class ResponseDeadlineFaultTests(ITestOutputHelper output)
           session.AssertCounts(number, received: 1, executed: 1);
           session.AssertCounts(check.Number, received: 1, executed: 1);
           var checkTrace = await session.ResultOfAsync(check);
+
+          var succeeded = outcome.Kind == OutcomeKind.Succeeded;
+          if (succeeded)
+          {
+            session.AssertSameConnection(number, check.Number);
+          }
+          else
+          {
+            await session.AssertReconnectedAsync(number, check.Number);
+            await Wait.UntilAsync(() => session.Traces.Count(t => t.Kind == TraceKind.Disconnected) > disconnects, "切断の記録");
+          }
+
+          // 受信の記録は、ここで集める。期限切れの処理は、応答を受け付けてから受信を記録するまでの間に割り込むことがあり、
+          // 結果を受け取った時点ではまだ記録がないことがある。新しい接続で照会が成功した時点なら、古い接続の受信は記録を終えている
+          var traces = session.Traces;
+          var reply = ExpectedBytes.Received($"OK {number}", lengthFramed: false);
+          var replies = traces.Where(t => t.Kind == TraceKind.Received && t.Frame?.Text == reply).ToList();
+          detail += $" 受信={replies.Count}";
+
+          // 応答を受信したなら、この操作の受信として 1 回だけ記録した。照会や通知の受信にはしない
+          Assert.InRange(replies.Count, 0, 1);
+          Assert.All(replies, t => Assert.Equal(trace.OperationId, t.OperationId));
+          Assert.All(traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId), t => Assert.Equal(reply, t.Frame?.Text));
           Assert.Equal(
               [ExpectedBytes.Received($"VAL {check.Number} {value}", lengthFramed: false)],
-              session.Traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == checkTrace.OperationId).Select(t => t.Frame?.Text));
+              traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == checkTrace.OperationId).Select(t => t.Frame?.Text));
 
           var counts = tally.GetValueOrDefault(milliseconds);
-          if (outcome.Kind == OutcomeKind.Succeeded)
+          if (succeeded)
           {
             // 成功したなら、期限より短い時間でそろった。丸めずに TimeSpan のまま比べる(20.0155ms の成功を見逃さないため)
             Assert.Equal((TraceKind.Completed, (DenbunFailure?)null, (DeliveryState?)null), (trace.Kind, trace.Reason, trace.Delivery));
             Assert.True(trace.Elapsed < Deadline, $"期限 {Deadline.TotalMilliseconds}ms 以上かかった応答を成功にした: {trace.Elapsed?.TotalMilliseconds}ms");
             Assert.Single(replies);
-            session.AssertSameConnection(number, check.Number);
-            Assert.Equal(disconnects, session.Traces.Count(t => t.Kind == TraceKind.Disconnected));
+            Assert.Equal(disconnects, traces.Count(t => t.Kind == TraceKind.Disconnected));
             counts.Succeeded++;
           }
           else
           {
             Assert.Equal((OutcomeKind.Failed, DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (outcome.Kind, outcome.Reason, outcome.Delivery));
             Assert.Equal((TraceKind.Failed, DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (trace.Kind, trace.Reason, trace.Delivery));
+            Assert.Equal(DenbunFailure.ResponseTimeout, Assert.Single(traces.Where(t => t.Kind == TraceKind.Disconnected).Skip(disconnects)).Reason);
 
             // 応答を受け付けた後で、期限を過ぎていたと判断することがある(DeadlineRaceTests と同じ順序)。
             // そのときは書き込みの完了を待っていた可能性があるので、経過時間の下限は求めない
@@ -129,9 +145,6 @@ public class ResponseDeadlineFaultTests(ITestOutputHelper output)
               counts.TimedOutWithReply++;
             }
 
-            await session.AssertReconnectedAsync(number, check.Number);
-            await Wait.UntilAsync(() => session.Traces.Count(t => t.Kind == TraceKind.Disconnected) > disconnects, "切断の記録");
-            Assert.Equal(DenbunFailure.ResponseTimeout, Assert.Single(session.Traces.Where(t => t.Kind == TraceKind.Disconnected).Skip(disconnects)).Reason);
             counts.TimedOut++;
           }
 
