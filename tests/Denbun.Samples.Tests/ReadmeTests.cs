@@ -138,10 +138,8 @@ public sealed class ReadmeTests
       });
       _ = new Sample.SwitcherEmulator(server, Path.Combine(folder.FullName, "device.json"));
       await server.StartAsync();
-      var program = Connect(First(readme), server.Port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
+      var program = SwitchProgram(readme, server.Port)
           + """
-
-          Console.WriteLine(string.Join(",", routing));
           try
           {
               await switcher.SwitchAsync(1, 9);
@@ -165,9 +163,7 @@ public sealed class ReadmeTests
   public async Task 機器クラスの例は_最初の例のクライアントで切り替えてから照会する(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    var program = Connect(First(readme), stub) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
-        // テストが足す行。照会の結果を確かめる
-        + "\nConsole.WriteLine(string.Join(\",\", routing));\n";
+    var program = SwitchProgram(readme, stub.Port);
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
@@ -454,9 +450,13 @@ public sealed class ReadmeTests
     return found[0];
   }
 
-  /// <summary>例の接続先を、スタブの接続先に置き換える。ホストとポートが 1 か所ずつあることを確かめる。</summary>
+  private static string SwitchProgram(string readme, int port)
+      => Connect(First(readme), port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
+          + "\nConsole.WriteLine(string.Join(\",\", routing));\n";
+
   private static string Connect(string code, Stub stub) => Connect(code, stub.Port);
 
+  /// <summary>例の接続先を、スタブの接続先に置き換える。ホストとポートが 1 か所ずつあることを確かめる。</summary>
   private static string Connect(string code, int port)
   {
     Assert.Single(Regex.Matches(code, Regex.Escape("\"192.0.2.10\"")));

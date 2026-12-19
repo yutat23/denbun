@@ -13,6 +13,8 @@ public readonly struct ConnectionPolicy
   internal bool? RequireCurrent { get; }
   internal long? Number { get; }
 
+  internal bool Matches(long connectionNumber) => Number is null || Number == connectionNumber;
+
   /// <summary>未接続なら直ちに失敗し、送信待ちに切断した場合も次の接続には持ち越さない。</summary>
   public static ConnectionPolicy CurrentOnly => new(true);
 

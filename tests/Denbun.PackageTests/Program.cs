@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
 using Denbun;
 
 if (args is ["--soak", var count, var duration])
@@ -51,21 +50,14 @@ foreach (var asset in new[] { "", "app.js", "app.css" })
   }
 }
 
-await using var stream = await http.GetStreamAsync("api/stream", token);
-using var reader = new StreamReader(stream);
-while (await reader.ReadLineAsync(token) is { } line)
+await foreach (var targets in MonitorStream.ReadTargetsAsync(http, token))
 {
-  if (line.StartsWith("data: ", StringComparison.Ordinal))
+  if (targets.Any(t => t.GetProperty("state").GetString() == "connected")
+      && targets.Any(t => t.TryGetProperty("emulator", out _)))
   {
-    using var update = JsonDocument.Parse(line[6..]);
-    var targets = update.RootElement.GetProperty("targets").EnumerateArray().ToArray();
-    if (targets.Any(t => t.GetProperty("state").GetString() == "connected")
-        && targets.Any(t => t.TryGetProperty("emulator", out _)))
-    {
-      Console.WriteLine($"配布パッケージから照会、応答 {frame.Text}{frame.Terminator} と監視画面の配信を確認しました。");
-      return;
-    }
-    break;
+    Console.WriteLine($"配布パッケージから照会、応答 {frame.Text}{frame.Terminator} と監視画面の配信を確認しました。");
+    return;
   }
+  break;
 }
 throw new InvalidDataException("監視画面から機器とクライアントの状態を取得できません。");

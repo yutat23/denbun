@@ -140,7 +140,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
 
       // 切断の確定と同じロックで判定する。切断後の指示が次の接続に紛れ込まないようにする。
-      if (sessionId.HasValue && operation.Policy.Number is { } required && required != sessionId)
+      if (sessionId is { } id && !operation.Policy.Matches(id))
       {
         throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, "指定した接続番号と異なるため送信しませんでした。");
       }
@@ -148,7 +148,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       if (!operation.IsPoll && supervisor is not null && (operation.Policy.RequireCurrent ?? supervisor.FailIfNotConnected))
       {
         var current = supervisor.Current;
-        if (current is null || (operation.Policy.Number is { } number && number != current.Number))
+        if (current is null || !operation.Policy.Matches(current.Number))
         {
           throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent,
               current is null ? "接続していないため送信しませんでした。" : "接続が変わったため送信しませんでした。", supervisor.LastConnectError);
