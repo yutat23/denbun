@@ -45,7 +45,7 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
   Console.WriteLine($"ロビー: {await lobby.GetPowerAsync()} / ホール: {await hall.GetPowerAsync()}");
 
   Console.WriteLine("--- 2. モニターが操作を拒否する。接続はそのまま使える");
-  stub.Refuse('2');
+  stub.Refuse(hall.Id);
   try
   {
     await hall.SetPowerAsync(on: true);
@@ -55,10 +55,10 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
     Console.WriteLine(ex.Message);
   }
 
-  stub.Refuse('2', refuse: false);
+  stub.Refuse(hall.Id, refuse: false);
 
   Console.WriteLine("--- 3. 電源は切れたが、応答の BCC が壊れている。応答を信用せず、接続を作り直す");
-  stub.CorruptNextPowerChangeReply('1');
+  stub.CorruptNextPowerChangeReply(lobby.Id);
   try
   {
     await lobby.SetPowerAsync(on: false);

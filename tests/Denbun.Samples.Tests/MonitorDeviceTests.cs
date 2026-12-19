@@ -91,18 +91,24 @@ public sealed class MonitorDeviceTests
     Assert.False(stub.IsOn('1'));
   }
 
-  [Fact]
-  public async Task 電源を切った応答が壊れていても_確かめた状態は変えず_つなぎ直した照会で実際の状態が分かる()
+  [Theory]
+  [InlineData('1', '2')]
+  [InlineData('A', 'B')]
+  public async Task 設定した機器IDに対して拒否と応答破損を再現し_つなぎ直した照会で実際の状態が分かる(char lobbyId, char hallId)
   {
     await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
     await stub.StartAsync();
     using var lobbyClient = Started(stub.Port);
     using var hallClient = Started(stub.Port);
-    var lobby = new MonitorDevice(lobbyClient, '1');
-    var hall = new MonitorDevice(hallClient, '2');
+    var lobby = new MonitorDevice(lobbyClient, lobbyId);
+    var hall = new MonitorDevice(hallClient, hallId);
     await lobby.SetPowerAsync(on: true);
 
-    stub.CorruptNextPowerChangeReply('1');
+    stub.Refuse(hall.Id);
+    await Assert.ThrowsAsync<DeviceException>(() => hall.SetPowerAsync(on: true));
+    Assert.False(stub.IsOn(hallId));
+    stub.Refuse(hall.Id, refuse: false);
+    stub.CorruptNextPowerChangeReply(lobby.Id);
 
     // 他の機器の応答や、照会の応答は壊さない
     Assert.False(await hall.GetPowerAsync());
@@ -113,7 +119,7 @@ public sealed class MonitorDeviceTests
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
     Assert.Equal(DeliveryState.PossiblySent, ex.Delivery);
     Assert.True(lobby.LastKnownPower);
-    Assert.False(stub.IsOn('1'));
+    Assert.False(stub.IsOn(lobbyId));
 
     Assert.False(await lobby.GetPowerAsync());
     Assert.False(lobby.LastKnownPower);

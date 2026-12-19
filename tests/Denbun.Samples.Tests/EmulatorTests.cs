@@ -28,6 +28,29 @@ public class EmulatorTests : IDisposable
   }
 
   [Fact]
+  public async Task 自動ポートなら2台の保存先が分かれ_それぞれの切替状態を復元できる()
+  {
+    Assert.Equal("routing-15403.json", SwitcherEmulator.DefaultStateFileName(15403));
+    var first = Path.Combine(_directory.FullName, SwitcherEmulator.DefaultStateFileName(0));
+    var second = Path.Combine(_directory.FullName, SwitcherEmulator.DefaultStateFileName(0));
+    Assert.NotEqual(first, second);
+
+    async Task<string> RunAsync(string path, string command)
+    {
+      await using var server = CreateServer();
+      _ = new SwitcherEmulator(server, path);
+      await server.StartAsync();
+      using var link = await ConnectAsync(server);
+      await link.WriteAsync(command + "\r");
+      return await link.ReadAsync("#");
+    }
+
+    await Task.WhenAll(RunAsync(first, "X1=7"), RunAsync(second, "X2=8"));
+    Assert.Equal("7;2;3;4", await RunAsync(first, "P"));
+    Assert.Equal("1;8;3;4", await RunAsync(second, "P"));
+  }
+
+  [Fact]
   public async Task 照会や誤った操作では次の1回を消費せず_応答を失った切替も保存する()
   {
     await using (var server = CreateServer())

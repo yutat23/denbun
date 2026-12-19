@@ -18,7 +18,7 @@ if (values.Length > 3 || (values.Length >= 1 && (!int.TryParse(values[0], out po
 }
 
 var path = values.Length == 3 ? Path.GetFullPath(values[2])
-    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Denbun.Sample.Emulator", $"routing-{port}.json");
+    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Denbun.Sample.Emulator", SwitcherEmulator.DefaultStateFileName(port));
 var builder = Host.CreateApplicationBuilder();
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 using var host = builder.Build();

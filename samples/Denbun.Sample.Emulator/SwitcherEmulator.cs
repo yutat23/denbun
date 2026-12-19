@@ -25,6 +25,10 @@ internal sealed class SwitcherEmulator
 
   public DeviceEmulator Device { get; }
 
+  // 自動割り当てでは、同時に起動した別の機器や以前の試験と保存先を共有しない。
+  public static string DefaultStateFileName(int port)
+      => port == 0 ? $"routing-{Guid.NewGuid():N}.json" : $"routing-{port}.json";
+
   private static bool IsSwitch(string text) => text is ['X', >= '1' and <= '4', '=', >= '1' and <= '8'];
 
   private Reply Respond(string command)

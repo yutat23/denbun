@@ -20,6 +20,9 @@ internal sealed class MonitorDevice(DenbunClient client, char id)
   private readonly object _gate = new();
   private PowerState? _power;
 
+  /// <summary>このモニターに設定した機器ID。</summary>
+  public char Id { get; } = id;
+
   /// <summary>最後に確かめた電源の状態。まだ確かめていなければ null。</summary>
   public bool? LastKnownPower
   {
