@@ -38,6 +38,44 @@ public class RepeatedFaultTests
 
     await new SceneRunner(session, failPending).RunAsync(FixedOrder);
   }
+
+  /// <summary>
+  /// 決まった順の場面を、乱数の種で入れ替えて流す。最初の正常な設定は入れ替えない。初めの値 0 のまま故障を起こすと、
+  /// 再接続で値が 0 に戻る誤りを見逃すため。同じ種では、<see cref="ClientOptions.FailPendingOnDisconnect"/> の両方で同じ順にする。
+  /// </summary>
+  [Theory]
+  [InlineData(false, 17)]
+  [InlineData(true, 17)]
+  [InlineData(false, 593)]
+  [InlineData(true, 593)]
+  public async Task 場面の順序を入れ替えても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool failPending, int seed)
+  {
+    var order = Shuffled(FixedOrder, seed);
+    Assert.Equal(FixedOrder.OrderBy(s => s.Value), order.OrderBy(s => s.Value));
+    Assert.NotEqual(FixedOrder, order);
+
+    await using var session = new FaultSession(options =>
+    {
+      options.ResponseTimeout = SceneRunner.Timeout;
+      options.FailPendingOnDisconnect = failPending;
+    });
+
+    await new SceneRunner(session, failPending, $"乱数の種 {seed}").RunAsync(order);
+  }
+
+  /// <summary>最初の場面を残し、残りを Fisher–Yates で入れ替えた写しを返す。</summary>
+  private static Scene[] Shuffled(Scene[] scenes, int seed)
+  {
+    var random = new Random(seed);
+    var order = scenes.ToArray();
+    for (var i = order.Length - 1; i > 1; i--)
+    {
+      var j = 1 + random.Next(i);
+      (order[i], order[j]) = (order[j], order[i]);
+    }
+
+    return order;
+  }
 }
 
 /// <summary>次の照会を、故障の場面と同じ接続で送るか、新しい接続で送るか。</summary>
@@ -80,8 +118,11 @@ internal sealed record Scene(
 /// 実行の記録(<see cref="DeviceEventKind.Executed"/> の <c>SET</c>)から求める。模擬機器が状態を失う誤りも見つけるため。
 /// 失敗したときは、その場面で記録された模擬機器の出来事とトレースを、例外の文に入れる。
 /// </summary>
-internal sealed class SceneRunner(FaultSession session, bool failPending)
+/// <param name="context">失敗したときの記録の先頭に出す文(乱数の種など)。</param>
+internal sealed class SceneRunner(FaultSession session, bool failPending, string? context = null)
 {
+  private IReadOnlyList<Scene> _scenes = [];
+
   /// <summary>通常の応答期限。クライアントの設定に使う。</summary>
   public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
 
@@ -91,6 +132,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending)
   /// <summary>場面を順に実行し、最後に全体を確かめる。</summary>
   public async Task RunAsync(IReadOnlyList<Scene> scenes)
   {
+    _scenes = scenes;
     for (var i = 0; i < scenes.Count; i++)
     {
       var events = session.Device.Events.Count;
@@ -243,6 +285,13 @@ internal sealed class SceneRunner(FaultSession session, bool failPending)
   {
     var report = new StringBuilder();
     report.AppendLine(CultureInfo.InvariantCulture, $"{where}で失敗しました。FailPendingOnDisconnect={failPending}");
+    if (context is not null)
+    {
+      report.AppendLine(context);
+    }
+
+    // 乱数の種だけでは、場面を足したときなどに同じ順を作れない。順そのものを残す
+    report.AppendLine(CultureInfo.InvariantCulture, $"場面の順(設定する値): {string.Join(", ", _scenes.Select(s => s.Value))}");
     if (scene is not null)
     {
       report.AppendLine(CultureInfo.InvariantCulture, $"期待: {scene}");
