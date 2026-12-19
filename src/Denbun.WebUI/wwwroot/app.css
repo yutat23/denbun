@@ -247,7 +247,7 @@ main > .notice { margin: 1rem 1.25rem 0; }
 .peer {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(6rem, 1.2fr) 6rem minmax(9rem, 2fr) minmax(6rem, 1fr) minmax(5rem, 1fr) 4rem 4rem;
+  grid-template-columns: minmax(6rem, 1.2fr) 8rem minmax(9rem, 2fr) minmax(7rem, 1fr) minmax(5rem, 1fr) 4rem 4rem;
   align-items: center;
   gap: .25rem .75rem;
   font-variant-numeric: tabular-nums;
