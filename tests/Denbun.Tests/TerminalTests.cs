@@ -78,6 +78,26 @@ public class TerminalTests
     Assert.Equal(["!1", "!2"], received);
   }
 
+  [Fact]
+  public async Task 登録と一緒に届き始めた応答は_登録後のサーバーからの照会に使わない()
+  {
+    var options = Options();
+    options.Classify = _ => FrameKind.Response;
+    await using var server = new DenbunServer(options);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await OpenAsync(server);
+    await link.WriteAsync("HELLO A\rsta");
+    Assert.Equal("READY", await link.ReadAsync());
+    await Wait.UntilAsync(() => server.FindSession("A") is not null, "端末登録");
+    var pending = server.FindSession("A")!.RequestAsync("?ID");
+    Assert.Equal("?ID", await link.ReadAsync());
+    await link.WriteAsync("le\r");
+    var error = await Create.FailureAsync(pending);
+    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
+    await link.WaitForCloseAsync();
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

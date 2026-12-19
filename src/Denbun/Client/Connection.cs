@@ -118,7 +118,6 @@ internal sealed class Connection
     _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
     _decoder = session?.Decoder ?? initialized?.Decoder ?? options.Framing!.CreateDecoder();
-    _initialBytes = _decoder.Buffered;
     _hideInitialFrames = initialized is { PreserveRemaining: false };
     if (initialized is { HasExchanged: true })
     {
@@ -531,7 +530,8 @@ internal sealed class Connection
     Exchange? exchange = null;
     try
     {
-      // 登録と一緒に届いた要求や通知を先に処理する。
+      // サーバーでは Connection を作った後に端末登録を読むので、ここで未読分を数える。
+      _initialBytes = _decoder.Buffered;
       while (TryReadFrame(out var buffered, out _))
       {
         if (buffered is not null)
