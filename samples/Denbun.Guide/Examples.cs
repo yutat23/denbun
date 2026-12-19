@@ -18,8 +18,8 @@ public static class Examples
       .Until(frame => frame.Terminator == "#")
       .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
 
-  // 切替に何も返さない機種向け。照会の電文の前に切替の電文を送り、照会の応答で結果を確かめる。
-  // 失敗のときだけ応答する機種では、このままだと失敗の応答を照会の応答として受け取ってしまう。Until も加える(README の「応答のない電文」)
+  // 切替要求に応答しない機種では、切替電文の送信後に状態を照会して切替結果を確認する。
+  // 異常時だけ応答する機種では、Until で照会の応答まで受信する（README の「応答の有無に応じた送信方法」）。
   internal static Request<int[]> SwitchThenQuery(int output, int input)
       => Switcher.Routing.PrecededBy($"PATCH {input} TO {output}");
 
@@ -58,7 +58,7 @@ public static class Examples
     });
     client.OnRequest((frame, token) => Task.FromResult(Mixer.Answer(frame)));
 
-    // 接続した直後と 30 秒ごとに照会する。ログインの直後に失われた通知や、切れていた間の変化もこの照会で分かる
+    // 接続直後と前回の結果処理完了から 30 秒後に照会し、ログイン直後や切断中の状態変化を反映する
     client.Poll(Mixer.VolumeQuery, TimeSpan.FromSeconds(30), (reading, token) =>
     {
       mixer.Remember(reading);

@@ -14,7 +14,7 @@ internal sealed class Switcher(DenbunClient client)
 {
   private const int Outputs = 4;
 
-  /// <summary>今の状態。出力 1 から順に、選んでいる入力の番号。定期照会にも使う。</summary>
+  /// <summary>出力 1 から順に、選択中の入力番号を取得する要求。定期照会にも使用する。</summary>
   public static Request<int[]> Routing { get; } = Request
       .Create("ROUTES")
       .Parse(response => ParseRouting(GetBody(response)));

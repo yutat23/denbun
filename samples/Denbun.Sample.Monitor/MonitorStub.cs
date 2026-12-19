@@ -52,7 +52,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
     }
     catch (FormatException)
     {
-      // 壊れた要求は実行せず、応答もしない
+      // 不正な要求は実行せず、応答も返さない
       return Reply.None;
     }
 

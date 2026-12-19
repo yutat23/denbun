@@ -41,7 +41,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
 
   /// <summary>
   /// 接続直後にログインする。ここでの送受信は、ログにも監視画面にも残らない。
-  /// 拒否されたら例外を投げる。denbun が接続を作り直し、続けて失敗するほど、次に試すまでの間隔が延びる。
+  /// 認証が拒否された場合は例外をスローする。既定では再接続を試み、失敗が続くと再試行間隔が延びる。
   /// この中では、このミキサーの通常の操作(<see cref="GetVolumeAsync"/> など)を呼ばない。通常の操作は、ログインが終わるのを待っている。
   /// </summary>
   /// <param name="session">接続直後の送受信。</param>
@@ -92,9 +92,9 @@ public sealed class Mixer(DenbunClient client, MixerState state)
           : Reply.Text("ERR");
 
   /// <summary>
-  /// 今も信じてよい音量を返す。次の場合は false。
-  /// 接続が切れている。再接続後、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
-  /// 切れている間や確かめるまでの間に、つまみで変えられたかもしれないため。
+  /// 接続中で、今回のログイン後に受信した音量が有効期間内なら true を返し、volume に値を設定する。
+  /// 未接続の場合、該当する値がない場合、受信から <paramref name="maxAge"/> を過ぎた場合は false を返す。
+  /// 切断中や最終受信後に機器本体で音量が変更された可能性があるため、古い値は使用しない。
   /// </summary>
   public bool TryGetVolume(TimeSpan maxAge, out int volume)
   {
@@ -137,7 +137,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
     state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
   }
 
-  /// <summary>通知を受け取る。音量の通知でなければ何もしない。音量の値が不正なら例外を投げ、覚えている音量は変えない。</summary>
+  /// <summary>音量通知を処理する。ほかの通知は無視する。音量が不正な場合は例外をスローし、保存済みの値を維持する。</summary>
   public void Receive(Frame frame)
   {
     if (frame is not null && frame.Text.StartsWith("!VOL=", StringComparison.Ordinal))
@@ -168,7 +168,7 @@ public sealed class MixerState
   private readonly object _gate = new();
   private VolumeReading? _volume;
 
-  // 今の接続でログインを終えた電文の受信順。これより後に受信した音量だけを、今の音量とみなす。まだログインしていなければ null
+  // 現在の接続で受信した LOGIN OK の Sequence。ログイン前は null。これより後に受信した音量だけを現在値の候補とする
   private long? _connectedAfter;
 
   /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
@@ -184,7 +184,7 @@ public sealed class MixerState
   }
 
   /// <summary>
-  /// 新しい接続でログインを終えた時点を覚える。ログインより前に受信した音量は、今の音量とみなさない。
+  /// ログイン成功時の受信順を記録し、ログイン前に受信した音量を現在値から除外する。
   /// 期限を過ぎた前の接続のログインが遅れて終わっても、境目を前に戻さない。
   /// </summary>
   /// <param name="loginResult">ログインの結果の電文。</param>
@@ -227,7 +227,7 @@ public sealed class MixerState
     return reading;
   }
 
-  /// <summary>今の接続で確かめ、<paramref name="maxAge"/> を過ぎていない音量を返す。接続しているかは、呼び出す側で確かめる。</summary>
+  /// <summary>今回のログイン後に受信し、受信から <paramref name="maxAge"/> 以内の音量を取得する。接続状態は呼び出し側で確認する。</summary>
   public bool TryGetCurrentVolume(TimeSpan maxAge, out int volume)
   {
     lock (_gate)

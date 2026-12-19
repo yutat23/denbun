@@ -63,8 +63,8 @@ internal static class MonitorProtocol
   }
 
   /// <summary>
-  /// 届いた電文を確かめる。壊れていれば例外を投げ、接続を作り直させる。
-  /// どこまでが壊れていたか分からないので、続きを読み進めない。
+  /// 受信電文を検証する。不正な電文を検出した場合は例外をスローする。
+  /// 電文の境界を正しく判定できない可能性があるため、denbun が接続を閉じる。
   /// </summary>
   public static FrameKind Classify(Frame frame)
   {
@@ -73,7 +73,7 @@ internal static class MonitorProtocol
   }
 
   /// <summary>電文の最後が CR で、BCC が一致するかを確かめる。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
-  /// <exception cref="FormatException">壊れている場合。</exception>
+  /// <exception cref="FormatException">電文形式または検査値が不正な場合。</exception>
   public static void Validate(Frame frame)
   {
     var data = frame.Payload.Span;
@@ -88,7 +88,7 @@ internal static class MonitorProtocol
     }
   }
 
-  /// <summary>応答の本文を取り出す。別の機器への応答なら例外を投げる。</summary>
+  /// <summary>応答の本文を取得する。機器 ID が一致しない場合は例外をスローする。</summary>
   public static string ReadBody(Frame frame, char id)
   {
     var data = frame.Payload.Span;

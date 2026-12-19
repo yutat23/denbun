@@ -10,7 +10,7 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
 await using var stub = new MonitorStub(ServerOptions.FromConfiguration(builder.Configuration.GetSection("MonitorStub")));
 await stub.StartAsync();
 
-// 接続の設定(Connection)は ClientOptions として読み、電文の形などは機器クラスが加える。機器IDは機器クラスの設定
+// 接続設定（Connection）を ClientOptions として読み込み、機器クラスで電文形式などを設定する。機器 ID は機器クラスで管理する
 builder.Services.AddDenbun(denbun =>
 {
   foreach (var section in builder.Configuration.GetSection("Monitors").GetChildren())
@@ -65,7 +65,7 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
   }
   catch (DenbunException ex)
   {
-    // 届いた可能性がある(PossiblySent)ので、送り直さずに照会する
+    // 機器が実行済みの可能性があるため（PossiblySent）、再送前に状態を照会する
     Console.WriteLine($"{ex.Reason} / {ex.Delivery}: {ex.Message}");
   }
 

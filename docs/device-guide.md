@@ -2,11 +2,11 @@
 
 English | [日本語・コード全文](device-guide.ja.md) | [Glossary](glossary.md) | [Settings](settings.md)
 
-A **device class** is an ordinary C# class you write to give the application methods such as `SwitchAsync(output: 1, input: 7)`. It knows how to encode a command and interpret the reply. A shared `DenbunClient` owns the TCP connection, queue and timeouts. No framework base class or registration is required.
+A **device class** is a C# class that exposes device operations such as `SwitchAsync(output: 1, input: 7)`. You implement the message format and response validation for the device. A shared `DenbunClient` manages the TCP connection, request queue and timeouts. No framework base class or registration is required.
 
 The examples use fictional devices. The links below lead to the complete, tested C# implementations. Start with [connecting and querying](../README.md#connecting-and-querying) if you only need one request.
 
-## 1. Give the application a device API
+## 1. Define device operations
 
 Follow [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) and [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs). Keep the wire syntax in one place, validate inputs before sending and expose operations in terms of the device.
 
@@ -20,13 +20,13 @@ The call translates to `PATCH 7 TO 1` followed by LF. A successful reply has jus
 
 ## 2. Validate the response
 
-Define a typed request with `Request.Create(...).Parse(...)`. Check the terminator, body, number of fields, allowed ranges and any echoed ID **inside** `Parse`, before returning a value. Returning marks the operation successful in the trace. Throw `DeviceException` for a valid refusal such as `:ARGS\n`. Throw `FormatException` for a malformed reply.
+Define a typed request with `Request.Create(...).Parse(...)`. Check the terminator, body, number of fields, allowed ranges and any echoed ID **inside** `Parse`, before returning a value. Returning marks the operation successful in the trace. Throw `DeviceException` for a valid refusal such as `:ARGS\n`. Throw `FormatException` for a malformed reply. denbun keeps the connection open for `DeviceException`. Other exceptions from `Parse` cause denbun to close the connection and follow the configured reconnection policy. Exceptions thrown by application code after `RequestAsync` completes do not affect the recorded result.
 
-The switcher acknowledges every command, so await the switch before querying. Only use `SendAsync` when the device never replies. For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). Use `Until` when an error reply can precede the query response or when one request yields multiple frames.
+The switcher acknowledges every command, so await the switch before querying. Use `SendAsync` only if the device never replies, even on error. Completion confirms the write without guaranteeing receipt or execution. See [Choosing a send method](../README.md#choosing-a-send-method). For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). Use `Until` when an error reply can precede the query response or when one request yields multiple frames.
 
 ## 3. Read binary frames
 
-The [monitor protocol](../samples/Denbun.Sample.Monitor/MonitorProtocol.cs) uses a start byte, a one-byte device ID, two ASCII hex digits for the body length, the body, a check byte and CR. The check byte can itself equal CR. The `Framing.Custom` callback waits for four header bytes, then returns the body length plus six. A malformed header is a protocol error.
+The [monitor protocol](../samples/Denbun.Sample.Monitor/MonitorProtocol.cs) uses a start byte, a one-byte device ID, two ASCII hex digits for the body length, the body, a check byte and CR. The check byte can itself equal CR. The `Framing.Custom` callback waits for four header bytes, then returns the body length plus six. Once the callback returns a length, denbun waits for that many bytes without calling it again for the same frame. An invalid header can cause a protocol error. An overstated length can cause a response timeout if the remaining bytes never arrive.
 
 Validate the check byte and the addressed device before using the payload. [MonitorDevice.cs](../samples/Denbun.Sample.Monitor/MonitorDevice.cs) also sets a 100 ms send interval. Run `dotnet run --project samples/Denbun.Sample.Monitor` to see how a damaged reply affects recovery.
 
@@ -42,11 +42,11 @@ The mixer accepts both volume query results and notifications. These callbacks c
 
 For devices without login, compare `Frame.ConnectionNumber` with the connected client's `GetSnapshot().ConnectionCount`. Also check that the state is `Connected` because the count survives a disconnect. In [Switcher.cs](../samples/Denbun.Sample/Switcher.cs), `FirstInput` captures the response frame’s `Sequence` and `ConnectionNumber`. In [SwitchController.cs](../samples/Denbun.Sample.Terminals/SwitchController.cs), `IsCurrent` checks the connection number against the current snapshot and `ApplyReadingAsync` discards older readings.
 
-Use `LastVolume` for the last known reading. Use `TryGetVolume` with a maximum age when a decision needs current data. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
+Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` and sets its `out` parameter only if the client is connected and the reading arrived after the latest successful login and within `maxAge`. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
 
 ## 6. Handle requests from the device
 
-`Mixer.Classify` treats messages beginning with `!` as notifications, `?` as requests, and the rest as replies. This lets the device ask a question even while the application is awaiting its own response. Route requests to the handler that returns a `Reply`. Keep callbacks short and propagate cancellation. See [replying to requests](../README.md#replying-to-requests-from-the-device).
+`Mixer.Classify` treats messages beginning with `!` as notifications, `?` as requests, and the rest as replies. Replies bypass the ordinary request queue, so the client can respond while waiting for its own response. The configured send interval still applies. Route requests to the handler that returns a `Reply`. Keep callbacks short and propagate cancellation. See [replying to requests](../README.md#replying-to-requests-from-the-device).
 
 ## 7. Register several devices
 

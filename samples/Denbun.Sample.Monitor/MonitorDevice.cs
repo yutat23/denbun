@@ -41,7 +41,7 @@ internal sealed class MonitorDevice(DenbunClient client, char id)
     options.Framing = MonitorProtocol.Framing;
     options.Classify = MonitorProtocol.Classify;
 
-    // 続けて送ると取りこぼす機種
+    // 機器の仕様に合わせて最小送信間隔を設定する
     options.SendInterval = TimeSpan.FromMilliseconds(100);
   }
 
