@@ -2,6 +2,8 @@
 
 Exchange framed TCP messages with a device or another application. Use one `DenbunClient` per device and reuse it across requests. `DenbunServer` accepts connections from terminals. The library targets .NET 10 and .NET Standard 2.0.
 
+機器制御やアプリ間通信で TCP 接続を維持しながら電文をやり取りするライブラリです。機器ごとに `DenbunClient` を 1 つ作り、複数の要求で使い回します。例の接続先と終端は機器の仕様に合わせてください。送信後に結果が分からない場合は、操作を繰り返す前に機器の状態を照会します。ソース一式に日本語の使い方（`README.ja.md`）と設定一覧、サンプルが含まれています。
+
 ## Query a device
 
 Replace the example address, port, encoding and terminators with those from the device manual. This example sends `P` followed by CR and expects `1;2;3#`.

@@ -1,12 +1,16 @@
 # Denbun.WebUI
 
-denbun の接続状態、端末ごとの通信履歴、定期照会の結果をブラウザで確認できます。.NET 10 と ASP.NET Core ランタイムが必要です。
+denbun の接続状態、端末ごとの通信履歴、定期照会の結果をブラウザで確認できます。.NET 10 と ASP.NET Core ランタイムが必要です。ローカルで配布する場合は、`Denbun`、`Denbun.Emulator`、`Denbun.WebUI` を同じパッケージソースに置いてください。
+
+Monitor TCP connections, per-terminal traffic and polling results in a Japanese web interface. Requires .NET 10 and the ASP.NET Core runtime. For local installation, put `Denbun`, `Denbun.Emulator` and `Denbun.WebUI` in the same feed. Add `Denbun.WebUI` to the application and register the client before starting it. The example listens on localhost. The standalone page has no viewer authentication.
 
 ## 専用ポートで開く
 
-既存の `DenbunClient` を `client` とします。アプリで用意した `ILoggerFactory` を `loggerFactory` に渡します。画面を使う間は `ui` を破棄せずに保持してください。
+`client` は既存の `DenbunClient`、`loggerFactory` はアプリで設定した `ILoggerFactory` です。画面を使う間は `ui` を破棄せずに保持してください。
 
 ```csharp
+using Denbun;
+
 await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8080 }, loggerFactory);
 ui.Add(client);
 await ui.StartAsync();

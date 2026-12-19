@@ -229,7 +229,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 ```
 
 - Pass a policy from the table to `WithConnectionPolicy` to override client settings for one request. Omitting the policy or passing `default` uses the client settings. `FailIfNotConnected` controls whether to reject new requests while offline and `FailPendingOnDisconnect` controls whether to discard queued requests at disconnect. Both default to `false`.
-- An unavailable connection at submission gives `NotConnected` when a specific or current connection is required. Losing that connection while queued gives `ConnectionLost`. Both report `NotSent`. A different connection number triggers `NotConnected` even if the client is connected.
+- A request rejected at submission because the client is offline or the connection number has changed reports `NotConnected`. If the connection drops while a request that cannot carry over is queued, the request reports `ConnectionLost`. Both report `NotSent`.
 - `ClientOptions.QueueTimeout` (10 seconds by default) covers the time from submission to the start of sending, including waiting for a connection or earlier requests. Reconnecting does not extend it. Expiry gives `NotConnected` if offline or `QueueTimeout` if connected.
 - `ResponseTimeout` (5 seconds by default) covers sending through receipt of the entire response. Use `WithQueueTimeout` and `WithResponseTimeout` to override these limits per request.
 

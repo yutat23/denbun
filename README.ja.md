@@ -229,7 +229,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 ```
 
 - `WithConnectionPolicy` に表の接続条件を指定すると、その要求だけ設定を上書きします。省略時や `default` の場合はクライアントの設定に従います。未接続時の新しい要求を断るかは `FailIfNotConnected`、切断時に送信待ちの要求を破棄するかは `FailPendingOnDisconnect` で選びます（既定はどちらも `false`）。
-- 受付時に必要な接続がなければ `NotConnected`、接続を限定した要求が送信を待つ間に切れたら `ConnectionLost` です。どちらも `NotSent` です。接続中でも、指定した接続番号と異なれば `NotConnected` になります。
+- 受付時に未接続のため要求を断った場合や、指定した接続番号と現在の番号が異なる場合は `NotConnected` です。次の接続に持ち越さない設定で、送信を待っている間に切断した場合は `ConnectionLost` です。どちらも `NotSent` です。
 - `ClientOptions.QueueTimeout`（既定 10 秒）は受付から送信開始までの制限時間です。接続待ちや順番待ちを含み、再接続しても延びません。期限切れ時に未接続なら `NotConnected`、接続中なら `QueueTimeout` です。
 - `ResponseTimeout`（既定 5 秒）は送信開始から応答がそろうまでの制限時間です。要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変更できます。
 
