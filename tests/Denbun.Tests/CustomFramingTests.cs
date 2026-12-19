@@ -109,6 +109,9 @@ public class CustomFramingTests
     Assert.Throws<ArgumentException>(() => Request.Raw([1]).PrecededByRaw([]));
     Assert.Throws<ArgumentException>(() => Request.Raw([1]).PrecededByRaw(Array.Empty<byte>()));
     Assert.Throws<ArgumentException>(() => Reply.Raw(Array.Empty<byte>()));
+    Assert.Throws<ArgumentException>(() => Reply.Raw(""));
+    Assert.False(Reply.Text("").IsNone);
+    Assert.True(Reply.None.IsNone);
   }
 
   [Fact]

@@ -21,7 +21,8 @@ internal enum StartResult
 /// </summary>
 /// <param name="capacity">待てる操作の数。</param>
 /// <param name="onStopped">停止で失敗した操作を記録する。</param>
-internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped = null)
+/// <param name="sessionId">サーバーから要求を送る場合の接続番号。</param>
+internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped = null, long? sessionId = null)
 {
   private readonly object _gate = new();
   private readonly LinkedList<Operation> _operations = new();
@@ -139,6 +140,11 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
 
       // 切断の確定と同じロックで判定する。切断後の指示が次の接続に紛れ込まないようにする。
+      if (sessionId.HasValue && operation.Policy.Number is { } required && required != sessionId)
+      {
+        throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, "指定した接続番号と異なるため送信しませんでした。");
+      }
+
       if (!operation.IsPoll && supervisor is not null && (operation.Policy.RequireCurrent ?? supervisor.FailIfNotConnected))
       {
         var current = supervisor.Current;

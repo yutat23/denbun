@@ -32,10 +32,12 @@ public sealed partial class Session
       => (await RequestAsync(Request.Create(message), cancellationToken).ConfigureAwait(false)).Last;
 
   /// <summary>この接続に要求を送り、完了条件までの応答を返す。</summary>
+  /// <remarks>ForConnection で指定した番号がこの接続の Id と異なる場合は NotConnected / NotSent で失敗する。</remarks>
   public async Task<Response> RequestAsync(Request request, CancellationToken cancellationToken = default)
       => (Response)(await Requests.ExecuteAsync(request ?? throw new ArgumentNullException(nameof(request)), cancellationToken).ConfigureAwait(false))!;
 
   /// <summary>この接続に要求を送り、応答を検査して変換した結果を返す。</summary>
+  /// <remarks>ForConnection で指定した番号がこの接続の Id と異なる場合は NotConnected / NotSent で失敗する。</remarks>
   public async Task<T> RequestAsync<T>(Request<T> request, CancellationToken cancellationToken = default)
   {
     if (request is null)
@@ -71,7 +73,7 @@ public sealed partial class Session
         LogMessages = options.LogMessages,
         SuppressMessageContent = options.SuppressMessageContent,
       };
-      _queue = new OperationQueue(options.MaxQueuedOperations);
+      _queue = new OperationQueue(options.MaxQueuedOperations, sessionId: session.Id);
       _monitor = new ClientMonitor(_options, logger, trace, session);
       Connection = new Connection(wire, _options, _queue, _monitor,
           _ =>

@@ -103,7 +103,7 @@ public sealed class Request
     return new Request(this) { Messages = Array.AsReadOnly([.. messages.Select(create), .. Messages]) };
   }
 
-  /// <summary>クライアントの接続待ちと切断時の扱いを、この要求だけ変える。</summary>
+  /// <summary>この要求の接続条件を指定する。サーバーからの要求では ForConnection の番号だけを照合する。</summary>
   public Request WithConnectionPolicy(ConnectionPolicy policy) => new(this) { Policy = policy };
 
   /// <summary>受け付けてから送信を始めるまでの期限を、この要求だけ変える。</summary>

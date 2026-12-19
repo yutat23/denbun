@@ -68,9 +68,14 @@ public sealed class Reply
   /// 終端を付けず、調べもせずに、文字列をそのまま返す。
   /// 終端込みの文字列(<c>"1;2;3#"</c> など)を返すときや、スタブで終端のない壊れた応答を再現するときに使う。
   /// </summary>
-  /// <param name="data">送る文字列。</param>
+  /// <param name="data">空でない文字列。返信しない場合は <see cref="None"/> を使う。</param>
   public static Reply Raw(string data)
-      => new(data ?? throw new ArgumentNullException(nameof(data)), isRaw: true);
+      => new(data switch
+      {
+        null => throw new ArgumentNullException(nameof(data)),
+        "" => throw new ArgumentException("返信しない場合は Reply.None、終端だけを返す場合は Reply.Text(空文字) を使ってください。", nameof(data)),
+        _ => data,
+      }, isRaw: true);
 
   /// <summary>組み立て済みのバイト列を、そのまま返す。<see cref="Framing.Custom"/> で使う。</summary>
   /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。返信しない場合は、空にせず <see cref="None"/> を使う。</param>

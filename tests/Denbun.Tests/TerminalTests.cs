@@ -31,6 +31,38 @@ public class TerminalTests
   }
 
   [Fact]
+  public async Task 同じ端末が再接続しても_以前の番号に限った要求を送らない()
+  {
+    var options = Options();
+    options.Classify = _ => FrameKind.Response;
+    await using var server = new DenbunServer(options);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    await server.StartAsync();
+    long oldId;
+    using (var first = await OpenAsync(server))
+    {
+      oldId = (await RegisterAsync(server, first, "A")).Id;
+    }
+    await Wait.UntilAsync(() => server.FindSession("A") is null, "切断");
+    using var next = await OpenAsync(server);
+    var session = await RegisterAsync(server, next, "A");
+    Assert.NotEqual(oldId, session.Id);
+    var stale = Request.Create("OLD").WithConnectionPolicy(ConnectionPolicy.ForConnection(oldId));
+    var failure = await Create.FailureAsync(session.RequestAsync(stale));
+    Assert.Equal((DenbunFailure.NotConnected, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+    var typed = await Create.FailureAsync(session.RequestAsync(stale.Parse(r => r.Last.Text)));
+    Assert.Equal(DeliveryState.NotSent, typed.Delivery);
+    Assert.Equal(2, traces.Count(e => e.Kind == TraceKind.Failed && e.Session == session && e.Delivery == DeliveryState.NotSent));
+
+    var request = session.RequestAsync(Request.Create("NEW").WithConnectionPolicy(ConnectionPolicy.ForConnection(session.Id)));
+    Assert.Equal("NEW", await next.ReadAsync());
+    await next.WriteAsync("OK\r");
+    Assert.Equal(session.Id, (await request.WaitAsync(Wait.Limit)).Last.ConnectionNumber);
+  }
+
+  [Fact]
   public async Task 接続イベントですぐに送った照会と通知を初回も再接続時も受け取る()
   {
     var options = Options();
