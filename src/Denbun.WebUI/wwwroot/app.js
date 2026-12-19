@@ -1236,13 +1236,15 @@ function exportLines(e) {
 
 // 再接続直後も、最新の機器と接続番号が届くまで操作を受け付けない。
 let streamEpoch = 0;
+let streamRequestedAt;
 let lastStreamAt = null;
 // 通信のない時間も15秒ごとに届く。3回分途絶えたら接続を作り直す。
-const streamStalled = () => lastStreamAt !== null && Date.now() - lastStreamAt >= 45000;
+const streamStalled = () => Date.now() - (lastStreamAt ?? streamRequestedAt) >= 45000;
 const isOffline = () => lastStreamAt === null || source.readyState !== EventSource.OPEN || streamStalled();
 
 function streamInterrupted() {
   streamEpoch++;
+  streamRequestedAt = Date.now();
   lastStreamAt = null;
   renderSend();
   renderOffline();
@@ -1353,6 +1355,7 @@ function resetHistory() {
 
 let source;
 function connect() {
+  streamRequestedAt = Date.now();
   source = new EventSource('api/stream');
   source.addEventListener('heartbeat', () => {
     if (lastStreamAt !== null && !streamStalled()) lastStreamAt = Date.now();
@@ -1449,7 +1452,7 @@ ui.sendText.addEventListener('input', () => {
 ui.sendText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); ui.send.requestSubmit(); } });
 addEventListener('hashchange', () => select(decodeURIComponent(location.hash.slice(1))));
 setInterval(() => {
-  if (streamStalled()) {
+  if (source.readyState !== EventSource.CLOSED && streamStalled()) {
     source.close();
     streamInterrupted();
     connect();

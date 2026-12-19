@@ -182,7 +182,7 @@ public class AppScriptTests
   {
     var engine = Load("streamStalled", "isOffline", "nameOf", "canSendTo", "renderSend", "sendOne");
     engine.Execute("""
-        let lastStreamAt = Date.now(), calls = 0, streamEpoch = 0;
+        let streamRequestedAt = Date.now(), lastStreamAt = Date.now(), calls = 0, streamEpoch = 0;
         const source = {readyState:1}, EventSource = {OPEN:1}, sending = false;
         const targets = [{id:'c0',kind:'client',canSendText:true,state:'connected',name:'A'}];
         const selected = 'c0', previousDrafts = new Map(), sendMode = 'local';
@@ -197,6 +197,8 @@ public class AppScriptTests
     Assert.Equal(0, engine.Evaluate("calls").AsNumber());
     engine.Execute("lastStreamAt = null; source.readyState = 1; renderSend();");
     Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
+    Assert.False(engine.Evaluate("streamStalled()").AsBoolean());
+    Assert.True(engine.Evaluate("streamRequestedAt -= 45000; streamStalled()").AsBoolean());
     engine.Execute("lastStreamAt = Date.now() - 45000; renderSend();");
     Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
     engine.Execute("lastStreamAt = Date.now(); ui.sendWait.checked = true; renderSend();");
@@ -208,7 +210,7 @@ public class AppScriptTests
   {
     var engine = Load("OUTCOMES", "isDelivered", "readSendResult", "sendOne", "sendAll", "streamInterrupted");
     engine.Execute("""
-        let streamEpoch = 0, lastStreamAt = Date.now();
+        let streamEpoch = 0, streamRequestedAt, lastStreamAt = Date.now();
         const calls = [], isOffline = () => lastStreamAt === null;
         function renderSend() {}
         function renderOffline() {}
