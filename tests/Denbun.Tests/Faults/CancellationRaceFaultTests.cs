@@ -56,6 +56,12 @@ public class CancellationRaceFaultTests(ITestOutputHelper output)
 
     /// <summary>模擬機器の応答を解放し、周回ごとに変える短い時間だけ待ってから、別の処理でキャンセルする。</summary>
     Delayed,
+
+    /// <summary>
+    /// 実際の結果の記録(<see cref="DenbunClient.Traced"/>)の中で、同期的にキャンセルする。
+    /// 今の作りでは結果を記録してから呼び出し側の結果を確定するので、キャンセルが必ず先に確定する。
+    /// </summary>
+    WhileRecording,
   }
 
   [Theory]
@@ -99,46 +105,13 @@ public class CancellationRaceFaultTests(ITestOutputHelper output)
           var key = $"{c.Fault} {how}: {(canceled ? "キャンセル" : "通信の結果")}";
           tally[key] = tally.GetValueOrDefault(key) + 1;
 
-          // 1. 呼び出し側の結果。模擬機器の受信を確かめてから競わせるので、キャンセルなら送った可能性がある
-          if (canceled)
-          {
-            Assert.Equal(DeliveryState.PossiblySent, outcome.Delivery);
-          }
-          else
-          {
-            Assert.Equal((c.Actual, c.Reason), (outcome.Kind, outcome.Reason));
-            Assert.Equal(c.Actual == OutcomeKind.Failed ? DeliveryState.PossiblySent : null, outcome.Delivery);
-          }
-
-          // 2. 実際の通信の結果は、呼び出し側がキャンセルでもちょうど 1 件記録する。キャンセルとしては記録しない
-          var trace = await session.ResultOfAsync(outcome);
-          Assert.Equal((c.Recorded, c.Reason, false), (trace.Kind, trace.Reason, trace.IsCanceled));
-          Assert.Equal(c.Recorded == TraceKind.Failed ? DeliveryState.PossiblySent : null, trace.Delivery);
-          Assert.Equal(((int?)1, (int?)1), (trace.PlannedMessages, trace.WrittenMessages));
-
-          // 3. 受信した応答は、キャンセルしたかどうかにかかわらず、この操作の受信として記録した
-          Assert.Equal(
-              FaultSession.ResponsesTo(c.Fault, number),
-              session.Traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId).Select(t => t.Frame?.Text));
-          session.AssertFaultOccurred(c.Fault, number, value);
           sets.Add((number, value, c.Executed));
           if (c.Executed)
           {
             expectedValue = value;
           }
 
-          // 4. 結果の記録を待ってから照会する。値は予定どおりで、接続は実際の通信の結果に従って保つか替える
-          var check = await session.GetAsync();
-          Assert.Equal((OutcomeKind.Succeeded, (int?)expectedValue), (check.Kind, check.Value));
-          session.AssertCounts(check.Number, received: 1, executed: 1);
-          if (c.Reconnects)
-          {
-            await session.AssertReconnectedAsync(number, check.Number);
-          }
-          else
-          {
-            session.AssertSameConnection(number, check.Number);
-          }
+          await CheckAsync(session, c, number, value, outcome, expectedValue);
         });
       }
     }
@@ -155,6 +128,97 @@ public class CancellationRaceFaultTests(ITestOutputHelper output)
     foreach (var (key, count) in tally)
     {
       output.WriteLine($"  {key} {count} 回");
+    }
+  }
+
+  /// <summary>
+  /// 実際の結果を記録している最中にキャンセルする。結果が決まった直後のキャンセルを、競わせずに必ず通す。
+  /// 今の内部の順序(記録してから呼び出し側の結果を確定する)に頼っている。この順序を変えたときは、
+  /// 呼び出し側に実際の結果が返ってもよいか(公開の約束を満たすか)を改めて判断し、この試験を直す。
+  /// </summary>
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 実際の結果を記録している間にキャンセルしても_呼び出し側にはキャンセルを返し_実際の結果を1件だけ記録する(bool failPending)
+  {
+    await using var session = new FaultSession(options =>
+    {
+      options.ResponseTimeout = Timeout;
+      options.FailPendingOnDisconnect = failPending;
+    });
+    Outcome? last = null;
+    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}", () => $"呼び出し側の結果: {last}");
+    var sets = new List<(int Number, int Value, bool Executed)>();
+    var expectedValue = 0;
+    for (var k = 0; k < Cases.Length; k++)
+    {
+      var c = Cases[k];
+      var value = 10 * (k + 1);
+      last = null;
+      await steps.RunAsync($"{k + 1}. {c.Fault}(値 {value})", async () =>
+      {
+        var number = session.Next();
+        var outcome = last = await RaceAsync(session, c.Fault, number, value, Race.WhileRecording, TimeSpan.Zero);
+        Assert.Equal((OutcomeKind.Canceled, DeliveryState.PossiblySent), (outcome.Kind, outcome.Delivery));
+        sets.Add((number, value, c.Executed));
+        if (c.Executed)
+        {
+          expectedValue = value;
+        }
+
+        await CheckAsync(session, c, number, value, outcome, expectedValue);
+      });
+    }
+
+    await steps.RunAsync(FaultSteps.Overall, async () =>
+    {
+      session.AssertExecutedInOrder();
+      session.AssertSetsCarried(sets);
+      await session.AssertAllRecordedAsync();
+    });
+  }
+
+  /// <summary>
+  /// 1 回ごとに確かめること。<paramref name="expectedValue"/> は、この操作の後に模擬機器が持つ予定の値。
+  /// </summary>
+  private static async Task CheckAsync(FaultSession session, Case c, int number, int value, Outcome outcome, int expectedValue)
+  {
+    var canceled = outcome.Kind == OutcomeKind.Canceled;
+
+    // 1. 呼び出し側の結果。模擬機器の受信を確かめてから競わせるので、キャンセルなら送った可能性がある
+    if (canceled)
+    {
+      Assert.Equal(DeliveryState.PossiblySent, outcome.Delivery);
+    }
+    else
+    {
+      Assert.Equal((c.Actual, c.Reason), (outcome.Kind, outcome.Reason));
+      Assert.Equal(c.Actual == OutcomeKind.Failed ? DeliveryState.PossiblySent : null, outcome.Delivery);
+    }
+
+    // 2. 実際の通信の結果は、呼び出し側がキャンセルでもちょうど 1 件記録する。キャンセルとしては記録しない
+    var trace = await session.ResultOfAsync(outcome);
+    Assert.Equal((c.Recorded, c.Reason, false), (trace.Kind, trace.Reason, trace.IsCanceled));
+    Assert.Equal(c.Recorded == TraceKind.Failed ? DeliveryState.PossiblySent : null, trace.Delivery);
+    Assert.Equal(((int?)1, (int?)1), (trace.PlannedMessages, trace.WrittenMessages));
+
+    // 3. 受信した応答は、キャンセルしたかどうかにかかわらず、この操作の受信として記録した
+    Assert.Equal(
+        FaultSession.ResponsesTo(c.Fault, number),
+        session.Traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId).Select(t => t.Frame?.Text));
+    session.AssertFaultOccurred(c.Fault, number, value);
+
+    // 4. 結果の記録を待ってから照会する。値は予定どおりで、接続は実際の通信の結果に従って保つか替える
+    var check = await session.GetAsync();
+    Assert.Equal((OutcomeKind.Succeeded, (int?)expectedValue), (check.Kind, check.Value));
+    session.AssertCounts(check.Number, received: 1, executed: 1);
+    if (c.Reconnects)
+    {
+      await session.AssertReconnectedAsync(number, check.Number);
+    }
+    else
+    {
+      session.AssertSameConnection(number, check.Number);
     }
   }
 
@@ -215,6 +279,20 @@ public class CancellationRaceFaultTests(ITestOutputHelper output)
 
         hold.TrySetResult();
         canceling = Task.Run(CancelLater);
+      }
+      else if (race == Race.WhileRecording)
+      {
+        // 記録は購読者を同期的に呼ぶ。購読者の中では確かめず(例外は記録の側で捨てられる)、キャンセルだけをする
+        onTrace = (_, e) =>
+        {
+          if (e.OperationId == operationId && e.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed)
+          {
+            cancel.Cancel();
+          }
+        };
+        session.Client.Traced += onTrace;
+        canceling = Task.CompletedTask;
+        hold.TrySetResult();
       }
       else
       {
