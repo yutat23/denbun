@@ -43,6 +43,7 @@ internal static class ConfigurationReader
         case "MAXQUEUEDOPERATIONS": options.MaxQueuedOperations = ReadInt(item); break;
         case "MAXRESPONSEFRAMES": options.MaxResponseFrames = ReadInt(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;
+        case "SUPPRESSMESSAGECONTENT": options.SuppressMessageContent = ReadBool(item); break;
         case "LOGMESSAGES": options.LogMessages = ReadBool(item); break;
         case "FAILPENDINGONDISCONNECT": options.FailPendingOnDisconnect = ReadBool(item); break;
         default: throw Unknown(item);
@@ -75,6 +76,7 @@ internal static class ConfigurationReader
         case "MAXCONNECTIONS": options.MaxConnections = ReadInt(item); break;
         case "RECEIVEIDLETIMEOUT": options.ReceiveIdleTimeout = ReadTime(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;
+        case "SUPPRESSMESSAGECONTENT": options.SuppressMessageContent = ReadBool(item); break;
         case "LOGMESSAGES": options.LogMessages = ReadBool(item); break;
         default: throw Unknown(item);
       }

@@ -226,6 +226,8 @@ internal sealed class ListLogger<T> : ILogger<T>
 
   public ConcurrentQueue<Exception> Exceptions { get; } = new();
 
+  public ConcurrentQueue<string> Fields { get; } = new();
+
   public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
   public bool IsEnabled(LogLevel logLevel) => true;
@@ -237,6 +239,14 @@ internal sealed class ListLogger<T> : ILogger<T>
     if (exception is not null)
     {
       Exceptions.Enqueue(exception);
+    }
+
+    if (state is IEnumerable<KeyValuePair<string, object?>> fields)
+    {
+      foreach (var field in fields)
+      {
+        Fields.Enqueue(field.Value?.ToString() ?? "");
+      }
     }
 
     Entries.Enqueue((logLevel, formatter(state, exception)));

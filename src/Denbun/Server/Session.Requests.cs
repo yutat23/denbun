@@ -69,6 +69,7 @@ public sealed partial class Session
         ReceiveIdleTimeout = options.ReceiveIdleTimeout,
         FailPendingOnDisconnect = true,
         LogMessages = options.LogMessages,
+        SuppressMessageContent = options.SuppressMessageContent,
       };
       _queue = new OperationQueue(options.MaxQueuedOperations);
       _monitor = new ClientMonitor(_options, logger, trace, session);

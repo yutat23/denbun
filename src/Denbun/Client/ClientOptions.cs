@@ -139,6 +139,10 @@ public sealed class ClientOptions
   /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
   public bool LogMessages { get; set; }
 
+  /// <summary>電文の内容を本体ログと監視画面に残さない。警告や例外にも適用し、LogMessages より優先する。</summary>
+  /// <remarks>アプリが直接受け取る電文、例外、Traced イベントは変更しない。</remarks>
+  public bool SuppressMessageContent { get; set; }
+
   /// <summary>
   /// 接続が切れたとき、まだ送信を始めていない操作を失敗させるか。既定は false で、<see cref="QueueTimeout"/> まで次の接続を待って送る。
   /// </summary>

@@ -285,12 +285,13 @@ internal static class Endpoints
       return;
     }
 
-    if (ui.FindClient(target) is not { } client)
+    if (ui.FindClient(target) is not { } destination)
     {
       await WriteAsync(StatusCodes.Status404NotFound, "送信先が見つかりません。").ConfigureAwait(false);
       return;
     }
 
+    var client = destination.Client;
     if (!client.Framing.CanSendText)
     {
       // 画面は送信欄を出さないが、直接送られた要求も、通信を始めずに断る
@@ -300,7 +301,7 @@ internal static class Endpoints
 
     // 誰がどこへ送ったかは、監査のために必ず残す。内容は、記録する設定のときだけ残す
     var remote = context.Connection.RemoteIpAddress;
-    var record = ui.Options.RecordMessages;
+    var record = destination.RecordMessages;
     if (record)
     {
       ui.Logger.LogInformation(

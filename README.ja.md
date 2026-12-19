@@ -755,12 +755,12 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 ### ログと監視画面に残る内容
 
-電文にパスワードや個人情報が入る機器では、どこに何が残るかを確かめてください。
+電文を残せない接続先では、`ClientOptions.SuppressMessageContent` または `ServerOptions.SuppressMessageContent` を `true` にしてください。以下の表は既定値 `false` の場合です。`true` なら `LogMessages` や `RecordMessages` にかかわらず、本体ログは例外と電文内容を伏せ、監視画面でもその接続先を `RecordMessages = false` として扱います。アプリで受け取る例外や `Traced`、独自のログは対象外です。
 
 | 出力先 | 残るもの | 内容を残さないようにするには |
 |---|---|---|
 | 送受信の電文のログ(クライアントとサーバー) | 電文の内容。`LogMessages` が `true` なら Information、`false` なら Debug | `LogMessages` を `false` にし、ログの出力レベルを Information 以上にする |
-| 警告・エラーのログ(解釈できない応答、終端のない受信データ、処理できなかった機器からの要求、処理が設定されていない通知) | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残る | 設定では出力を止められない。ログの保管先と閲覧できる人を制限する |
+| 警告・エラーのログ(解釈できない応答、終端のない受信データ、処理できなかった機器からの要求、処理が設定されていない通知) | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残る | `SuppressMessageContent = true` |
 | 例外 | `DenbunException.Message` には受信内容が入らない。`InnerException` と `ToString()` には入ることがある | ログに例外を丸ごと書く場合は、保管先を制限する |
 | `DeviceException` のメッセージ | `Parse` や接続直後の処理の中で書いた文。呼び出し側、ログ、監視画面に届く | 受信内容や認証情報を入れない |
 | 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` のメッセージは、警告ログと、待っていた操作の `InnerException` に残る | `DeviceException` のメッセージに受信内容や認証情報を入れない |

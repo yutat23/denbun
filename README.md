@@ -755,12 +755,12 @@ With `SendInterval` set and `PrecededBy` in use, a single operation emits a `Tra
 
 ### What logs and the monitoring page keep
 
-If messages carry passwords or personal information, check where each kind of output ends up.
+Set `ClientOptions.SuppressMessageContent` or `ServerOptions.SuppressMessageContent` to `true` for sensitive connections. This withholds exception objects and payloads from library logs and applies `RecordMessages = false` to that target in the monitoring page, regardless of log level. Application exceptions, `Traced` and your own logs are unaffected. The table describes the default (`false`).
 
 | Output | What it keeps | How to keep message content out |
 |---|---|---|
 | Message logs (client and server) | Message content, at Information when `LogMessages` is `true`, otherwise at Debug | Set `LogMessages` to `false` and log at Information or above |
-| Warnings and errors (uninterpretable replies, unterminated received data, device requests that could not be handled, notifications with no handler) | The received content, regardless of `LogMessages`, so it can be compared with the specification | Not configurable. Restrict where logs are stored and who can read them |
+| Warnings and errors (uninterpretable replies, unterminated received data, device requests that could not be handled, notifications with no handler) | The received content, regardless of `LogMessages`, so it can be compared with the specification | `SuppressMessageContent = true` |
 | Exceptions | `DenbunException.Message` never contains received data. `InnerException` and `ToString()` may | Restrict storage if you log whole exceptions |
 | `DeviceException` messages | The text you write in `Parse` or during initialization. It reaches the caller, the logs and the monitoring page | Do not put received data or credentials in it |
 | Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. A `DeviceException` message is kept in the warning log and in the `InnerException` of waiting operations | Do not put received data or credentials in `DeviceException` messages |

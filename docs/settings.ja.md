@@ -33,6 +33,7 @@
         "ReconnectInitialDelay": "00:00:05",
         "FailIfNotConnected": true,
         "FailPendingOnDisconnect": true,
+        "SuppressMessageContent": true,
         "PollOnConnect": false,
         "TcpKeepAlive": { "Time": "00:01:00", "Interval": "00:00:10", "RetryCount": 4 }
       }
@@ -43,6 +44,7 @@
     "Port": 15201,
     "Framing": { "Encoding": "ASCII", "Send": "\r" },
     "TcpKeepAlive": false,
+    "SuppressMessageContent": true,
     "MaxConnections": 10
   },
   "WebUI": { "Port": 8080, "RecordMessages": false }
@@ -90,6 +92,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `MaxResponseFrames` | `1000` | 1 要求に対する応答の最大電文数。1 以上。 |
 | `Classify` | `null` | コードのみ。応答・通知・要求・無視を分類。省略すると応答待ち中の受信は応答扱い。 |
 | `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
+| `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
 
 ### 再接続と停止
 
@@ -138,6 +141,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `MaxResponseFrames` | `1000` | サーバーからの 1 要求に対する応答電文数の上限。1 以上。 |
 | `DisconnectGracePeriod` | `00:00:05` | `Classify` 省略時、相手が切断した後に受信済みの電文を処理できる時間。 |
 | `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
+| `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
 
 サーバーは接続を受け付けます。再接続はクライアント側で指定します。切断したセッションの未送信要求は新しい接続に引き継ぎません。端末の登録と認証の判定、`Handle`、`Reply.WithOutcome` による操作結果の指定はコードで行います。
 
@@ -182,4 +186,4 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 
 ![監視画面の切替器に適用中の設定](images/webui-settings.png)
 
-`RecordMessages` と本体の `LogMessages` は独立しています。Poll の表示名は常に見えるので機密情報を含めないでください。履歴は終了時に消えます。成功した定期照会は接続先ごとに直近 60 回まで残ります。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)
+接続先の `SuppressMessageContent = true` はどちらの設定にも優先します。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。`RecordMessages` と本体の `LogMessages` は独立しています。Poll の表示名は常に見えるので機密情報を含めないでください。履歴は終了時に消えます。成功した定期照会は接続先ごとに直近 60 回まで残ります。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

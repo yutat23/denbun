@@ -61,6 +61,7 @@ internal abstract class Target(string id, History history, bool recordMessages) 
   private const int MaxHexBytes = 512;
 
   public string Id { get; } = id;
+  public bool RecordMessages { get; } = recordMessages;
 
   public abstract TargetStatus GetStatus();
 
@@ -69,7 +70,7 @@ internal abstract class Target(string id, History history, bool recordMessages) 
   public abstract void Dispose();
 
   // ID が登録電文の一部である場合もあるため、内容を伏せる設定では接続番号だけを使う。
-  protected string? TerminalIdOf(Session? session) => recordMessages ? session?.TerminalId : null;
+  protected string? TerminalIdOf(Session? session) => RecordMessages ? session?.TerminalId : null;
 
   protected void Record(TraceEventArgs e, SessionStatus? closedSession = null)
   {
@@ -86,14 +87,14 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Poll = e.IsPoll,
       Planned = e.PlannedMessages,
       Written = e.WrittenMessages,
-      Messages = recordMessages && e.Messages.Count > 0 ? [.. e.Messages.Select(Shorten)] : null,
-      Truncated = recordMessages
+      Messages = RecordMessages && e.Messages.Count > 0 ? [.. e.Messages.Select(Shorten)] : null,
+      Truncated = RecordMessages
           && (payload.Length > MaxHexBytes || e.Messages.Any(static m => m.Length > MaxTextLength) || e.Frame?.Text.Length > MaxTextLength),
-      Text = recordMessages && e.Frame is { } frame ? Shorten(frame.Text) : null,
+      Text = RecordMessages && e.Frame is { } frame ? Shorten(frame.Text) : null,
       // 終端で応答の種類を表す機器もあるので、内容とみなす
-      Terminator = recordMessages ? e.Frame?.Terminator : null,
+      Terminator = RecordMessages ? e.Frame?.Terminator : null,
       // 送信の内容は Sending にだけ付ける。結果にも付けると、同じものが 2 回残る
-      Hex = recordMessages && e.Kind is TraceKind.Sending or TraceKind.Received
+      Hex = RecordMessages && e.Kind is TraceKind.Sending or TraceKind.Received
           ? Convert.ToHexString(payload.Span[..Math.Min(payload.Length, MaxHexBytes)])
           : null,
       Size = e.Kind is TraceKind.Sending or TraceKind.Received ? payload.Length : null,
@@ -106,8 +107,8 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Raw = e.IsRaw,
 
       // 拒否の説明は利用側が書くので、受信内容が入っていることがある
-      Error = recordMessages || e.Kind != TraceKind.Rejected ? WithDeviceMessage(e.Error, e.DeviceMessage, recordMessages) : null,
-      Incomplete = e.IncompleteData is null ? null : recordMessages ? e.IncompleteData : "",
+      Error = RecordMessages || e.Kind != TraceKind.Rejected ? WithDeviceMessage(e.Error, e.DeviceMessage, RecordMessages) : null,
+      Incomplete = e.IncompleteData is null ? null : RecordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,
       TerminalId = TerminalIdOf(e.Session),
       ClosedSession = closedSession,
@@ -129,19 +130,17 @@ internal sealed class ClientTarget : Target
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
   private bool _failed;
 
-  private readonly bool _recordMessages;
 
   public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
-      : base(id, history, recordMessages)
+      : base(id, history, recordMessages && !client.GetOptions().SuppressMessageContent)
   {
     _client = client;
-    _recordMessages = recordMessages;
     client.Traced += OnTraced;
   }
 
   public DenbunClient Client => _client;
 
-  public override SettingGroup[] GetSettings() => ConnectionSettings.ForClient(_client.GetOptions(), _recordMessages);
+  public override SettingGroup[] GetSettings() => ConnectionSettings.ForClient(_client.GetOptions(), RecordMessages);
 
   public override TargetStatus GetStatus()
   {
@@ -168,7 +167,7 @@ internal sealed class ClientTarget : Target
       CanSendText = _client.Framing.CanSendText,
       State = state,
       Since = snapshot.ConnectedAt ?? since,
-      Problem = state == "failing" ? WithDeviceMessage(snapshot.LastError, snapshot.LastDeviceMessage, _recordMessages) : null,
+      Problem = state == "failing" ? WithDeviceMessage(snapshot.LastError, snapshot.LastDeviceMessage, RecordMessages) : null,
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
       Queued = snapshot.QueuedOperations,
@@ -209,7 +208,6 @@ internal sealed class ServerTarget : Target
 {
   public DenbunServer Server { get; }
   public DeviceEmulator? Emulator { get; set; }
-  private readonly bool _recordMessages;
   // 監視を途中から始めた場合にも、最初に観測した送受信から数える。切断した Session を保持しない。
   private readonly ConditionalWeakTable<Session, Traffic> _traffic = new();
   private long _sent;
@@ -217,14 +215,13 @@ internal sealed class ServerTarget : Target
   private long _connections;
 
   public ServerTarget(string id, DenbunServer server, History history, bool recordMessages)
-      : base(id, history, recordMessages)
+      : base(id, history, recordMessages && !server.GetOptions().SuppressMessageContent)
   {
     Server = server;
-    _recordMessages = recordMessages;
     server.Traced += OnTraced;
   }
 
-  public override SettingGroup[] GetSettings() => ConnectionSettings.ForServer(Server.GetOptions(), _recordMessages);
+  public override SettingGroup[] GetSettings() => ConnectionSettings.ForServer(Server.GetOptions(), RecordMessages);
 
   public override TargetStatus GetStatus() => new()
   {
@@ -238,7 +235,7 @@ internal sealed class ServerTarget : Target
     Connections = Interlocked.Read(ref _connections),
     Sessions = [.. Server.Sessions.Select(Snapshot)],
     Emulator = Emulator is { } device
-        ? new(device.Status, device.CanSendInvalidReply, device.CanFilterOperations, _recordMessages ? device.StateSummary : null)
+        ? new(device.Status, device.CanSendInvalidReply, device.CanFilterOperations, RecordMessages ? device.StateSummary : null)
         : null,
   };
 

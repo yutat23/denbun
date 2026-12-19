@@ -33,6 +33,7 @@ Replace the host and port in this `appsettings.json` example with those of your 
         "ReconnectInitialDelay": "00:00:05",
         "FailIfNotConnected": true,
         "FailPendingOnDisconnect": true,
+        "SuppressMessageContent": true,
         "PollOnConnect": false,
         "TcpKeepAlive": { "Time": "00:01:00", "Interval": "00:00:10", "RetryCount": 4 }
       }
@@ -43,6 +44,7 @@ Replace the host and port in this `appsettings.json` example with those of your 
     "Port": 15201,
     "Framing": { "Encoding": "ASCII", "Send": "\r" },
     "TcpKeepAlive": false,
+    "SuppressMessageContent": true,
     "MaxConnections": 10
   },
   "WebUI": { "Port": 8080, "RecordMessages": false }
@@ -90,6 +92,7 @@ Unknown option names and unreadable values fail at load time. Required fields an
 | `MaxResponseFrames` | `1000` | Maximum response frames per request, at least 1. |
 | `Classify` | `null` | Code only. Identify responses, notifications, requests and ignored frames. Otherwise all frames arriving while awaiting a response count toward it. |
 | `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
+| `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
 
 ### Reconnection and stopping
 
@@ -138,6 +141,7 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 | `MaxResponseFrames` | `1000` | Maximum response frames per server request, at least 1. |
 | `DisconnectGracePeriod` | `00:00:05` | With no `Classify`, time to finish handling received frames after the peer disconnects. |
 | `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
+| `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
 
 Servers accept connections. Configure reconnection on the client. Unsent requests never carry over from a disconnected server session to a new one. Use code for terminal identity and authentication, `Handle`, and outcomes set with `Reply.WithOutcome`.
 
@@ -182,4 +186,4 @@ Select a target and click `適用中の設定` to view its settings and the moni
 
 ![Settings for the switcher in the monitoring page](images/webui-settings.png)
 
-`RecordMessages` and the library's `LogMessages` setting are independent. Poll names remain visible, so keep secrets out of them. History is lost on exit. At most 60 successful polls per target are retained. [Remote access and sending restrictions in Japanese](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)
+Per target, `SuppressMessageContent = true` overrides both settings. Application code still receives the original messages, exceptions and `Traced` events. Control your own logging separately. `RecordMessages` and the library's `LogMessages` setting are independent. Poll names remain visible, so keep secrets out of them. History is lost on exit. At most 60 successful polls per target are retained. [Remote access and sending restrictions in Japanese](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

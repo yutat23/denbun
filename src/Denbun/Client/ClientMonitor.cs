@@ -150,7 +150,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     RecordError(reason.Message);
     // 長さを読む処理の例外には受信内容が入り得る。呼び出し側にだけ元の例外を渡す
     logger.LogWarning(reason.Exception is FramingException ? null : reason.Exception,
-        "{Name}: 接続を失いました: {Reason}", options.Name, reason.Message);
+        "{Name}: 接続を失いました: {Reason}", options.Name, options.SuppressMessageContent ? reason.Failure : reason.Message);
     if (incompleteData is not null)
     {
       logger.LogWarning(

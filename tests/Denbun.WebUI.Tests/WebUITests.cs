@@ -178,6 +178,29 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 本体で電文を伏せた接続先は監視画面から送信しても履歴とログに内容が残らない()
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    var options = CreateOptions(site.DevicePort);
+    options.SuppressMessageContent = true;
+    await using var hidden = new DenbunClient(options);
+    site.UI.Add(hidden);
+    hidden.Start();
+    await hidden.WaitForConnectionAsync();
+    using var http = site.CreateHttp();
+    using var sent = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c1", message = "SECRET" });
+    Assert.Contains("answered", await sent.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    Assert.Contains("SECRET", site.ReceivedByDevice);
+    Assert.DoesNotContain(site.Logs.Messages, m => m.Contains("SECRET", StringComparison.Ordinal));
+    await site.Client.RequestAsync("VISIBLE");
+    using var stream = await Updates.OpenAsync(http);
+    var json = (await stream.ReadAsync()).Data.GetRawText();
+    Assert.Contains("VISIBLE", json, StringComparison.Ordinal);
+    Assert.DoesNotContain("SECRET", json, StringComparison.Ordinal);
+    Assert.DoesNotContain("534543524554", json, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task 画面を開くと_接続先の状態とこれまでの記録が届き_その後は増えた分だけが届く()
   {
     await using var site = await Site.StartAsync();

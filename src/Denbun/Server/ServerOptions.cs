@@ -80,6 +80,10 @@ public sealed class ServerOptions
   /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
   public bool LogMessages { get; set; }
 
+  /// <summary>電文の内容を本体ログと監視画面に残さない。警告や例外にも適用し、LogMessages より優先する。</summary>
+  /// <remarks>アプリが直接受け取る電文、例外、Traced イベントは変更しない。</remarks>
+  public bool SuppressMessageContent { get; set; }
+
   /// <summary>セッションごとに、処理を待てる電文の数。達すると受信を止め、相手の送信を待たせる。</summary>
   internal const int MaxPendingFrames = 100;
 

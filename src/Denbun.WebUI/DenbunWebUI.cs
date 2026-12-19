@@ -226,11 +226,11 @@ public sealed class DenbunWebUI : IAsyncDisposable
     }
   }
 
-  internal DenbunClient? FindClient(string id)
+  internal ClientTarget? FindClient(string id)
   {
     lock (_gate)
     {
-      return _targets.OfType<ClientTarget>().FirstOrDefault(t => t.Id == id)?.Client;
+      return _targets.OfType<ClientTarget>().FirstOrDefault(t => t.Id == id);
     }
   }
 

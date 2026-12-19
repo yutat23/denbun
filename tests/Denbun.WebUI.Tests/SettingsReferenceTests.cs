@@ -67,6 +67,7 @@ public class SettingsReferenceTests
     Assert.Equal(4, client.TcpKeepAlive.RetryCount);
     Assert.Equal(["#", "?", "!"], client.Framing!.ReceiveTerminators);
     var server = provider.GetRequiredService<DenbunServer>().GetOptions();
+    Assert.True(client.SuppressMessageContent && server.SuppressMessageContent);
     Assert.Null(server.TcpKeepAlive);
     Assert.Equal(10, server.MaxConnections);
     Assert.False(provider.GetRequiredService<DenbunWebUI>().Options.RecordMessages);

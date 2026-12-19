@@ -41,7 +41,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     }
 
     _options = options.ValidatedCopy();
-    _logger = new SafeLogger(logger ?? NullLogger<DenbunServer>.Instance);
+    _logger = new SafeLogger(logger ?? NullLogger<DenbunServer>.Instance, _options.SuppressMessageContent);
     _trace = new TraceSource(this, _logger);
     Port = _options.Port;
   }
