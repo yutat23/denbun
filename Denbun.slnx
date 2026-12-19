@@ -13,6 +13,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Denbun.WebUI.Tests/Denbun.WebUI.Tests.csproj" />
     <Project Path="tests/Denbun.Samples.Tests/Denbun.Samples.Tests.csproj" />
+    <Project Path="tests/Denbun.Soak/Denbun.Soak.csproj" />
     <Project Path="tests/Denbun.Tests.NetStandard/Denbun.Tests.NetStandard.csproj" />
     <Project Path="tests/Denbun.Tests/Denbun.Tests.csproj" />
   </Folder>
