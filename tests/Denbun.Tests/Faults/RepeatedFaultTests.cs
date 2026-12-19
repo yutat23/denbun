@@ -347,20 +347,10 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
   private IEnumerable<string> Writings(int number) => session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text);
 
   /// <summary>模擬機器が書く電文のバイト列。</summary>
-  private string Written(string payload) => session.LengthFramed ? LengthFramed(payload) : payload + "\r";
+  private string Written(string payload) => ExpectedBytes.Written(payload, session.LengthFramed);
 
-  /// <summary>
-  /// 長さを持つ形の電文。模擬機器の組み立て処理(<see cref="LengthFrame"/>)と共通の誤りを見逃さないよう、ここで別に組み立てる。
-  /// </summary>
-  /// <param name="lengthDelta">長さの欄を、本文の長さからずらす量。</param>
-  /// <param name="checksumDelta">検査値を、正しい値からずらす量。</param>
-  /// <param name="lengthField">指定すると、長さの欄をこの文字列にする。</param>
   private static string LengthFramed(string payload, int lengthDelta = 0, int checksumDelta = 0, string? lengthField = null)
-  {
-    var sum = Encoding.ASCII.GetBytes(payload).Sum(b => b);
-    var length = lengthField ?? (payload.Length + lengthDelta).ToString("D3", CultureInfo.InvariantCulture);
-    return "#" + length + payload + ((sum + checksumDelta) & 0xFF).ToString("X2", CultureInfo.InvariantCulture);
-  }
+      => ExpectedBytes.LengthFramed(payload, lengthDelta, checksumDelta, lengthField);
 
   /// <summary>
   /// 検査値の誤りとして失敗した。同じ ProtocolViolation になる、長さの欄の誤りと区別する。場面の間に検査値が合わなかった電文を、

@@ -15,15 +15,17 @@ public class RepeatedNotificationFaultTests
   private static readonly TimeSpan Every = TimeSpan.FromMilliseconds(100);
 
   [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task 通知を挟んで故障を繰り返しても_通知を取り違えず_止まった通知の処理が通信を止めず_古い通知で状態を上書きしない(bool failPending)
+  [InlineData(false, false)]
+  [InlineData(false, true)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task 通知を挟んで故障を繰り返しても_通知を取り違えず_止まった通知の処理が通信を止めず_古い通知で状態を上書きしない(bool lengthFramed, bool failPending)
   {
     await using var session = new FaultSession(options =>
     {
       options.ResponseTimeout = Timeout;
       options.FailPendingOnDisconnect = failPending;
-    });
+    }, lengthFramed: lengthFramed);
     var state = new ObservedState();
     var gates = new ConcurrentDictionary<string, Gate>();
     var sent = new List<string>();
@@ -72,7 +74,7 @@ public class RepeatedNotificationFaultTests
       await ReceivedAsync();
     }
 
-    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}", () => $"送った通知: {string.Join(", ", sent)}\n処理した通知: {string.Join(", ", session.Notifications)}\n状態の更新: {state}");
+    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}", () => $"送った通知: {string.Join(", ", sent)}\n処理した通知: {string.Join(", ", session.Notifications)}\n状態の更新: {state}");
     var polled = session.Next();
     using var poll = session.PollGet(polled, Every, _ => true, r => r.WithQueueTimeout(Timeout));
 
@@ -91,7 +93,7 @@ public class RepeatedNotificationFaultTests
       session.Device.Inject(number, new Fault(FaultKind.WithNotification, Notification: "EVT 102 10"));
       Assert.Equal(OutcomeKind.Succeeded, (await session.SetAsync(10, number)).Kind);
       await ReceivedAsync();
-      Assert.Equal([$"EVT 102 10\rOK {number}\r"], session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text));
+      Assert.Equal([ExpectedBytes.Written("EVT 102 10", lengthFramed) + ExpectedBytes.Written($"OK {number}", lengthFramed)], session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text));
 
       // ここまでの照会の値は 0 なので、状態が 10 になるのは通知を採ったときだけ
       await Wait.UntilAsync(() => state.Processed("EVT 102 10"), "EVT 102 の処理");
@@ -108,7 +110,7 @@ public class RepeatedNotificationFaultTests
       var writing = session.Device.Of(DeviceEventKind.Writing, polled).Count;
       session.Device.Inject(polled, new Fault(FaultKind.WithNotification, Notification: "EVT 103 10"));
       await NextAsync(poll, _ => true);
-      Assert.Equal([$"EVT 103 10\rVAL {polled} 10\r"], session.Device.Of(DeviceEventKind.Writing, polled).Skip(writing).Select(e => e.Text));
+      Assert.Equal([ExpectedBytes.Written("EVT 103 10", lengthFramed) + ExpectedBytes.Written($"VAL {polled} 10", lengthFramed)], session.Device.Of(DeviceEventKind.Writing, polled).Skip(writing).Select(e => e.Text));
       ApplyPolls();
       Assert.Equal(10, session.PollEvents[^1].Value);
       await ReceivedAsync();
@@ -228,9 +230,9 @@ public class RepeatedNotificationFaultTests
       Assert.Equal(0, session.Client.GetSnapshot().DroppedNotifications);
 
       // 通知の受信は、どの操作にも照会にも結び付かない
-      var received = session.Traces.Where(t => t.Kind == TraceKind.Received && t.Frame?.Text.StartsWith("EVT ", StringComparison.Ordinal) == true).ToList();
-      Assert.Equal(sent, received.Select(t => t.Frame!.Text));
-      Assert.Equal(received.Select(t => new Notice(t.Frame!.Text, t.Frame.Sequence)), session.Notices);
+      var received = session.Traces.Where(t => t.Kind == TraceKind.Received && t.Frame is { } frame && session.PayloadOf(frame).StartsWith("EVT ", StringComparison.Ordinal)).ToList();
+      Assert.Equal(sent.Select(p => ExpectedBytes.Received(p, lengthFramed)), received.Select(t => t.Frame!.Text));
+      Assert.Equal(received.Select(t => new Notice(session.PayloadOf(t.Frame!), t.Frame!.Sequence)), session.Notices);
       Assert.All(received, t => Assert.True(t.OperationId is null && !t.IsPoll, $"{t.Frame!.Text} が操作 {t.OperationId} の受信になっている"));
 
       session.AssertExecutedInOrder();

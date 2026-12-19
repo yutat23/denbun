@@ -235,8 +235,8 @@ internal sealed class FaultSession : IAsyncDisposable
   private Request Build(string payload)
       => LengthFramed ? Request.Raw(System.Text.Encoding.ASCII.GetBytes(LengthFrame.Encode(payload))) : Request.Create(payload);
 
-  /// <summary>検査を済ませた電文の本文。</summary>
-  private string PayloadOf(Frame frame) => LengthFramed ? LengthFrame.PayloadOf(frame.Text) : frame.Text;
+  /// <summary>検査を済ませた電文の本文。長さを持つ形では、長さの欄と検査値を除く。</summary>
+  public string PayloadOf(Frame frame) => LengthFramed ? LengthFrame.PayloadOf(frame.Text) : frame.Text;
 
   /// <summary>
   /// 検査値が合わなかった電文。届いた順。denbun のトレースには Classify の例外の内容が残らないので、長さの欄の誤りと区別するために使う。
@@ -592,7 +592,7 @@ internal sealed class FaultSession : IAsyncDisposable
       if (result.Kind == TraceKind.Completed)
       {
         var received = Assert.Single(attempts[i], t => t.Kind == TraceKind.Received);
-        Assert.Equal($"VAL {polled} {executed[i].Value}", received.Frame?.Text);
+        Assert.Equal(ExpectedBytes.Received($"VAL {polled} {executed[i].Value}", LengthFramed), received.Frame?.Text);
         results.Add((executed[i].Value, received.Frame?.Sequence));
       }
       else

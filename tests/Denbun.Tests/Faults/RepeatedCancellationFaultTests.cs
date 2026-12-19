@@ -30,18 +30,25 @@ public class RepeatedCancellationFaultTests
     new(FaultKind.DisconnectAfterExecute, TraceKind.Failed, DenbunFailure.ConnectionLost, Executed: true, Reconnects: true),
   ];
 
+  /// <summary>長さを持つ形だけで起こす故障。検査値の合わない応答は、対応の誤りとして接続を替える。</summary>
+  private static readonly Case LengthOnly = new(FaultKind.BadChecksum, TraceKind.Failed, DenbunFailure.ProtocolViolation, Executed: true, Reconnects: true);
+
+  private static Case[] CasesFor(bool lengthFramed) => lengthFramed ? [.. Cases, LengthOnly] : Cases;
+
   [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task 送った後にキャンセルした操作の後ろに操作と照会を並べても_実際の結果を記録し_後の操作と照会を正しく続ける(bool failPending)
+  [InlineData(false, false)]
+  [InlineData(false, true)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task 送った後にキャンセルした操作の後ろに操作と照会を並べても_実際の結果を記録し_後の操作と照会を正しく続ける(bool lengthFramed, bool failPending)
   {
     await using var session = new FaultSession(options =>
     {
       options.ResponseTimeout = Timeout;
       options.FailPendingOnDisconnect = failPending;
-    });
+    }, lengthFramed: lengthFramed);
     session.CollectNotifications();
-    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}");
+    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}");
     var polled = session.Next();
     var sets = new List<(int Number, int Value, bool Executed)>();
     var expectedPolls = new List<int?> { 0 };
@@ -54,9 +61,10 @@ public class RepeatedCancellationFaultTests
       Assert.Equal(0, Assert.Single(session.PollEvents).Value);
     });
 
-    for (var i = 0; i < Cases.Length; i++)
+    var cases = CasesFor(lengthFramed);
+    for (var i = 0; i < cases.Length; i++)
     {
-      var c = Cases[i];
+      var c = cases[i];
       var (valueA, valueB) = (10 * (i + 1) + 1, 10 * (i + 1) + 2);
       await steps.RunAsync($"{i + 1}. A の実際の結果が {c.Fault}", async () =>
       {
@@ -126,7 +134,7 @@ public class RepeatedCancellationFaultTests
         Assert.DoesNotContain(traces.Skip(start + 1).Take(end - start - 1), t => t.Kind == TraceKind.Sending);
 
         // キャンセルした後に届いた応答も、A の受信として記録した
-        Assert.Equal(ReceivedByA(c.Fault, a), traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId).Select(t => t.Frame?.Text));
+        Assert.Equal(ReceivedByA(c.Fault, a).Select(p => ExpectedBytes.Received(p, lengthFramed)), traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId).Select(t => t.Frame?.Text));
         var connectionA = session.Device.ConnectionOf(a)!.Value;
         var lastPoll = session.Device.Of(DeviceEventKind.Received, polled)[^1];
         var sentB = !c.Reconnects || !failPending;
@@ -174,7 +182,7 @@ public class RepeatedCancellationFaultTests
           notifications.Add(notification);
           await Wait.UntilAsync(() => session.Notifications.Count >= notifications.Count, $"{notification} の受信");
           Assert.Equal(notifications, session.Notifications);
-          var received = Assert.Single(session.Traces, t => t.Kind == TraceKind.Received && t.Frame?.Text == notification);
+          var received = Assert.Single(session.Traces, t => t.Kind == TraceKind.Received && t.Frame is { } frame && session.PayloadOf(frame) == notification);
           Assert.True(received.OperationId is null && !received.IsPoll, $"{notification} が操作 {received.OperationId} の受信になっている");
         }
 
@@ -185,16 +193,16 @@ public class RepeatedCancellationFaultTests
       });
     }
 
-    await steps.RunAsync("7. 最後の設定", async () =>
+    await steps.RunAsync("最後の設定", async () =>
     {
-      var set = await session.SetAsync(70);
-      sets.Add((set.Number, 70, true));
+      var set = await session.SetAsync(90);
+      sets.Add((set.Number, 90, true));
       Assert.Equal(OutcomeKind.Succeeded, set.Kind);
       poll.PauseWhen = _ => true;
       poll.Resume();
       await poll.Paused;
       Assert.Null(session.PollEvents[^1].Error);
-      expectedPolls.Add(70);
+      expectedPolls.Add(90);
       poll.Dispose();
     });
 
@@ -206,6 +214,7 @@ public class RepeatedCancellationFaultTests
       Assert.DoesNotContain(session.PollEvents, e => e.Error is not null);
       session.AssertSetsCarried(sets);
       Assert.Equal(notifications, session.Notifications);
+      Assert.Equal(lengthFramed ? 1 : 0, session.ChecksumFailures.Count);
       await session.AssertAllRecordedAsync();
     });
   }
@@ -229,6 +238,9 @@ public class RepeatedCancellationFaultTests
     FaultKind.RejectBeforeExecute => [$"NG {number}"],
     FaultKind.WrongNumber => [$"OK {number + 100}"],
     FaultKind.SilentAfterExecute or FaultKind.DisconnectAfterExecute => [],
+
+    // 検査値が合わないので、応答として受け付けない
+    FaultKind.BadChecksum => [],
     _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "確かめ方が決まっていない故障です。"),
   };
 
@@ -237,23 +249,33 @@ public class RepeatedCancellationFaultTests
   {
     session.AssertFaulted(number, kind);
     var writings = session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text);
+    string Written(string payload) => ExpectedBytes.Written(payload, session.LengthFramed);
     switch (kind)
     {
       case FaultKind.Normal:
-        Assert.Equal([$"OK {number}\r"], writings);
+        Assert.Equal([Written($"OK {number}")], writings);
         break;
       case FaultKind.RejectBeforeExecute:
         Assert.Single(session.Device.Of(DeviceEventKind.Rejected, number));
-        Assert.Equal([$"NG {number}\r"], writings);
+        Assert.Equal([Written($"NG {number}")], writings);
         break;
       case FaultKind.WithNotification:
-        Assert.Equal([$"EVT {number} {value}\rOK {number}\r"], writings);
+        Assert.Equal([Written($"EVT {number} {value}") + Written($"OK {number}")], writings);
+        break;
+      case FaultKind.BadChecksum:
+        // 書いた電文そのものを、検査値の誤りとして捨てた
+        var bad = ExpectedBytes.LengthFramed($"OK {number}", checksumDelta: 1);
+        Assert.Equal([bad], writings);
+        Assert.Contains(bad, session.ChecksumFailures);
+
+        // 壊れた電文は、どの操作にも結び付かない受信としても記録しない
+        Assert.DoesNotContain(session.Traces, t => t.Kind == TraceKind.Received && t.Frame?.Text == bad);
         break;
       case FaultKind.SilentAfterExecute:
         session.AssertNotAnswered(number);
         break;
       case FaultKind.WrongNumber:
-        Assert.Equal([$"OK {number + 100}\r"], writings);
+        Assert.Equal([Written($"OK {number + 100}")], writings);
         break;
       case FaultKind.DisconnectAfterExecute:
         session.AssertDropped(number);

@@ -14,16 +14,18 @@ public class RepeatedPollingFaultTests
   private static readonly TimeSpan Every = TimeSpan.FromMilliseconds(100);
 
   [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task 照会を登録したまま故障を繰り返しても_各回の照会は実行した時点の値を取得し_古い接続に送らない(bool failPending)
+  [InlineData(false, false)]
+  [InlineData(false, true)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task 照会を登録したまま故障を繰り返しても_各回の照会は実行した時点の値を取得し_古い接続に送らない(bool lengthFramed, bool failPending)
   {
     await using var session = new FaultSession(options =>
     {
       options.ResponseTimeout = Timeout;
       options.FailPendingOnDisconnect = failPending;
-    });
-    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}");
+    }, lengthFramed: lengthFramed);
+    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}");
     var polled = session.Next();
     Operation? stale = null;
     Connection? staleTarget = null;
@@ -132,12 +134,12 @@ public class RepeatedPollingFaultTests
       await NextAsync(poll, e => e.Value is not null);
       var failure = Assert.IsType<DenbunException>(session.PollEvents[^2].Error);
       Assert.Equal((DenbunFailure.ProtocolViolation, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
-      Assert.Equal(Written($"VAL {polled + 100} 50"), session.Device.Of(DeviceEventKind.Writing, polled)[writing].Text);
+      Assert.Equal(ExpectedBytes.Written($"VAL {polled + 100} 50", lengthFramed), session.Device.Of(DeviceEventKind.Writing, polled)[writing].Text);
 
       // 失敗した回は、別の番号の応答を受信して、対応の誤りとして記録された
       var attempt = session.PollAttempts(session.Wire($"GET {polled}"))
           .Single(a => a.Any(t => t.Kind == TraceKind.Failed));
-      Assert.Equal($"VAL {polled + 100} 50", Assert.Single(attempt, t => t.Kind == TraceKind.Received).Frame?.Text);
+      Assert.Equal(ExpectedBytes.Received($"VAL {polled + 100} 50", lengthFramed), Assert.Single(attempt, t => t.Kind == TraceKind.Received).Frame?.Text);
       var result = Assert.Single(attempt, t => t.Kind == TraceKind.Failed);
       Assert.Equal((DenbunFailure.ProtocolViolation, DeliveryState.PossiblySent, false), (result.Reason, result.Delivery, result.IsCanceled));
 
@@ -181,8 +183,6 @@ public class RepeatedPollingFaultTests
     poll.Resume();
     await poll.Paused;
   }
-
-  private static string Written(string payload) => payload + "\r";
 
   /// <summary>最後に照会を受信した接続。</summary>
   private static int LastPollConnection(FaultSession session, int polled)

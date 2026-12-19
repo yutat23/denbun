@@ -628,7 +628,7 @@ internal sealed class FaultDevice : IAsyncDisposable
         await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"{_lastReplies[connection]}\r{reply}\r"));
         return true;
       case FaultKind.WithNotification:
-        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"{fault.Notification ?? "EVT 99"}\r{reply}\r"));
+        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes(Framed(fault.Notification ?? "EVT 99") + Framed(reply)));
         _lastReplies[connection] = reply;
         return true;
       case FaultKind.WithTrailer:
@@ -732,12 +732,15 @@ internal sealed class FaultDevice : IAsyncDisposable
     }
   }
 
+  /// <summary>この模擬機器の形にした電文。CR で区切る形では終端の CR を付ける。</summary>
+  private string Framed(string payload) => LengthFramed ? LengthFrame.Encode(payload) : payload + "\r";
+
   /// <summary>応答を書く。期限切れの後などで相手が既に閉じていれば、書き込みの失敗を記録する。</summary>
   /// <param name="withTerminator">false なら、電文の最後の 1 バイト(CR か検査値の 2 文字目)の手前までを書く。</param>
   /// <param name="raw">指定すると、<paramref name="reply"/> を組み立てずに、このバイト列を書く。</param>
   private async Task WriteAsync(NetworkStream stream, int connection, int? number, string reply, TimeSpan? interval, bool withTerminator = true, byte[]? raw = null)
   {
-    var whole = raw ?? Encoding.ASCII.GetBytes(LengthFramed ? LengthFrame.Encode(reply) : reply + "\r");
+    var whole = raw ?? Encoding.ASCII.GetBytes(Framed(reply));
     var bytes = withTerminator ? whole : whole[..^1];
     Add(DeviceEventKind.Writing, connection, number, Encoding.ASCII.GetString(bytes));
     try
