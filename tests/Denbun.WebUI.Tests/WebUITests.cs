@@ -478,6 +478,108 @@ public class WebUITests
     Assert.Equal(isAuthenticated ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden, response.StatusCode);
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 端末ごとの送受信と切断時の集計が届き_再接続では新しい番号で数える(bool record)
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+      RegisterAsync = (f, _) => Task.FromResult<TerminalRegistration?>(new(f.Text[6..], Reply.Text("READY"))),
+      Classify = f => f.Text.StartsWith('?') ? FrameKind.Request : FrameKind.Response,
+    });
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text("ANSWER")));
+    await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0, RecordMessages = record });
+    ui.Add(server);
+    await server.StartAsync();
+    await ui.StartAsync();
+    using var http = new HttpClient { BaseAddress = ui.Url! };
+    await using var a = Terminal("terminal-A");
+    await using var b = Terminal("terminal-B");
+    await a.RequestAsync("?FIRST");
+    await b.RequestAsync("?SECOND");
+    var first = server.FindSession("terminal-A")!;
+    Assert.Equal("REPLY", (await first.RequestAsync("?ID")).Text);
+    using var stream = await Updates.OpenAsync(http);
+    var update = (await stream.ReadAsync()).Data;
+    var sessions = update.GetProperty("targets")[0].GetProperty("sessions").EnumerateArray().ToArray();
+    Assert.Equal(2, sessions.Length);
+    var status = Assert.Single(sessions, s => s.GetProperty("id").GetInt64() == first.Id);
+    Assert.Equal(2, status.GetProperty("sent").GetInt64());
+    Assert.Equal(2, status.GetProperty("received").GetInt64());
+    Assert.True(status.GetProperty("lastActivity").GetDateTimeOffset() >= first.ConnectedAt);
+    var entries = update.GetProperty("entries").EnumerateArray().Where(e => e.GetProperty("session").GetInt64() == first.Id).ToArray();
+    Assert.Contains(entries, e => e.GetProperty("kind").GetString() == "completed");
+    Assert.DoesNotContain("HELLO", update.GetRawText());
+    Assert.DoesNotContain("READY", update.GetRawText());
+    if (record)
+    {
+      Assert.Equal("terminal-A", status.GetProperty("terminalId").GetString());
+      Assert.All(entries, e => Assert.Equal("terminal-A", e.GetProperty("terminalId").GetString()));
+    }
+    else
+    {
+      Assert.DoesNotContain("terminal-", update.GetRawText());
+      Assert.DoesNotContain("ANSWER", update.GetRawText());
+    }
+
+    await a.StopAsync();
+    do
+    {
+      update = (await stream.ReadAsync()).Data;
+    }
+    while (!Kinds(update).Contains("disconnected"));
+    var ended = Assert.Single(update.GetProperty("entries").EnumerateArray(), e => e.TryGetProperty("closedSession", out _));
+    Assert.Equal(status.GetRawText(), ended.GetProperty("closedSession").GetRawText());
+    if (!record)
+    {
+      Assert.DoesNotContain("terminal-", update.GetRawText());
+    }
+
+    a.Start();
+    await a.RequestAsync("?NEW");
+    var current = Assert.Single(ui.GetStatuses()).Sessions!;
+    Assert.Equal(2, current.Length);
+    Assert.DoesNotContain(current, s => s.Id == first.Id);
+    Assert.All(current, s => Assert.Equal((1L, 1L), (s.Sent, s.Received)));
+
+    DenbunClient Terminal(string id)
+    {
+      var options = CreateOptions(server.Port);
+      options.InitializeAsync = async (session, token) =>
+      {
+        await session.SendAsync($"HELLO {id}", token);
+        Assert.Equal("READY", (await session.ReceiveAsync(token)).Text);
+        session.CompleteHandshake();
+      };
+      options.Classify = f => f.Text == "?ID" ? FrameKind.Request : FrameKind.Response;
+      var client = new DenbunClient(options);
+      client.OnRequest((_, _) => Task.FromResult(Reply.Text("REPLY")));
+      client.Start();
+      return client;
+    }
+  }
+
+  [Fact]
+  public async Task 端末の登録なしでも_監視開始後の送受信を履歴の件数に関係なく数える()
+  {
+    await using var server = CreateDevice([]);
+    await server.StartAsync();
+    await using var client = new DenbunClient(CreateOptions(server.Port));
+    client.Start();
+    await client.RequestAsync("BEFORE");
+    await using var ui = new DenbunWebUI(new WebUIOptions { HistoryCapacity = 1 });
+    ui.Add(server);
+    await client.RequestAsync("ONE");
+    await client.RequestAsync("TWO");
+    var status = Assert.Single(Assert.Single(ui.GetStatuses()).Sessions!);
+    Assert.Null(status.TerminalId);
+    Assert.Equal((2L, 2L), (status.Sent, status.Received));
+    Assert.Equal(status.Id, Assert.Single(ui.History.GetAfter(0).Entries).Session);
+  }
+
   [Fact]
   public async Task DIで登録すると_クライアントとサーバーが最初の接続から記録される()
   {

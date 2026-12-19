@@ -1,4 +1,4 @@
-using System.Net;
+using System.Runtime.CompilerServices;
 
 namespace Denbun;
 
@@ -39,7 +39,9 @@ internal sealed record TargetStatus
   public SessionStatus[]? Sessions { get; init; }
 }
 
-internal sealed record SessionStatus(long Id, string Remote, DateTimeOffset ConnectedAt);
+/// <summary>接続 1 回分の状態。件数は、この接続の監視を始めてから数える。</summary>
+internal sealed record SessionStatus(
+    long Id, string? TerminalId, string Remote, DateTimeOffset ConnectedAt, long Sent, long Received, DateTimeOffset? LastActivity);
 
 /// <summary>監視する接続先。出来事を記録し、今の状態を返す。</summary>
 internal abstract class Target(string id, History history, bool recordMessages) : IDisposable
@@ -53,7 +55,10 @@ internal abstract class Target(string id, History history, bool recordMessages) 
 
   public abstract void Dispose();
 
-  protected virtual void OnTraced(object? sender, TraceEventArgs e)
+  // ID が登録電文の一部である場合もあるため、内容を伏せる設定では接続番号だけを使う。
+  protected string? TerminalIdOf(Session? session) => recordMessages ? session?.TerminalId : null;
+
+  protected void Record(TraceEventArgs e, SessionStatus? closedSession = null)
   {
     var payload = e.Frame?.Payload ?? e.Data;
     history.Add(new Entry
@@ -88,6 +93,8 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Error = recordMessages || e.Kind != TraceKind.Rejected ? WithDeviceMessage(e.Error, e.DeviceMessage, recordMessages) : null,
       Incomplete = e.IncompleteData is null ? null : recordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,
+      TerminalId = TerminalIdOf(e.Session),
+      ClosedSession = closedSession,
       Remote = e.Session?.RemoteEndPoint.ToString(),
     });
   }
@@ -154,7 +161,7 @@ internal sealed class ClientTarget : Target
 
   public override void Dispose() => _client.Traced -= OnTraced;
 
-  protected override void OnTraced(object? sender, TraceEventArgs e)
+  private void OnTraced(object? sender, TraceEventArgs e)
   {
     lock (_gate)
     {
@@ -173,13 +180,15 @@ internal sealed class ClientTarget : Target
       }
     }
 
-    base.OnTraced(sender, e);
+    Record(e);
   }
 }
 
 internal sealed class ServerTarget : Target
 {
   private readonly DenbunServer _server;
+  // 監視を途中から始めた場合にも、最初に観測した送受信から数える。切断した Session を保持しない。
+  private readonly ConditionalWeakTable<Session, Traffic> _traffic = new();
   private long _sent;
   private long _received;
   private long _connections;
@@ -201,12 +210,12 @@ internal sealed class ServerTarget : Target
     Sent = Interlocked.Read(ref _sent),
     Received = Interlocked.Read(ref _received),
     Connections = Interlocked.Read(ref _connections),
-    Sessions = [.. _server.Sessions.Select(static s => new SessionStatus(s.Id, s.RemoteEndPoint.ToString(), s.ConnectedAt))],
+    Sessions = [.. _server.Sessions.Select(Snapshot)],
   };
 
   public override void Dispose() => _server.Traced -= OnTraced;
 
-  protected override void OnTraced(object? sender, TraceEventArgs e)
+  private void OnTraced(object? sender, TraceEventArgs e)
   {
     switch (e.Kind)
     {
@@ -221,6 +230,44 @@ internal sealed class ServerTarget : Target
         break;
     }
 
-    base.OnTraced(sender, e);
+    if (e.Session is { } session && e.Kind is TraceKind.Sending or TraceKind.Received)
+    {
+      var traffic = _traffic.GetOrCreateValue(session);
+      lock (traffic)
+      {
+        if (e.Kind == TraceKind.Sending)
+        {
+          traffic.Sent++;
+        }
+        else
+        {
+          traffic.Received++;
+        }
+
+        if (traffic.LastActivity is null || e.Timestamp > traffic.LastActivity)
+        {
+          traffic.LastActivity = e.Timestamp;
+        }
+      }
+    }
+
+    Record(e, e is { Kind: TraceKind.Disconnected, Session: { } closed } ? Snapshot(closed) : null);
+  }
+
+  private SessionStatus Snapshot(Session session)
+  {
+    var traffic = _traffic.GetOrCreateValue(session);
+    lock (traffic)
+    {
+      return new SessionStatus(session.Id, TerminalIdOf(session), session.RemoteEndPoint.ToString(),
+          session.ConnectedAt, traffic.Sent, traffic.Received, traffic.LastActivity);
+    }
+  }
+
+  private sealed class Traffic
+  {
+    public long Sent;
+    public long Received;
+    public DateTimeOffset? LastActivity;
   }
 }

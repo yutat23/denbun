@@ -57,7 +57,12 @@ internal sealed record Entry
 
   public long? Session { get; init; }
 
+  public string? TerminalId { get; init; }
+
   public string? Remote { get; init; }
+
+  /// <summary>切断時点の集計。履歴から切断の記録が消えたら、この集計も残さない。</summary>
+  public SessionStatus? ClosedSession { get; init; }
 
   /// <summary>同じ失敗をまとめた数と、最初の時刻。</summary>
   public int Count { get; init; } = 1;
