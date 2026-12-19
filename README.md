@@ -177,7 +177,7 @@ catch (DenbunException ex)
 - If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). However, while a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
 - The reason `NotConnected` means the connection wait expired or `FailIfNotConnected = true` rejected a new operation while offline. The reason `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
 - Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
-- `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
+- Custom length or type checks can expose received values in `DenbunException.Message`. Treat `InnerException` and `ToString()` as sensitive too.
 
 With the defaults, you can keep sending requests through the same client after a failure. There is no need to wait for the reconnection (requests wait for the connection within their queue timeout). After a switch whose result is unknown, query the state to find out.
 
@@ -761,7 +761,7 @@ Set `ClientOptions.SuppressMessageContent` or `ServerOptions.SuppressMessageCont
 |---|---|---|
 | Message logs (client and server) | Message content, at Information when `LogMessages` is `true`, otherwise at Debug | Set `LogMessages` to `false` and log at Information or above |
 | Warnings and errors (uninterpretable replies, unterminated received data, device requests that could not be handled, notifications with no handler) | The received content, regardless of `LogMessages`, so it can be compared with the specification | `SuppressMessageContent = true` |
-| Exceptions | `DenbunException.Message` never contains received data. `InnerException` and `ToString()` may | Restrict storage if you log whole exceptions |
+| Exceptions | Custom length or type checks can expose received values in `DenbunException.Message`. Treat `InnerException` and `ToString()` as sensitive too. | Restrict storage if you log whole exceptions |
 | `DeviceException` messages | The text you write in `Parse` or during initialization. It reaches the caller, the logs and the monitoring page | Do not put received data or credentials in it |
 | Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. A `DeviceException` message is kept in the warning log and in the `InnerException` of waiting operations | Do not put received data or credentials in `DeviceException` messages |
 | `Traced` events | Message content | Up to the subscriber |

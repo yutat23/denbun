@@ -378,11 +378,12 @@ internal static class Endpoints
   }
 
   /// <summary>
-  /// 内容を記録しない設定のときの、失敗の説明。<see cref="DenbunException"/> のメッセージは denbun が決めた文で、受信内容を含まないのでそのまま使う。
+  /// 電文の解釈に失敗した場合は、長さや種別として読み取った受信内容を伏せる。
   /// 電文の誤り(<see cref="ArgumentException"/>)は、表せなかった文字や、利用側が渡した文字コードの説明を含み得るので、決まった文に置き換える。
   /// </summary>
   private static string DescribeWithoutContent(Exception exception) => exception switch
   {
+    DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
     DenbunException => exception.Message,
     EncoderFallbackException => "文字コードで表せない文字が含まれています(内容を記録しない設定のため、文字は示しません)。",
     _ => "電文を組み立てられませんでした。文字コードと終端を確かめてください(内容を記録しない設定のため、詳しい説明は示しません)。",

@@ -177,7 +177,7 @@ catch (DenbunException ex)
 - つなぎ直した後も期限切れや解釈できない応答が続く場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
 - 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合と、`FailIfNotConnected = true` で未接続のため直ちに断った場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
-- `DenbunException.Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
+- 独自の長さや種別の判定で受信値が `DenbunException.Message` に含まれる場合があります。`InnerException` や `ToString()` にも注意してください。
 
 既定では失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(要求は待ち期限まで接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
 
@@ -761,7 +761,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 |---|---|---|
 | 送受信の電文のログ(クライアントとサーバー) | 電文の内容。`LogMessages` が `true` なら Information、`false` なら Debug | `LogMessages` を `false` にし、ログの出力レベルを Information 以上にする |
 | 警告・エラーのログ(解釈できない応答、終端のない受信データ、処理できなかった機器からの要求、処理が設定されていない通知) | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残る | `SuppressMessageContent = true` |
-| 例外 | `DenbunException.Message` には受信内容が入らない。`InnerException` と `ToString()` には入ることがある | ログに例外を丸ごと書く場合は、保管先を制限する |
+| 例外 | 独自の長さや種別の判定で受信値が `DenbunException.Message` に含まれる場合があります。`InnerException` や `ToString()` にも注意してください。 | ログに例外を丸ごと書く場合は、保管先を制限する |
 | `DeviceException` のメッセージ | `Parse` や接続直後の処理の中で書いた文。呼び出し側、ログ、監視画面に届く | 受信内容や認証情報を入れない |
 | 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` のメッセージは、警告ログと、待っていた操作の `InnerException` に残る | `DeviceException` のメッセージに受信内容や認証情報を入れない |
 | `Traced` イベント | 電文の内容 | 受け取る側で扱いを決める |

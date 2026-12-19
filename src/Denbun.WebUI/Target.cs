@@ -55,13 +55,13 @@ internal sealed record SessionStatus(
     long Id, string? TerminalId, string Remote, DateTimeOffset ConnectedAt, long Sent, long Received, DateTimeOffset? LastActivity);
 
 /// <summary>監視する接続先。出来事を記録し、今の状態を返す。</summary>
-internal abstract class Target(string id, History history, bool recordMessages) : IDisposable
+internal abstract class Target(string id, History history, bool recordMessages, bool suppress) : IDisposable
 {
   private const int MaxTextLength = 2000;
   private const int MaxHexBytes = 512;
 
   public string Id { get; } = id;
-  public bool RecordMessages { get; } = recordMessages;
+  public bool RecordMessages { get; } = recordMessages && !suppress;
 
   public abstract TargetStatus GetStatus();
 
@@ -106,8 +106,7 @@ internal abstract class Target(string id, History history, bool recordMessages) 
       Request = e.IsRequest,
       Raw = e.IsRaw,
 
-      // 拒否の説明は利用側が書くので、受信内容が入っていることがある
-      Error = RecordMessages || e.Kind != TraceKind.Rejected ? WithDeviceMessage(e.Error, e.DeviceMessage, RecordMessages) : null,
+      Error = ErrorOf(e),
       Incomplete = e.IncompleteData is null ? null : RecordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,
       TerminalId = TerminalIdOf(e.Session),
@@ -119,8 +118,22 @@ internal abstract class Target(string id, History history, bool recordMessages) 
   private static string Shorten(string text) => text.Length <= MaxTextLength ? text : text[..MaxTextLength] + "…";
 
   /// <summary>接続直後の処理で機器が拒否した場合の説明は、内容を記録する設定のときだけ加える。</summary>
-  protected static string? WithDeviceMessage(string? error, string? deviceMessage, bool recordMessages)
-      => recordMessages && deviceMessage is not null ? $"{error} 機器の説明: {deviceMessage}" : error;
+  protected string? ErrorOf(TraceEventArgs e)
+  {
+    if (RecordMessages)
+    {
+      return e.DeviceMessage is null ? e.Error : $"{e.Error} 機器の説明: {e.DeviceMessage}";
+    }
+
+    // 受信ヘッダーの値や利用側の説明を含み得る。履歴と現在の状態で同じ説明を使う。
+    return e.Kind switch
+    {
+      TraceKind.Rejected => null,
+      TraceKind.Disconnected when e.Session is not null => null,
+      _ when e.Reason == DenbunFailure.ProtocolViolation => "受信データを解釈できませんでした。",
+      _ => e.Error,
+    };
+  }
 }
 
 internal sealed class ClientTarget : Target
@@ -128,11 +141,11 @@ internal sealed class ClientTarget : Target
   private readonly DenbunClient _client;
   private readonly object _gate = new();
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
-  private bool _failed;
+  private string? _problem;
 
 
   public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
-      : base(id, history, recordMessages && !client.GetOptions().SuppressMessageContent)
+      : base(id, history, recordMessages, client.GetOptions().SuppressMessageContent)
   {
     _client = client;
     client.Traced += OnTraced;
@@ -146,16 +159,16 @@ internal sealed class ClientTarget : Target
   {
     var snapshot = _client.GetSnapshot();
     DateTimeOffset since;
-    bool failed;
+    string? problem;
     lock (_gate)
     {
-      (since, failed) = (_since, _failed);
+      (since, problem) = (_since, _problem);
     }
 
     var state = snapshot.State switch
     {
       ConnectionState.Connected => "connected",
-      ConnectionState.Connecting => failed ? "failing" : "connecting",
+      ConnectionState.Connecting => problem is not null ? "failing" : "connecting",
       _ => "stopped",
     };
     return new TargetStatus
@@ -167,7 +180,7 @@ internal sealed class ClientTarget : Target
       CanSendText = _client.Framing.CanSendText,
       State = state,
       Since = snapshot.ConnectedAt ?? since,
-      Problem = state == "failing" ? WithDeviceMessage(snapshot.LastError, snapshot.LastDeviceMessage, RecordMessages) : null,
+      Problem = state == "failing" ? problem : null,
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
       Queued = snapshot.QueuedOperations,
@@ -188,13 +201,13 @@ internal sealed class ClientTarget : Target
       switch (e.Kind)
       {
         case TraceKind.Connected:
-          _failed = false;
+          _problem = null;
           break;
         case TraceKind.ConnectFailed:
-          _failed = true;
+          _problem = ErrorOf(e);
           break;
         case TraceKind.Disconnected:
-          _failed = e.Reason != DenbunFailure.Stopped;
+          _problem = e.Reason == DenbunFailure.Stopped ? null : ErrorOf(e);
           _since = e.Timestamp;
           break;
       }
@@ -215,7 +228,7 @@ internal sealed class ServerTarget : Target
   private long _connections;
 
   public ServerTarget(string id, DenbunServer server, History history, bool recordMessages)
-      : base(id, history, recordMessages && !server.GetOptions().SuppressMessageContent)
+      : base(id, history, recordMessages, server.GetOptions().SuppressMessageContent)
   {
     Server = server;
     server.Traced += OnTraced;

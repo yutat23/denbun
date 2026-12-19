@@ -178,6 +178,31 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 電文を伏せる場合は不正な分類値も送信結果と履歴と接続状態に出さない()
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    var options = CreateOptions(site.DevicePort);
+    options.SuppressMessageContent = true;
+    options.Classify = frame => (FrameKind)int.Parse(frame.Text[3..]);
+    options.ReconnectInitialDelay = options.ReconnectMaxDelay = TimeSpan.FromSeconds(30);
+    options.ReconnectStrategy = ReconnectStrategy.Fixed;
+    await using var client = new DenbunClient(options);
+    site.UI.Add(client);
+    client.Start();
+    await client.WaitForConnectionAsync();
+    using var http = site.CreateHttp();
+    using var sent = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c1", message = "12345678" });
+    var result = await sent.Content.ReadAsStringAsync();
+    Assert.Contains("unknown", result, StringComparison.Ordinal);
+    Assert.DoesNotContain("12345678", result, StringComparison.Ordinal);
+    using var stream = await Updates.OpenAsync(http);
+    var data = (await stream.ReadAsync()).Data;
+    Assert.Contains("ProtocolViolation", data.GetRawText(), StringComparison.Ordinal);
+    Assert.DoesNotContain("12345678", data.GetRawText(), StringComparison.Ordinal);
+    Assert.DoesNotContain(site.Logs.Messages, m => m.Contains("12345678", StringComparison.Ordinal));
+  }
+
+  [Fact]
   public async Task 本体で電文を伏せた接続先は監視画面から送信しても履歴とログに内容が残らない()
   {
     await using var site = await Site.StartAsync(o => o.AllowSend = true);

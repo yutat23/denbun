@@ -22,7 +22,7 @@ internal static class ConnectionSettings
     Reconnect(o),
     Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout),
     Requests(o.QueueTimeout, o.ResponseTimeout, o.MaxQueuedOperations, o.MaxResponseFrames, o.SendInterval),
-    Messages(o.Framing!, o.Classify is not null, o.LogMessages, o.SuppressMessageContent, recordMessages),
+    Messages(o.Framing!, o.Classify is not null, MessageLevel(o.LogMessages, o.SuppressMessageContent), recordMessages),
   ];
 
   public static SettingGroup[] ForServer(ServerOptions o, bool recordMessages) =>
@@ -38,7 +38,7 @@ internal static class ConnectionSettings
     }),
     Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout),
     Requests(o.QueueTimeout, o.ResponseTimeout, o.MaxQueuedOperations, o.MaxResponseFrames, null),
-    Messages(o.Framing!, o.Classify is not null, o.LogMessages, o.SuppressMessageContent, recordMessages),
+    Messages(o.Framing!, o.Classify is not null, MessageLevel(o.LogMessages, o.SuppressMessageContent), recordMessages),
   ];
 
   public static SettingGroup ForWebUI(WebUIOptions o) => new("監視画面", new()
@@ -102,7 +102,9 @@ internal static class ConnectionSettings
     return new("要求と応答", values);
   }
 
-  private static SettingGroup Messages(Framing framing, bool classify, bool log, bool suppress, bool recordMessages)
+  private static string MessageLevel(bool log, bool suppress) => suppress ? "内容を非表示" : log ? "Information" : "Debug";
+
+  private static SettingGroup Messages(Framing framing, bool classify, string level, bool recordMessages)
   {
     var values = new Dictionary<string, string>
     {
@@ -118,7 +120,7 @@ internal static class ConnectionSettings
     }
 
     values["電文の分類"] = classify ? "あり" : "なし";
-    values["電文ログ"] = suppress ? "内容を非表示" : log ? "Information" : "Debug";
+    values["電文ログ"] = level;
     return new("電文", values);
   }
 

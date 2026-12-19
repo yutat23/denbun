@@ -544,8 +544,7 @@ internal sealed class Connection
 
       // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。
       // Exchange 自体を持ち越すと、通知の続きが来るまで過去の応答を保持してしまう。
-      long? pendingOperationId = null;
-      var pendingCanComplete = false;
+      (long? OperationId, bool CanComplete) pending = default;
       while (true)
       {
         var count = await ReadAsync(buffer).ConfigureAwait(false);
@@ -575,16 +574,16 @@ internal sealed class Connection
         {
           if (frame is not null)
           {
-            var owner = continued && pendingOperationId != exchange?.Operation.Id ? null : exchange;
-            Dispatch(frame, owner, continued ? pendingCanComplete : canComplete);
+            var previous = continued && pending.OperationId != exchange?.Operation.Id;
+            Dispatch(frame, previous ? null : exchange, continued ? pending.CanComplete : canComplete,
+                fromPreviousOperation: previous && pending.OperationId.HasValue);
           }
         }
 
         if (_decoder.Buffered <= count)
         {
           // 残りはすべて今回届いた分。さらに分割された場合も最初の読み取りを基準にする。
-          pendingOperationId = exchange?.Operation.Id;
-          pendingCanComplete = canComplete;
+          pending = (exchange?.Operation.Id, canComplete);
         }
 
         // 一緒に届いた電文をすべて確かめてから、次の操作を始めさせる。
@@ -688,12 +687,19 @@ internal sealed class Connection
   /// <param name="frame">届いた電文。</param>
   /// <param name="exchange">読み取った時点で実行中だった操作。</param>
   /// <param name="canComplete">読み取った時点で、その操作の最後の電文を書き始めていたか。</param>
-  private void Dispatch(Frame frame, Exchange? exchange, bool canComplete)
+  /// <param name="fromPreviousOperation">前の操作中に届き始め、操作が終わってから完成したか。</param>
+  private void Dispatch(Frame frame, Exchange? exchange, bool canComplete, bool fromPreviousOperation = false)
   {
     var kind = _options.Classify is { } classify ? Invoke(classify, frame, nameof(ClientOptions.Classify)) : FrameKind.Response;
     if (kind is not (FrameKind.Response or FrameKind.Notification or FrameKind.Request or FrameKind.Ignore))
     {
       throw new DispatchException($"{nameof(ClientOptions.Classify)} が未知の値を返しました: {kind}");
+    }
+
+    // 分割された余分な応答の出所が分かっている場合だけ、サーバー側でも捨てて次を読む。
+    if (_session is not null && fromPreviousOperation && kind == FrameKind.Response)
+    {
+      kind = FrameKind.Ignore;
     }
 
     var isResponse = kind == FrameKind.Response && exchange is { Operation.ExpectsResponse: true, IsAnswered: false };

@@ -20,6 +20,24 @@ public class SessionRequestTests
   });
 
   [Fact]
+  public async Task 直前の要求中に届き始めた余分な応答を次の要求に使わず本来の応答まで読む()
+  {
+    await using var server = Server();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    var first = session.RequestAsync("?A");
+    Assert.Equal("?A", await link.ReadAsync());
+    await link.WriteAsync("OK\rO");
+    Assert.Equal("OK", (await first).Text);
+    var second = session.RequestAsync("?B");
+    Assert.Equal("?B", await link.ReadAsync());
+    await link.WriteAsync("K\rNG\r");
+    Assert.Equal("NG", (await second).Text);
+  }
+
+  [Fact]
   public async Task 分類を省略したスタブではサーバーからの要求を拒否し_受信と返信は続ける()
   {
     await using var server = new DenbunServer(new ServerOptions

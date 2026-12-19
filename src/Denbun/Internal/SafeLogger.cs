@@ -42,13 +42,7 @@ internal sealed class SafeLogger(ILogger inner, bool suppressMessageContent = fa
         var values = new object?[fields.Count - 1];
         for (var i = 0; i < values.Length; i++)
         {
-          values[i] = fields[i].Key switch
-          {
-            "Name" or "Host" or "Port" or "Id" or "RemoteEndPoint" or "Direction" or "Kind"
-                or "Bytes" or "Failures" or "Attempts" or "Max" or "Type" or "Types" => fields[i].Value,
-            "Reason" when fields[i].Value is DenbunFailure => fields[i].Value,
-            _ => "(非表示)",
-          };
+          values[i] = VisibleValue(fields[i]);
         }
 
         inner.Log(logLevel, eventId, template, values);
@@ -63,4 +57,13 @@ internal sealed class SafeLogger(ILogger inner, bool suppressMessageContent = fa
       // 記録する先がないので、捨てるしかない
     }
   }
+
+  private static object? VisibleValue(KeyValuePair<string, object?> field) => field.Key switch
+  {
+    "Name" or "Host" or "Port" or "Id" or "RemoteEndPoint" or "Direction" or "Kind"
+        or "Bytes" or "Failures" or "Attempts" or "Max" or "Type" or "Types" or "Since"
+        or "Dropped" or "Interval" or "Refused" or "Description" or "Remote" or "Setting" => field.Value,
+    "Reason" when field.Value is DenbunFailure => field.Value,
+    _ => "(非表示)",
+  };
 }

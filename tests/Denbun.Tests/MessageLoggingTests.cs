@@ -39,6 +39,16 @@ public class MessageLoggingTests
   }
 
   [Fact]
+  public void 破棄と接続拒否の件数は残す()
+  {
+    var log = new ListLogger<DenbunServer>();
+    var logger = new SafeLogger(log, suppressMessageContent: true);
+    logger.LogWarning("破棄 {Dropped} 件、拒否 {Refused} 件、電文 {Message}", 13, 24, "SECRET");
+    Assert.Contains("破棄 13 件、拒否 24 件", Assert.Single(log.Entries).Message, StringComparison.Ordinal);
+    AssertHidden(log);
+  }
+
+  [Fact]
   public async Task 未完成の電文も警告の値に含めない()
   {
     using var device = new FakeDevice();
