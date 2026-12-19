@@ -424,18 +424,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
     }
 
     report.AppendLine(ex.ToString());
-    report.AppendLine("模擬機器の出来事:");
-    foreach (var e in session.Device.Events.Skip(events))
-    {
-      report.AppendLine(CultureInfo.InvariantCulture, $"  {e.At.TotalMilliseconds,8:0.0} 接続 {e.Connection} {e.Kind} {e.Number} {e.Text}");
-    }
-
-    report.AppendLine("トレース:");
-    foreach (var t in session.Traces.Skip(traces))
-    {
-      report.AppendLine(CultureInfo.InvariantCulture, $"  {t.Kind} 操作 {t.OperationId} {t.Reason} {t.Delivery} {string.Join(" | ", t.Messages)} {t.Frame?.Text}");
-    }
-
+    report.Append(session.DescribeSince(events, traces));
     return report.ToString();
   }
 }

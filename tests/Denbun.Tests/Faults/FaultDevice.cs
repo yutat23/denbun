@@ -186,8 +186,9 @@ internal enum DeviceEventKind
 /// <summary>
 /// 模擬機器の記録。<see cref="Number"/> は電文番号で、接続の出来事では null。
 /// <see cref="At"/> は模擬機器を作ってからの経過時間で、遅延を確かめるのに使う。
+/// <see cref="Value"/> は、<c>SET</c> と <c>GET</c> の実行の記録で、設定した値と読み取った値。
 /// </summary>
-internal sealed record DeviceEvent(DeviceEventKind Kind, int Connection, int? Number, string Text, TimeSpan At);
+internal sealed record DeviceEvent(DeviceEventKind Kind, int Connection, int? Number, string Text, TimeSpan At, int? Value = null);
 
 /// <summary>
 /// 故障を起こせる模擬機器。送る側と受ける側に共通する誤りを見逃さないよう、DenbunServer を使わずに TCP を直接使う。
@@ -207,6 +208,9 @@ internal sealed class FaultDevice : IAsyncDisposable
   private readonly ConcurrentBag<Task> _accepting = [];
   private readonly Stopwatch _clock = Stopwatch.StartNew();
   private readonly object _gate = new();
+
+  /// <summary>値の変更と読み取りを、その実行の記録と同じ順にそろえる。古い接続と新しい接続の処理が重なっても、記録の順で値を追えるように。</summary>
+  private readonly object _stateGate = new();
   private TcpListener? _listener;
   private int _connections;
   private int _value;
@@ -349,8 +353,8 @@ internal sealed class FaultDevice : IAsyncDisposable
     }
   }
 
-  private void Add(DeviceEventKind kind, int connection, int? number = null, string text = "")
-      => _events.Enqueue(new DeviceEvent(kind, connection, number, text, _clock.Elapsed));
+  private void Add(DeviceEventKind kind, int connection, int? number = null, string text = "", int? value = null)
+      => _events.Enqueue(new DeviceEvent(kind, connection, number, text, _clock.Elapsed, value));
 
   private async Task AcceptAsync(TcpListener listener)
   {
@@ -700,12 +704,22 @@ internal sealed class FaultDevice : IAsyncDisposable
           return $"NG {number}";
         }
 
-        Volatile.Write(ref _value, value);
-        Add(DeviceEventKind.Executed, connection, number, $"SET {value}");
+        lock (_stateGate)
+        {
+          Volatile.Write(ref _value, value);
+          Add(DeviceEventKind.Executed, connection, number, $"SET {value}", value);
+        }
+
         return $"OK {number}";
       case "GET" when words.Length == 2:
-        Add(DeviceEventKind.Executed, connection, number, "GET");
-        return $"VAL {number} {Value}";
+        int current;
+        lock (_stateGate)
+        {
+          current = Volatile.Read(ref _value);
+          Add(DeviceEventKind.Executed, connection, number, "GET", current);
+        }
+
+        return $"VAL {number} {current}";
       case "LIST" when words.Length == 3 && int.TryParse(words[2], out var count):
         Add(DeviceEventKind.Executed, connection, number, "LIST");
         return string.Join("\r", Enumerable.Range(1, count).Select(i => $"ITEM {number} {i}").Append($"END {number}"));

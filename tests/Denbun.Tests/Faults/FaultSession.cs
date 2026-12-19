@@ -387,6 +387,29 @@ internal sealed class FaultSession : IAsyncDisposable
     return outcome;
   }
 
+  /// <summary>
+  /// 失敗したときの記録。<paramref name="events"/> 件目より後の模擬機器の出来事と、<paramref name="traces"/> 件目より後のトレース。
+  /// 記録の位置は、場面の初めに <see cref="FaultDevice.Events"/> と <see cref="Traces"/> の件数で取る。
+  /// </summary>
+  public string DescribeSince(int events, int traces)
+  {
+    var report = new System.Text.StringBuilder();
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
+    report.AppendLine("模擬機器の出来事:");
+    foreach (var e in Device.Events.Skip(events))
+    {
+      report.AppendLine(invariant, $"  {e.At.TotalMilliseconds,8:0.0} 接続 {e.Connection} {e.Kind} {e.Number} {e.Text} {e.Value}");
+    }
+
+    report.AppendLine("トレース:");
+    foreach (var t in Traces.Skip(traces))
+    {
+      report.AppendLine(invariant, $"  {t.Kind} 操作 {t.OperationId}{(t.IsPoll ? "(照会)" : "")} {t.Reason} {t.Delivery}{(t.IsCanceled ? " 取り消し" : "")} 書き込み {t.WrittenMessages} {string.Join(" | ", t.Messages)} {t.Frame?.Text} 受信順 {t.Frame?.Sequence} {t.Error}");
+    }
+
+    return report.ToString();
+  }
+
   // --- 毎回確かめること(docs/fault-tests.ja.md) ---
 
   /// <summary>1. 指定した故障が、指定した番号で 1 回だけ起きた。</summary>
