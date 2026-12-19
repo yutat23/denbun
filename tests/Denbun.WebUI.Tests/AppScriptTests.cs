@@ -10,14 +10,14 @@ public class AppScriptTests
   [Fact]
   public void 下書きは接続先番号で分け_再起動前後で一意に決まるものだけ復元する()
   {
-    var engine = Load("matchTargets", "restoreDrafts", "select", "setTarget");
+    var engine = Load("matchTargets", "prepareDrafts", "dropAmbiguousDrafts", "fillDraft", "select", "setTarget");
     engine.Execute("""
         const a = {id:'c0',kind:'client',name:'A',address:'local'};
         const b = {...a,id:'c1'};
         const c = {...a,id:'c2',name:'C'};
-        const ui = {sendText:{value:'a'},settings:{},faults:{}};
+        const ui = {sendText:{value:'a',focus(){}},restoreDraft:{},settings:{},faults:{}};
         const history = {replaceState(){}}, location = {}, PAGE = 400;
-        const drafts = new Map();
+        const drafts = new Map(), previousDrafts = new Map();
         let selected = 'c0', selectedPeer, selectedSession, runs, following, unseen, limit;
         function hideTip() {}
         function render() {}
@@ -28,12 +28,19 @@ public class AppScriptTests
     Assert.Equal("a", engine.Evaluate("ui.sendText.value").AsString());
     engine.Execute("""
         drafts.set('c2', 'c');
-        setTarget(restoreDrafts([a,b,c], [a,{...c,id:'c1'}]));
+        setTarget(prepareDrafts([a,b,c], [a,{...c,id:'c1'}]));
         """);
     Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
     Assert.Equal("", engine.Evaluate("selected").AsString());
-    Assert.Equal("c", engine.Evaluate("drafts.get('c1')").AsString());
-    Assert.Equal(1, engine.Evaluate("drafts.size").AsNumber());
+    Assert.Equal("c", engine.Evaluate("previousDrafts.get('c1')").AsString());
+    Assert.Equal(1, engine.Evaluate("previousDrafts.size").AsNumber());
+    engine.Execute("select('c1');");
+    Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
+    engine.Execute("dropAmbiguousDrafts([{...c,id:'c1'},c]);");
+    Assert.Equal(0, engine.Evaluate("previousDrafts.size").AsNumber());
+    engine.Execute("previousDrafts.set('c1','復元'); fillDraft(previousDrafts.get(selected));");
+    Assert.Equal("復元", engine.Evaluate("ui.sendText.value").AsString());
+    Assert.Equal(0, engine.Evaluate("previousDrafts.size").AsNumber());
     Assert.Equal(0, engine.Evaluate("matchTargets([a], [a,b]).size").AsNumber());
   }
 
@@ -96,11 +103,15 @@ public class AppScriptTests
   [Fact]
   public void 保存した通信記録で未送信と送信の可能性と非表示の未完電文を区別できる()
   {
-    var engine = Load("exportLines", "deliveryText", "named", "CONTROLS", "CONTROL_NAMES", "pad");
+    var engine = Load("describeEvent", "exportLines", "deliveryText", "named", "CONTROLS", "CONTROL_NAMES", "pad");
     engine.Execute("""
-        const failure = delivery => exportLines({kind:'failed', delivery, error:'切断'})[0];
+        const entry = delivery => ({kind:'failed', delivery, error:'切断'});
+        const failure = delivery => exportLines(entry(delivery))[0];
+        const displayed = delivery => describeEvent(entry(delivery)).join('');
         const disconnect = incomplete => exportLines({kind:'disconnected', incomplete});
         """);
+    Assert.Contains("未送信", engine.Evaluate("displayed('NotSent')").AsString());
+    Assert.Contains("届いた可能性があります", engine.Evaluate("displayed('PossiblySent')").AsString());
     Assert.Contains("未送信", engine.Evaluate("failure('NotSent')").AsString());
     Assert.Contains("届いた可能性があります", engine.Evaluate("failure('PossiblySent')").AsString());
     Assert.Equal(1, engine.Evaluate("disconnect().length").AsNumber());
@@ -286,10 +297,12 @@ public class AppScriptTests
     var engine = Load(
         "nameOf", "OUTCOMES", "isDelivered", "readSendResult", "sendResultText", "sendSummary", "sendTone", "showResult", "sendAll", "sendOne", "canSendTo", "renderSend", "send");
     engine.Execute($$"""
+        const previousDrafts = new Map();
         var sending = false, instance = 'i1', selected = 'c0', sendMode = 'token', following = false;
         var targets = [{ id: 'c0', name: '機器A', connections: 5 }, { id: 'c1', name: '機器B', state: 'connected' }];
         var ui = {
           send: {},
+          restoreDraft: {},
           sendButton: { disabled: false },
           sendResult: { hidden: true, textContent: '', className: '' },
           sendText: { value: 'X\nY\nZ' },

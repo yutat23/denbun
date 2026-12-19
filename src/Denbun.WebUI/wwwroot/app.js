@@ -24,7 +24,7 @@ const ui = Object.fromEntries(
     'show-settings', 'settings', 'settings-target', 'settings-groups',
     'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
-    'send-text', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
+    'send-text', 'restore-draft', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
     .map((id) => [id.replace(/-(.)/g, (_, c) => c.toUpperCase()), $(id)]));
 
 let title = '';
@@ -43,6 +43,7 @@ let limit = PAGE;
 let rowCount = 0;
 let runs = new WeakMap(); // 定期照会 → それを含むまとまり。表示の条件を変えると作り直す
 const drafts = new Map(); // 接続先 → 書きかけの電文
+const previousDrafts = new Map(); // 前回起動時の下書き。送信欄に自動では入れない。
 let following = true;
 let unseen = 0;
 const nodes = new Map();
@@ -360,7 +361,7 @@ function opCells(item) {
 
 function describeEvent(entry) {
   if (entry.kind === 'requestFinished') return [requestResult(entry), ' ', formatElapsed(entry.ms)];
-  if (entry.kind === 'failed') return [entry.error ?? failureOf(entry)];
+  if (entry.kind === 'failed') return [[entry.error ?? failureOf(entry), deliveryText(entry)].filter(Boolean).join(' ・ ')];
   const who = entry.remote ? `${entry.remote} ` : '';
   if (entry.kind === 'connected') return [entry.remote ? `${who}から接続されました` : '接続しました'];
   if (entry.kind === 'connectFailed') return [`接続できません。${entry.error ?? ''}`];
@@ -423,7 +424,7 @@ function buildDetail(row) {
   if (message !== null && canSendTo(row.target)) {
     content.push(h('button', {
       type: 'button', class: 'quiet',
-      onclick: () => { select(row.target); ui.sendText.value = message; ui.sendText.focus(); },
+      onclick: () => { select(row.target); fillDraft(message); },
     }, '送信欄に入れる'));
   }
   return content;
@@ -974,6 +975,7 @@ function renderSend() {
   ui.sendButton.disabled = sending || !targets.some((t) => t.id === selected && t.state === 'connected');
   ui.send.hidden = !canSendTo(selected);
   ui.sendToken.hidden = sendMode !== 'token';
+  ui.restoreDraft.hidden = !previousDrafts.has(selected) || !!ui.sendText.value;
   if (!ui.send.hidden) ui.sendButton.textContent = `${nameOf(selected)} へ送信`;
 }
 
@@ -1246,22 +1248,41 @@ function matchTargets(before, after) {
   return matches;
 }
 
-function restoreDrafts(before, after) {
+function prepareDrafts(before, after) {
   const matches = matchTargets(before, after);
-  if (selected) drafts.set(selected, ui.sendText.value);
-  const saved = new Map(drafts);
+  if (selected && ui.sendText.value) drafts.set(selected, ui.sendText.value);
+  else drafts.delete(selected);
+  const saved = new Map([...previousDrafts, ...drafts]);
   drafts.clear();
+  previousDrafts.clear();
   for (const [oldId, id] of matches) {
-    if (saved.has(oldId)) drafts.set(id, saved.get(oldId));
+    if (saved.get(oldId)) previousDrafts.set(id, saved.get(oldId));
   }
   return matches.get(selected) ?? '';
+}
+
+function dropAmbiguousDrafts(list) {
+  // 起動後に同じ名前・アドレスの接続先が追加されることもある。
+  if (!previousDrafts.size) return;
+  const unique = matchTargets(list, list);
+  for (const id of previousDrafts.keys()) {
+    if (!unique.has(id)) previousDrafts.delete(id);
+  }
+}
+
+function fillDraft(message) {
+  ui.sendText.value = message;
+  previousDrafts.delete(selected);
+  ui.restoreDraft.hidden = true;
+  ui.sendText.focus();
 }
 
 function select(id) {
   if (ui.settings.open) ui.settings.close();
   if (ui.faults.open) ui.faults.close();
   // 同じ名前・アドレスの機器があっても、同じ起動中は必ず接続先の番号で分ける。
-  if (selected) drafts.set(selected, ui.sendText.value);
+  if (selected && ui.sendText.value) drafts.set(selected, ui.sendText.value);
+  else drafts.delete(selected);
   setTarget(id);
   render();
 }
@@ -1337,10 +1358,11 @@ function connect() {
     if (update.removed) removeEntries(update.removed);
     for (const entry of update.entries ?? []) addEntry(entry);
     if (restarted) {
-      setTarget(restoreDrafts(previous, targets));
+      setTarget(prepareDrafts(previous, targets));
     } else if (selected && !targets.some((t) => t.id === selected)) {
       setTarget('');
     }
+    if (!restarted && update.targets) dropAmbiguousDrafts(targets);
     if (!following && !update.reset) unseen += (update.entries ?? []).filter((e) => (!selected || e.target === selected) && matchesPeer(e, selectedPeer, selectedSession) && !e.poll && e.kind !== 'completed').length;
     renderOffline();
     render();
@@ -1384,6 +1406,13 @@ ui.faultDisconnect.addEventListener('click', () => controlEmulator('disconnect')
 ui.showSettings.addEventListener('click', showSettings);
 ui.traceSave.addEventListener('click', () => saveEntries(traceEntries(traceId), traceId));
 ui.send.addEventListener('submit', send);
+ui.restoreDraft.addEventListener('click', () => {
+  if (previousDrafts.has(selected) && !ui.sendText.value) fillDraft(previousDrafts.get(selected));
+});
+ui.sendText.addEventListener('input', () => {
+  previousDrafts.delete(selected);
+  ui.restoreDraft.hidden = true;
+});
 ui.sendText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); ui.send.requestSubmit(); } });
 addEventListener('hashchange', () => select(decodeURIComponent(location.hash.slice(1))));
 setInterval(() => { if (lastMessageAt !== null && !isOffline()) { renderTargets(); renderHead(); } }, 1000);
