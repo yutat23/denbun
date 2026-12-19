@@ -427,7 +427,7 @@ internal sealed class FaultSession : IAsyncDisposable
     report.AppendLine("トレース:");
     foreach (var t in Traces.Skip(traces))
     {
-      report.AppendLine(invariant, $"  {t.Kind} 操作 {t.OperationId}{(t.IsPoll ? "(照会)" : "")} {t.Reason} {t.Delivery}{(t.IsCanceled ? " 取り消し" : "")} 書き込み {t.WrittenMessages} {string.Join(" | ", t.Messages)} {t.Frame?.Text} 受信順 {t.Frame?.Sequence} {t.Error}");
+      report.AppendLine(invariant, $"  {t.Kind} 操作 {t.OperationId}{(t.IsPoll ? "(照会)" : "")} {t.Reason} {t.Delivery}{(t.IsCanceled ? " 取り消し" : "")} 書き込み {t.WrittenMessages}{(t.Elapsed is { } elapsed ? $" 経過 {elapsed.TotalMilliseconds:0.0000}ms" : "")} {string.Join(" | ", t.Messages)} {t.Frame?.Text} 受信順 {t.Frame?.Sequence} {t.Error}");
     }
 
     return report.ToString();
