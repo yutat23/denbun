@@ -30,3 +30,24 @@ internal sealed class FaultSteps(FaultSession session, string condition, Func<st
     }
   }
 }
+
+/// <summary>繰り返しの試験の場面の順序。</summary>
+internal static class SceneOrder
+{
+  /// <summary>
+  /// 先頭の <paramref name="fixedPrefix"/> 件を残し、残りを Fisher–Yates で入れ替えた写しを返す。元の配列は変えない。
+  /// 同じ種なら同じ順になる。ただし場面を足すと順は変わるので、失敗したときは種だけでなく順そのものを記録に残す。
+  /// </summary>
+  public static T[] Shuffled<T>(T[] source, int seed, int fixedPrefix = 0)
+  {
+    var random = new Random(seed);
+    var order = source.ToArray();
+    for (var i = order.Length - 1; i > fixedPrefix; i--)
+    {
+      var j = random.Next(fixedPrefix, i + 1);
+      (order[i], order[j]) = (order[j], order[i]);
+    }
+
+    return order;
+  }
+}

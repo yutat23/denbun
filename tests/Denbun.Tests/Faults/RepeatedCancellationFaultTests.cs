@@ -40,7 +40,32 @@ public class RepeatedCancellationFaultTests
   [InlineData(false, true)]
   [InlineData(true, false)]
   [InlineData(true, true)]
-  public async Task 送った後にキャンセルした操作の後ろに操作と照会を並べても_実際の結果を記録し_後の操作と照会を正しく続ける(bool lengthFramed, bool failPending)
+  public Task 送った後にキャンセルした操作の後ろに操作と照会を並べても_実際の結果を記録し_後の操作と照会を正しく続ける(bool lengthFramed, bool failPending)
+      => RunAsync(lengthFramed, failPending, CasesFor(lengthFramed), "決まった順");
+
+  /// <summary>
+  /// 場面の順序を、乱数の種で入れ替えて流す。どの場面でも A か B の少なくとも一方を実行するので、照会の期待値は前の場面に依存しない。
+  /// 同じ種では、<see cref="ClientOptions.FailPendingOnDisconnect"/> の両方で同じ順にする。
+  /// </summary>
+  [Theory]
+  [InlineData(false, false, 17)]
+  [InlineData(false, true, 17)]
+  [InlineData(false, false, 593)]
+  [InlineData(false, true, 593)]
+  [InlineData(true, false, 17)]
+  [InlineData(true, true, 17)]
+  [InlineData(true, false, 593)]
+  [InlineData(true, true, 593)]
+  public Task 場面の順序を入れ替えても_キャンセルした操作の実際の結果を記録し_後の操作と照会を正しく続ける(bool lengthFramed, bool failPending, int seed)
+  {
+    var cases = CasesFor(lengthFramed);
+    var order = SceneOrder.Shuffled(cases, seed);
+    Assert.Equal(cases.Select(c => c.Fault).Order(), order.Select(c => c.Fault).Order());
+    Assert.NotEqual(cases, order);
+    return RunAsync(lengthFramed, failPending, order, $"乱数の種 {seed}");
+  }
+
+  private static async Task RunAsync(bool lengthFramed, bool failPending, Case[] cases, string order)
   {
     await using var session = new FaultSession(options =>
     {
@@ -48,7 +73,9 @@ public class RepeatedCancellationFaultTests
       options.FailPendingOnDisconnect = failPending;
     }, lengthFramed: lengthFramed);
     session.CollectNotifications();
-    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}");
+    var steps = new FaultSteps(
+        session,
+        $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}、{order}\n場面の順: {string.Join(", ", cases.Select(c => c.Fault))}");
     var polled = session.Next();
     var sets = new List<(int Number, int Value, bool Executed)>();
     var expectedPolls = new List<int?> { 0 };
@@ -61,7 +88,6 @@ public class RepeatedCancellationFaultTests
       Assert.Equal(0, Assert.Single(session.PollEvents).Value);
     });
 
-    var cases = CasesFor(lengthFramed);
     for (var i = 0; i < cases.Length; i++)
     {
       var c = cases[i];
@@ -138,6 +164,9 @@ public class RepeatedCancellationFaultTests
         var connectionA = session.Device.ConnectionOf(a)!.Value;
         var lastPoll = session.Device.Of(DeviceEventKind.Received, polled)[^1];
         var sentB = !c.Reconnects || !failPending;
+
+        // A も B も実行しない場面を足すなら、照会の期待値に前の場面の値を引き継ぐ必要がある
+        Assert.True(sentB || c.Executed, "A も B も実行しない場面では、前の場面の値を引き継ぐ必要がある");
         if (c.Reconnects)
         {
           // 古い接続に向けて並んでいた照会は、送らずに取り下げられた。次の照会は新しい接続で送る

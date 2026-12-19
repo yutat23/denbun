@@ -76,7 +76,7 @@ public class RepeatedFaultTests
   public async Task 場面の順序を入れ替えても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool lengthFramed, bool failPending, int seed)
   {
     var scenes = ScenesFor(lengthFramed);
-    var order = Shuffled(scenes, seed);
+    var order = SceneOrder.Shuffled(scenes, seed, fixedPrefix: 1);
     Assert.Equal(scenes.OrderBy(s => s.Value), order.OrderBy(s => s.Value));
     Assert.NotEqual(scenes, order);
 
@@ -92,19 +92,6 @@ public class RepeatedFaultTests
       },
       lengthFramed: lengthFramed);
 
-  /// <summary>最初の場面を残し、残りを Fisher–Yates で入れ替えた写しを返す。</summary>
-  private static Scene[] Shuffled(Scene[] scenes, int seed)
-  {
-    var random = new Random(seed);
-    var order = scenes.ToArray();
-    for (var i = order.Length - 1; i > 1; i--)
-    {
-      var j = 1 + random.Next(i);
-      (order[i], order[j]) = (order[j], order[i]);
-    }
-
-    return order;
-  }
 }
 
 /// <summary>次の照会を、故障の場面と同じ接続で送るか、新しい接続で送るか。</summary>
