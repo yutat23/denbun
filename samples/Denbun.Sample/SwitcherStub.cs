@@ -6,15 +6,26 @@ using Microsoft.Extensions.Logging;
 namespace Sample;
 
 /// <summary>切替器のふりをするサーバー。実機がなくても動作を確かめられる。</summary>
-internal sealed class SwitcherStub(IConfiguration configuration, ILogger<DenbunServer> logger) : IHostedService, IDisposable
+internal sealed class SwitcherStub : IHostedService, IDisposable
 {
-  private readonly DenbunServer _server = new(
-      ServerOptions.FromConfiguration(configuration.GetSection("Denbun:Servers:switcher-stub")), logger);
+  private readonly DenbunServer _server;
+  private volatile bool _loseNextSwitchResponse;
+
+  public SwitcherStub(IConfiguration configuration, ILogger<DenbunServer> logger)
+      : this(ServerOptions.FromConfiguration(configuration.GetSection("Denbun:Servers:switcher-stub")), logger)
+  {
+  }
+
+  internal SwitcherStub(ServerOptions options, ILogger<DenbunServer> logger) => _server = new(options, logger);
 
   private readonly int[] _routing = [1, 2, 3, 4];
 
   /// <summary>次の切替を実行した後、その応答だけが失われる故障を再現する。</summary>
-  public bool LoseNextSwitchResponse { get; set; }
+  public bool LoseNextSwitchResponse
+  {
+    get => _loseNextSwitchResponse;
+    set => _loseNextSwitchResponse = value;
+  }
 
   public int Port => _server.Port;
 

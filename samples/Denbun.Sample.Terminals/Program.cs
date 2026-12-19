@@ -4,42 +4,58 @@ using Denbun;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Sample;
 
-if (args is not (["server" or "A" or "B"] or ["server" or "A" or "B", _]))
+var mode = args.FirstOrDefault();
+var port = mode == "device" ? 15202 : 15201;
+var devicePort = 15202;
+var minPort = mode is "A" or "B" ? 1 : 0; // 待ち受けは 0 で空きポートを選べる。
+if (mode is not ("server" or "controller" or "device" or "A" or "B")
+    || args.Length > (mode == "controller" ? 3 : 2)
+    || args.Length >= 2 && (!int.TryParse(args[1], out port) || port < minPort || port > 65535)
+    || args.Length == 3 && (!int.TryParse(args[2], out devicePort) || devicePort is < 1 or > 65535))
 {
-  Console.WriteLine("server、A、B のいずれかと、必要ならポート番号を指定してください。");
+  Console.WriteLine("server [port] / controller [port] [devicePort] / device [devicePort] / A [port] / B [port]");
   return;
 }
 
-var port = args.Length == 2 ? int.Parse(args[1]) : 15201;
-var framing = Framing.Delimited(Encoding.ASCII, "\r");
 var builder = Host.CreateApplicationBuilder();
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
-if (args[0] == "server")
+if (mode == "device")
 {
-  builder.Services.AddSingleton(_ => CreateServer(port, framing));
+  builder.Services.AddSingleton(services => new SwitcherStub(new ServerOptions
+  {
+    Address = IPAddress.Loopback,
+    Port = port,
+    MaxConnections = 1,
+    ReceiveIdleTimeout = TimeSpan.FromSeconds(10),
+    Framing = Framing.Delimited(Encoding.ASCII, "#", ["\r"]),
+  }, services.GetRequiredService<ILogger<DenbunServer>>()));
+  builder.Services.AddHostedService(services => services.GetRequiredService<SwitcherStub>());
+}
+else if (mode is "controller" or "server")
+{
+  if (mode == "controller")
+  {
+    builder.Services.AddDenbun(d => d.AddClient("switcher", SwitchController.Device(devicePort)));
+    builder.Services.AddSingleton(_ => new DenbunServer(TerminalProtocol.Server(port)));
+    // 先に切替器の監視と端末の要求処理を登録してから、待ち受けを始める。
+    builder.Services.AddHostedService(services => new SwitchController(
+        services.GetRequiredService<DenbunServer>(),
+        services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher")));
+  }
+  else
+  {
+    builder.Services.AddSingleton(_ => CreateStandaloneServer(port));
+  }
+
   builder.Services.AddHostedService<ServerLifetime>();
 }
 else
 {
-  var id = args[0];
-  builder.Services.AddDenbun(d => d.AddClient(id, new ClientOptions
-  {
-    Host = "127.0.0.1",
-    Port = port,
-    Framing = framing,
-    InitializeAsync = async (session, token) =>
-    {
-      await session.SendAsync($"HELLO {id}", token);
-      if ((await session.ReceiveAsync(token)).Text != "READY")
-      {
-        throw new DeviceException("登録できませんでした。");
-      }
-
-      session.CompleteHandshake();
-    },
-    Classify = Classify,
-  }).OnRequest((_, frame, _) => Task.FromResult(frame.Text == "?ID" ? Reply.Text($"ID {id}") : Reply.None))
+  var id = mode;
+  builder.Services.AddDenbun(d => d.AddClient(id, TerminalProtocol.Terminal(id, port))
+    .OnRequest((_, frame, _) => Task.FromResult(frame.Text == "?ID" ? Reply.Text($"ID {id}") : Reply.None))
     .OnNotification((_, frame, _) =>
     {
       Console.WriteLine($"通知 {frame.Text}");
@@ -59,8 +75,11 @@ var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().Appl
 try
 {
   var server = host.Services.GetService<DenbunServer>();
-  var client = host.Services.GetService<IDenbunClientRegistry>()?.GetRequired(args[0]);
-  Console.WriteLine(server is null ? $"端末 {args[0]} / 1～9、quit" : $"ポート {server.Port} / A、B、quit");
+  var stub = host.Services.GetService<SwitcherStub>();
+  var client = mode is "A" or "B" ? host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired(mode) : null;
+  Console.WriteLine(stub is not null ? $"切替器 ポート {stub.Port} / lose、quit"
+      : server is not null ? $"ポート {server.Port} / A、B、quit"
+      : $"端末 {mode} / 1～9、quit");
   while (await Task.Run(Console.ReadLine).WaitAsync(stopping) is { } line && line != "quit")
   {
     if (string.IsNullOrWhiteSpace(line))
@@ -70,15 +89,35 @@ try
 
     try
     {
-      if (server is not null)
+      if (stub is not null)
+      {
+        if (line == "lose")
+        {
+          stub.LoseNextSwitchResponse = true;
+          Console.WriteLine("次の切替は実行し、応答だけを返しません。");
+        }
+      }
+      else if (server is not null)
       {
         var session = server.FindSession(line);
         Console.WriteLine(session is null ? "未接続" : (await session.RequestAsync("?ID", stopping)).Text);
       }
       else if (line is [>= '1' and <= '9'])
       {
-        var result = await client!.RequestAsync(Request.Create($"?SET {line}").Parse(r =>
-            r.Last.Text == "OK" ? "切替完了" : throw new FormatException()), stopping);
+        if (!client!.IsConnected)
+        {
+          Console.WriteLine("サーバー未接続のため送信しません。");
+          continue;
+        }
+
+        var result = await client.RequestAsync(Request.Create($"?SET {line}").Parse(r => r.Last.Text switch
+        {
+          "OK" => "切替完了",
+          "OFFLINE" => "切替器と通信できず、切替は未送信です。",
+          "REJECTED" => "切替器が操作を拒否しました。",
+          "UNKNOWN" => "切替結果は不明です。再送せず、復旧後の通知を確認してください。",
+          _ => throw new FormatException(),
+        }), stopping);
         Console.WriteLine(result);
       }
     }
@@ -96,26 +135,10 @@ finally
   await host.StopAsync();
 }
 
-static FrameKind Classify(Frame frame) => frame.Text switch
+// 切替器を使わない 2 階層の例。
+static DenbunServer CreateStandaloneServer(int port)
 {
-  ['?', ..] => FrameKind.Request,
-  ['!', ..] => FrameKind.Notification,
-  _ => FrameKind.Response,
-};
-
-static DenbunServer CreateServer(int port, Framing framing)
-{
-  var server = new DenbunServer(new ServerOptions
-  {
-    Address = IPAddress.Loopback,
-    Port = port,
-    Framing = framing,
-    Classify = Classify,
-    // サンプル用の端末名の確認。認証は行わない。
-    RegisterAsync = (frame, _) => Task.FromResult(frame.Text is "HELLO A" or "HELLO B"
-        ? new TerminalRegistration(frame.Text[6..], Reply.Text("READY"))
-        : null),
-  });
+  var server = new DenbunServer(TerminalProtocol.Server(port));
   var input = 1;
   var switching = new SemaphoreSlim(1, 1);
   server.Handle(async (session, frame, token) =>
@@ -125,14 +148,12 @@ static DenbunServer CreateServer(int port, Framing framing)
       return Reply.Text($"INPUT {Volatile.Read(ref input)}");
     }
 
-    if (frame.Text is not ['?', 'S', 'E', 'T', ' ', >= '1' and <= '9'])
+    if (!TerminalProtocol.IsSwitch(frame))
     {
       return Reply.None;
     }
 
-    // 端末は切替の結果を待っている。その同じ接続で端末に照会する。
-    var id = await session.RequestAsync(Request.Create("?ID").Parse(r =>
-        r.Last.Text == $"ID {session.TerminalId}" ? session.TerminalId : throw new FormatException()), token);
+    var id = await TerminalProtocol.CheckIdAsync(session, token);
     await switching.WaitAsync(token);
     try
     {
