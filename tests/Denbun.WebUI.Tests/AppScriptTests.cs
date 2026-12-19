@@ -177,11 +177,15 @@ public class AppScriptTests
         const timeout = {kind:'failed', outcome:'unknown', error:'Raw diagnostic', reason:'ResponseTimeout', responseTimeoutMs:450};
         const raw = {kind:'received', text:'機器{0}$&'};
         """);
-    Assert.Contains("0.45秒", engine.Evaluate("sendResultText(timeout)").AsString());
+    Assert.Contains("0.45秒以内に応答がそろいませんでした", engine.Evaluate("sendResultText(timeout)").AsString());
+    Assert.Equal("タイムアウト", engine.Evaluate("errorText({reason:'ResponseTimeout'})").AsString());
+    engine.Execute("const full = {kind:'failed', reason:'QueueFull', error:'Queue capacity 10'};");
+    Assert.Contains("待ちが多すぎる", engine.Evaluate("sendResultText(full)").AsString());
+    Assert.Contains("待ちが多すぎる (Queue capacity 10)", engine.Evaluate("exportLines(full)[0]").AsString());
     Assert.Contains("合言葉", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
     Assert.Contains("失敗", engine.Evaluate("exportLines(timeout)[0]").AsString());
     engine.Execute("locale = 'en';");
-    Assert.Contains("0.45 s", engine.Evaluate("sendResultText(timeout)").AsString());
+    Assert.Contains("Response timed out after 0.45 s", engine.Evaluate("sendResultText(timeout)").AsString());
     Assert.Contains("passphrase", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
     Assert.Contains("Failed", engine.Evaluate("exportLines(timeout)[0]").AsString());
     Assert.Contains("機器{0}$&", engine.Evaluate("exportLines(raw)[0]").AsString());
@@ -197,11 +201,16 @@ public class AppScriptTests
           String(ja.match(/\{\d+\}/g)?.sort()) === String(en.match(/\{\d+\}/g)?.sort()))
         """).AsBoolean());
     var html = File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "index.html"));
-    foreach (Match match in Regex.Matches(Source.Value + html, """(?:msg\('|data-i18n[-a-z]*=")(\w+)"""))
+    foreach (Match match in Regex.Matches(Source.Value + Messages.Value + html, """(?:msg\('|data-i18n[-a-z]*=")(\w+)"""))
     {
-      Assert.True(engine.Evaluate($"Object.hasOwn(messages, '{match.Groups[1].Value}')").AsBoolean(), match.Value);
+      AssertMessageKey(match.Groups[1].Value);
     }
   }
+
+  private static readonly Lazy<HashSet<string>> MessageKeys = new(() =>
+      Load().Evaluate("Object.keys(messages).join(' ')").AsString().Split(' ').ToHashSet(StringComparer.Ordinal));
+
+  internal static void AssertMessageKey(string key) => Assert.Contains(key, MessageKeys.Value);
 
   private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "app.js")));
 
@@ -279,7 +288,7 @@ public class AppScriptTests
   [Fact]
   public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
   {
-    var engine = Load("REASONS", "POLL_STATES", "pollState", "pollFailure", "pollInterval");
+    var engine = Load("POLL_STATES", "pollState", "pollFailure", "pollInterval");
     engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'};");
     Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastSuccessConnection:1}, {state:'connected', since:500, connections:2}).label").AsString());
     Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastFailureConnection:1,consecutiveFailures:1}, {state:'connected', since:500, connections:2}).label").AsString());
@@ -292,7 +301,7 @@ public class AppScriptTests
     Assert.Equal("失敗", engine.Evaluate("pollState({...p, consecutiveFailures: 2}, {state:'connected', since:500}).label").AsString());
     Assert.Equal("一時停止", engine.Evaluate("pollState({...p, isPaused: true}, {state:'connected', since:500}).label").AsString());
     Assert.Equal("結果処理の失敗", engine.Evaluate("pollFailure(p)").AsString());
-    Assert.Equal("応答なし", engine.Evaluate("pollFailure({lastFailureReason: 'ResponseTimeout'})").AsString());
+    Assert.Equal("タイムアウト", engine.Evaluate("pollFailure({lastFailureReason: 'ResponseTimeout'})").AsString());
     Assert.Equal("250 ms,1.5秒,1分", engine.Evaluate("[250,1500,60000].map(pollInterval).join(',')").AsString());
   }
 

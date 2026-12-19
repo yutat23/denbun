@@ -26,6 +26,8 @@ internal sealed record TargetStatus
   /// <summary>つながっていない理由。</summary>
   public string? Problem { get; init; }
 
+  public string? Reason { get; init; }
+
   public double? ResponseTimeoutMs { get; init; }
 
   public long Sent { get; init; }
@@ -64,6 +66,7 @@ internal sealed record SessionStatus(
 /// <summary>監視する接続先。出来事を記録し、今の状態を返す。</summary>
 internal abstract class Target(string id, History history, bool recordMessages, bool suppress) : IDisposable
 {
+  internal const string HiddenProtocolError = "Could not parse the received data.";
   private const int MaxTextLength = 2000;
   private const int MaxHexBytes = 512;
 
@@ -144,7 +147,7 @@ internal abstract class Target(string id, History history, bool recordMessages, 
     {
       TraceKind.Rejected => null,
       TraceKind.Disconnected when e.Session is not null => null,
-      _ when e.Reason == DenbunFailure.ProtocolViolation => "Could not parse the received data.",
+      _ when e.Reason == DenbunFailure.ProtocolViolation => HiddenProtocolError,
       _ => e.Error,
     };
   }
@@ -155,8 +158,9 @@ internal sealed class ClientTarget : Target
   private readonly DenbunClient _client;
   private readonly object _gate = new();
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
-  private string? _problem;
-  private double? _responseTimeoutMs;
+  private ProblemDetails? _problem;
+
+  private sealed record ProblemDetails(string Message, string? Reason, double? ResponseTimeoutMs);
 
   public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
       : base(id, history, recordMessages, client.GetOptions().SuppressMessageContent)
@@ -173,11 +177,10 @@ internal sealed class ClientTarget : Target
   {
     var snapshot = _client.GetSnapshot();
     DateTimeOffset since;
-    string? problem;
-    double? responseTimeoutMs;
+    ProblemDetails? problem;
     lock (_gate)
     {
-      (since, problem, responseTimeoutMs) = (_since, _problem, _responseTimeoutMs);
+      (since, problem) = (_since, _problem);
     }
 
     var state = snapshot.State switch
@@ -187,6 +190,11 @@ internal sealed class ClientTarget : Target
       ConnectionState.Stopped when snapshot.StoppedByReconnectPolicy => "reconnectStopped",
       _ => "stopped",
     };
+    if (state is not ("failing" or "reconnectStopped"))
+    {
+      problem = null;
+    }
+
     return new TargetStatus
     {
       Id = Id,
@@ -196,8 +204,9 @@ internal sealed class ClientTarget : Target
       CanSendText = _client.Framing.CanSendText,
       State = state,
       Since = snapshot.ConnectedAt ?? since,
-      Problem = state is "failing" or "reconnectStopped" ? problem : null,
-      ResponseTimeoutMs = state is "failing" or "reconnectStopped" ? responseTimeoutMs : null,
+      Problem = problem?.Message,
+      Reason = problem?.Reason,
+      ResponseTimeoutMs = problem?.ResponseTimeoutMs,
       Pending = PendingOf(snapshot.Pending, _client.Framing),
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
@@ -221,16 +230,17 @@ internal sealed class ClientTarget : Target
       {
         case TraceKind.Connected:
           _problem = null;
-          _responseTimeoutMs = null;
           break;
         case TraceKind.ConnectFailed:
-          _problem = ErrorOf(e);
-          _responseTimeoutMs = e.ResponseTimeout?.TotalMilliseconds;
-          break;
         case TraceKind.Disconnected:
-          _problem = e.Reason == DenbunFailure.Stopped ? null : ErrorOf(e);
-          _responseTimeoutMs = e.ResponseTimeout?.TotalMilliseconds;
-          _since = e.Timestamp;
+          _problem = e.Reason != DenbunFailure.Stopped && ErrorOf(e) is { } error
+              ? new(error, e.Reason?.ToString(), e.ResponseTimeout?.TotalMilliseconds)
+              : null;
+          if (e.Kind == TraceKind.Disconnected)
+          {
+            _since = e.Timestamp;
+          }
+
           break;
       }
     }

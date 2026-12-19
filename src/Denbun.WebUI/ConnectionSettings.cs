@@ -52,9 +52,12 @@ internal static class ConnectionSettings
   {
     ["settingRecordMessages"] = o.RecordMessages ? new("settingEnabled") : new("settingDisabled"),
     ["settingCapacity"] = SettingValue.Number("settingItems", o.HistoryCapacity),
-    ["settingAllowSend"] = !o.AllowSend ? new("settingDisabled") : o.SendToken is null ? new("settingEnabled") : new("settingWithToken"),
-    ["controls"] = !o.AllowEmulatorControl ? new("settingDisabled") : o.SendToken is null ? new("settingEnabled") : new("settingWithToken"),
+    ["settingAllowSend"] = Permission(o.AllowSend, o.SendToken),
+    ["controls"] = Permission(o.AllowEmulatorControl, o.SendToken),
   });
+
+  private static SettingValue Permission(bool enabled, string? token)
+      => !enabled ? new("settingDisabled") : token is null ? new("settingEnabled") : new("settingWithToken");
 
   private static SettingGroup Reconnect(ClientOptions o)
   {

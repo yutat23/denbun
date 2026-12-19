@@ -348,10 +348,11 @@ internal static class Endpoints
     {
       // 電文の誤りと通信の失敗は、画面の操作としては正常な結果
       outcome = ex is DenbunException { Delivery: DeliveryState.PossiblySent } ? SendOutcome.Unknown : SendOutcome.NotSent;
-      reason = (ex as DenbunException)?.Reason.ToString();
-      responseTimeoutMs = (ex as DenbunException)?.ResponseTimeout?.TotalMilliseconds;
+      var failure = ex as DenbunException;
+      reason = failure?.Reason.ToString();
+      responseTimeoutMs = failure?.ResponseTimeout?.TotalMilliseconds;
       error = record ? ex.Message : DescribeWithoutContent(ex);
-      logged = record || ex is not DenbunException denbun ? error : denbun.Reason.ToString();
+      logged = record ? error : reason ?? error;
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
     {
@@ -392,7 +393,7 @@ internal static class Endpoints
   /// </summary>
   private static string DescribeWithoutContent(Exception exception) => exception switch
   {
-    DenbunException { Reason: DenbunFailure.ProtocolViolation } => "Could not parse the received data.",
+    DenbunException { Reason: DenbunFailure.ProtocolViolation } => Target.HiddenProtocolError,
     DenbunException => exception.Message,
     EncoderFallbackException => "The encoding cannot represent a character. The character is hidden because message recording is off.",
     _ => "Could not build the message. Check the encoding and terminators. Details are hidden because message recording is off.",

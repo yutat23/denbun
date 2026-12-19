@@ -3,15 +3,6 @@
 const PAGE = 400; // 一度に表示する行数
 const MAX_BARS = 80;
 
-const REASONS = {
-  get Stopped() { return msg('stopped'); },
-  get NotConnected() { return msg('notConnected'); },
-  get QueueTimeout() { return msg('queueTimeout'); },
-  get QueueFull() { return msg('queueFull'); },
-  get ResponseTimeout() { return msg('noResponse'); },
-  get ConnectionLost() { return msg('connectionLost'); },
-  get ProtocolViolation() { return msg('protocolViolation'); },
-};
 const STATES = {
   get connected() { return msg('connected'); },
   get connecting() { return msg('connecting'); },
@@ -794,7 +785,7 @@ function renderHead() {
   const failing = (target ? [target] : targets).filter(needsAttention);
   ui.problem.hidden = !failing.length;
   if (!ui.problem.hidden) {
-    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, t.problem, t.responseTimeoutMs])), () => failing.map((t) =>
+    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, t.problem, t.reason, t.responseTimeoutMs])), () => failing.map((t) =>
       h('span', { class: 'line' }, h('span', { class: 'arrow fail' }, '✕'),
         `${target ? '' : `${t.name}: `}${problemText(t)}`)));
   }

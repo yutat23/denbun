@@ -6,7 +6,7 @@ const messages = {
   notConnected: { ja: '未接続', en: 'Not connected' },
   queueTimeout: { ja: '順番待ちのまま期限切れ', en: 'Timed out in queue' },
   queueFull: { ja: '待ちが多すぎる', en: 'Queue full' },
-  noResponse: { ja: '応答なし', en: 'No response' },
+  timedOut: { ja: 'タイムアウト', en: 'Timed out' },
   connectionLost: { ja: '接続が切れた', en: 'Connection lost' },
   protocolViolation: { ja: '解釈できない受信データ', en: 'Invalid incoming data' },
   connected: { ja: '接続中', en: 'Connected' },
@@ -354,7 +354,7 @@ const messages = {
   language: { ja: '表示言語', en: 'Display language' },
   automatic: { ja: '自動', en: 'Auto' },
   period: { ja: '。', en: '.' },
-  responseTimedOut: { ja: '{0}秒以内に応答がありませんでした。', en: 'No response within {0} s.' },
+  responseTimedOut: { ja: '{0}秒以内に応答がそろいませんでした。', en: 'Response timed out after {0} s.' },
   queuedSends: { ja: '送信待ち {0} 件', en: 'Queued: {0}' },
 };
 
@@ -374,8 +374,21 @@ function addressOf(target) {
   return target.kind === 'server' ? msg('port', target.address) : target.address;
 }
 
+const REASONS = {
+  get Stopped() { return msg('stopped'); },
+  get NotConnected() { return msg('notConnected'); },
+  get QueueTimeout() { return msg('queueTimeout'); },
+  get QueueFull() { return msg('queueFull'); },
+  get ResponseTimeout() { return msg('timedOut'); },
+  get ConnectionLost() { return msg('connectionLost'); },
+  get ProtocolViolation() { return msg('protocolViolation'); },
+};
+
 function errorText(entry) {
   if (entry.code) return msg(entry.code);
   if (entry.responseTimeoutMs != null) return msg('responseTimedOut', entry.responseTimeoutMs / 1000);
-  return entry.error ?? entry.problem;
+  const detail = entry.error ?? entry.problem;
+  const reason = REASONS[entry.reason];
+  if (!reason) return detail;
+  return detail ? `${reason} (${detail})` : reason;
 }

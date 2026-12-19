@@ -106,8 +106,21 @@ public class WebUITests
     static Dictionary<string, SettingValue> Settings(JsonElement data, string id) =>
         data.GetProperty("settings").GetProperty(id).EnumerateArray().SelectMany(g => Values(g)).ToDictionary();
 
-    static Dictionary<string, SettingValue> Values(JsonElement group) =>
-        group.GetProperty("values").Deserialize<Dictionary<string, SettingValue>>(JsonSerializerOptions.Web)!;
+    static Dictionary<string, SettingValue> Values(JsonElement group)
+    {
+      AppScriptTests.AssertMessageKey(group.GetProperty("title").GetString()!);
+      var values = group.GetProperty("values").Deserialize<Dictionary<string, SettingValue>>(JsonSerializerOptions.Web)!;
+      foreach (var (label, value) in values)
+      {
+        AppScriptTests.AssertMessageKey(label);
+        if (value.Key is { } key)
+        {
+          AppScriptTests.AssertMessageKey(key);
+        }
+      }
+
+      return values;
+    }
   }
 
   [Theory]
@@ -653,6 +666,12 @@ public class WebUITests
 
     Assert.Equal(expected, response.StatusCode);
     Assert.Equal(expected == HttpStatusCode.OK ? ["PATCH 2 TO 1"] : [], site.ReceivedByDevice);
+    if (expected == HttpStatusCode.Forbidden)
+    {
+      var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+      AppScriptTests.AssertMessageKey(result.GetProperty("code").GetString()!);
+      Assert.Equal("notSent", result.GetProperty("outcome").GetString());
+    }
   }
 
   [Theory]
@@ -1040,6 +1059,11 @@ public class WebUITests
     closed.EnsureSuccessStatusCode();
     using var retry = await PostAsync(http, "api/emulator", "1", close);
     Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+    foreach (var response in new[] { applied, reset, closed, retry })
+    {
+      var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+      AppScriptTests.AssertMessageKey(result.GetProperty("code").GetString()!);
+    }
   }
 
   [Theory]
