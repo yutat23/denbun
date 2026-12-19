@@ -119,7 +119,8 @@ internal static class Endpoints
         }
         else if (DateTime.UtcNow - lastWrite >= KeepAliveInterval)
         {
-          await response.WriteAsync(":\n\n", stopping.Token).ConfigureAwait(false);
+          // コメントだけではブラウザ側で配信の途絶を検知できない。
+          await response.WriteAsync("event: heartbeat\ndata: 1\n\n", stopping.Token).ConfigureAwait(false);
           lastWrite = DateTime.UtcNow;
         }
 

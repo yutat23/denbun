@@ -995,6 +995,7 @@ async function send(event) {
   // 送り始めた時点の設定で最後まで送る。途中で送信先や合言葉、応答を待つかどうかを変えても、残りの行の送り方は変えない。
   // アプリが再起動したら、番号が別の機器を指すかもしれないので、アプリ側で断られる
   const plan = {
+    streamEpoch,
     destination: { instance, target: selected, connection: targets.find((t) => t.id === selected).connections },
     name: nameOf(selected),
     noResponse: !ui.sendWait.checked,
@@ -1035,7 +1036,9 @@ async function sendAll(plan, sendOne) {
 }
 
 async function sendOne(plan, message) {
-  if (isOffline()) return { outcome: 'notSent', error: '監視画面の接続が切れたため送信を中止しました。' };
+  if (plan.streamEpoch !== streamEpoch || isOffline()) {
+    return { outcome: 'notSent', error: '監視画面の接続が切れたため送信を中止しました。' };
+  }
   try {
     const response = await fetch('api/send', {
       method: 'POST',
@@ -1232,8 +1235,19 @@ function exportLines(e) {
 /* ---- 全体 ---- */
 
 // 再接続直後も、最新の機器と接続番号が届くまで操作を受け付けない。
-let streamReady = false;
-const isOffline = () => !streamReady || source.readyState !== EventSource.OPEN;
+let streamEpoch = 0;
+let lastStreamAt = null;
+// 通信のない時間も15秒ごとに届く。3回分途絶えたら接続を作り直す。
+const streamStalled = () => lastStreamAt !== null && Date.now() - lastStreamAt >= 45000;
+const isOffline = () => lastStreamAt === null || source.readyState !== EventSource.OPEN || streamStalled();
+
+function streamInterrupted() {
+  streamEpoch++;
+  lastStreamAt = null;
+  renderSend();
+  renderOffline();
+  renderTargets();
+}
 
 function render() {
   renderTargets();
@@ -1300,12 +1314,12 @@ function select(id) {
   render();
 }
 
-function setTarget(id) {
+function setTarget(id, restarted = false) {
+  if (selected !== id || restarted) ui.sendWait.checked = true;
   selected = id;
   selectedPeer = '';
   selectedSession = null;
   ui.sendText.value = drafts.get(id) ?? '';
-  ui.sendWait.checked = true;
   runs = new WeakMap();
   history.replaceState(null, '', id ? `#${id}` : location.pathname + location.search);
   limit = PAGE;
@@ -1340,10 +1354,11 @@ function resetHistory() {
 let source;
 function connect() {
   source = new EventSource('api/stream');
+  source.addEventListener('heartbeat', () => {
+    if (lastStreamAt !== null && !streamStalled()) lastStreamAt = Date.now();
+  });
   source.onerror = () => {
-    streamReady = false;
-    renderSend();
-    renderOffline();
+    streamInterrupted();
     // 中継サーバーのエラーなどで、ブラウザがつなぎ直すのをやめた場合
     if (source.readyState === EventSource.CLOSED) {
       if (lastMessageAt === null) ui.appSummary.textContent = 'アプリにつながりません';
@@ -1352,7 +1367,8 @@ function connect() {
   };
   source.onmessage = (event) => {
     const update = JSON.parse(event.data);
-    streamReady = true;
+    if (streamStalled()) streamEpoch++;
+    lastStreamAt = Date.now();
     clockOffset = new Date(update.now) - Date.now();
     lastMessageAt = update.now;
     const nextInstance = event.lastEventId.split(':')[0];
@@ -1374,7 +1390,7 @@ function connect() {
     if (update.removed) removeEntries(update.removed);
     for (const entry of update.entries ?? []) addEntry(entry);
     if (restarted) {
-      setTarget(prepareDrafts(previous, targets));
+      setTarget(prepareDrafts(previous, targets), true);
     } else if (selected && !targets.some((t) => t.id === selected)) {
       setTarget('');
     }
@@ -1432,5 +1448,14 @@ ui.sendText.addEventListener('input', () => {
 });
 ui.sendText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); ui.send.requestSubmit(); } });
 addEventListener('hashchange', () => select(decodeURIComponent(location.hash.slice(1))));
-setInterval(() => { if (lastMessageAt !== null && !isOffline()) { renderTargets(); renderHead(); } }, 1000);
+setInterval(() => {
+  if (streamStalled()) {
+    source.close();
+    streamInterrupted();
+    connect();
+  } else if (!isOffline()) {
+    renderTargets();
+    renderHead();
+  }
+}, 1000);
 connect();

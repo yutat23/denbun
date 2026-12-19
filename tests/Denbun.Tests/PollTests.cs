@@ -6,15 +6,17 @@ public class PollTests
 {
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
-  [Fact]
-  public async Task 結果の処理中に停止と再開をしても_完了後すぐに一度だけ照会する()
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 結果の処理中に停止と再開をしても_完了後すぐに一度だけ照会する(bool reconnect)
   {
     using var device = new FakeDevice();
-    await using var client = Create.Started(device.Port);
+    await using var client = Create.Started(device.Port, o => o.PollOnConnect = !reconnect);
     using var link = await device.AcceptAsync();
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    using var poll = client.Poll(Status, TimeSpan.FromMinutes(1), (_, token) =>
+    using var poll = client.Poll(Status, TimeSpan.FromMilliseconds(200), (_, token) =>
     {
       entered.TrySetResult();
       return release.Task.WaitAsync(token);
@@ -23,14 +25,23 @@ public class PollTests
     await link.WriteAsync("OK\r");
     await entered.Task.WaitAsync(Wait.Limit);
     var id = Assert.Single(client.GetPolls()).Id;
+    Assert.True(client.ChangePollInterval(id, TimeSpan.FromMinutes(1)));
+    if (reconnect)
+    {
+      link.Dispose();
+    }
+    using var fresh = reconnect ? await device.AcceptAsync() : null;
+    var current = fresh ?? link;
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    Assert.Equal(reconnect ? 2 : 1, client.GetSnapshot().ConnectionCount);
     Assert.True(client.PausePoll(id));
     Assert.True(client.ResumePoll(id));
-    await link.AssertSilentAsync();
+    await current.AssertSilentAsync();
     release.SetResult();
-    Assert.Equal("P", await link.ReadAsync().WaitAsync(TimeSpan.FromSeconds(5)));
-    await link.WriteAsync("OK\r");
+    Assert.Equal("P", await current.ReadAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+    await current.WriteAsync("OK\r");
     await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == 2, "再開後の照会");
-    await link.AssertSilentAsync();
+    await current.AssertSilentAsync();
   }
 
   [Fact]

@@ -29,8 +29,12 @@ public class AppScriptTests
     Assert.Equal("a", engine.Evaluate("ui.sendText.value").AsString());
     engine.Execute("""
         ui.sendWait.checked = false;
+        select(selected);
         drafts.set('c2', 'c');
-        setTarget(prepareDrafts([a,b,c], [a,{...c,id:'c1'}]));
+        """);
+    Assert.False(engine.Evaluate("ui.sendWait.checked").AsBoolean());
+    engine.Execute("""
+        setTarget(prepareDrafts([a,b,c], [a,{...c,id:'c1'}]), true);
         """);
     Assert.True(engine.Evaluate("ui.sendWait.checked").AsBoolean());
     Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
@@ -176,9 +180,9 @@ public class AppScriptTests
   [Fact]
   public void 監視が途切れたら再接続後の更新まで送信を止める()
   {
-    var engine = Load("isOffline", "nameOf", "canSendTo", "renderSend", "sendOne");
+    var engine = Load("streamStalled", "isOffline", "nameOf", "canSendTo", "renderSend", "sendOne");
     engine.Execute("""
-        let streamReady = true, calls = 0;
+        let lastStreamAt = Date.now(), calls = 0, streamEpoch = 0;
         const source = {readyState:1}, EventSource = {OPEN:1}, sending = false;
         const targets = [{id:'c0',kind:'client',canSendText:true,state:'connected',name:'A'}];
         const selected = 'c0', previousDrafts = new Map(), sendMode = 'local';
@@ -189,12 +193,36 @@ public class AppScriptTests
     Assert.False(engine.Evaluate("ui.sendWarning.hidden || ui.sendButton.disabled").AsBoolean());
     engine.Execute("source.readyState = 0; renderSend();");
     Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
-    engine.Evaluate("sendOne({},'X')").UnwrapIfPromise();
+    engine.Evaluate("sendOne({streamEpoch},'X')").UnwrapIfPromise();
     Assert.Equal(0, engine.Evaluate("calls").AsNumber());
-    engine.Execute("streamReady = false; source.readyState = 1; renderSend();");
+    engine.Execute("lastStreamAt = null; source.readyState = 1; renderSend();");
     Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
-    engine.Execute("streamReady = true; ui.sendWait.checked = true; renderSend();");
+    engine.Execute("lastStreamAt = Date.now() - 45000; renderSend();");
+    Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
+    engine.Execute("lastStreamAt = Date.now(); ui.sendWait.checked = true; renderSend();");
     Assert.True(engine.Evaluate("ui.sendWarning.hidden && !ui.sendButton.disabled").AsBoolean());
+  }
+
+  [Fact]
+  public void 一行目の応答を待つ間に監視が切れて復旧しても二行目は送信しない()
+  {
+    var engine = Load("OUTCOMES", "isDelivered", "readSendResult", "sendOne", "sendAll", "streamInterrupted");
+    engine.Execute("""
+        let streamEpoch = 0, lastStreamAt = Date.now();
+        const calls = [], isOffline = () => lastStreamAt === null;
+        function renderSend() {}
+        function renderOffline() {}
+        function renderTargets() {}
+        async function fetch(url, init) {
+          calls.push(JSON.parse(init.body).message);
+          streamInterrupted();
+          lastStreamAt = Date.now();
+          return {ok:true, json:async () => ({outcome:'answered'})};
+        }
+        """);
+    var results = engine.Evaluate("sendAll({streamEpoch, messages:['A','B','C']},sendOne).then(r => r.map(x => x.outcome).join())");
+    Assert.Equal("answered,notSent", results.UnwrapIfPromise().AsString());
+    Assert.Equal("A", engine.Evaluate("calls.join()").AsString());
   }
 
   [Fact]
@@ -347,7 +375,7 @@ public class AppScriptTests
         "nameOf", "OUTCOMES", "isDelivered", "readSendResult", "sendResultText", "sendSummary", "sendTone", "showResult", "sendAll", "sendOne", "canSendTo", "renderSend", "send");
     engine.Execute($$"""
         const previousDrafts = new Map();
-        const isOffline = () => false;
+        const isOffline = () => false, streamEpoch = 1;
         var sending = false, instance = 'i1', selected = 'c0', sendMode = 'token', following = false;
         var targets = [{ id: 'c0', name: '機器A', connections: 5 }, { id: 'c1', name: '機器B', state: 'connected' }];
         var ui = {
