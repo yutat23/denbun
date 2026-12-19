@@ -92,8 +92,38 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     {
       lock (_gate)
       {
-        return [.. _sessions.Values.Select(static s => s.Session).Where(static s => s.IsReceiving)];
+        return [.. _sessions.Values.Select(static s => s.Session).Where(static s => s.IsReady)];
       }
+    }
+  }
+
+  /// <summary>登録済みの端末を ID の完全一致で探す。接続がなければ null。</summary>
+  public Session? FindSession(string terminalId)
+  {
+    if (string.IsNullOrWhiteSpace(terminalId))
+    {
+      throw new ArgumentException("端末 ID を指定してください。", nameof(terminalId));
+    }
+
+    lock (_gate)
+    {
+      return _sessions.Values.Select(static entry => entry.Session)
+          .FirstOrDefault(s => s.IsReady && s.TerminalId == terminalId);
+    }
+  }
+
+  // 同じ ID の確認と確保は一度に行う。返信中の接続も重複の判定には含める。
+  private bool Reserve(Session session, string id)
+  {
+    lock (_gate)
+    {
+      if (!session.IsReceiving || _sessions.Values.Any(entry => entry.Session.IsReceiving && entry.Session.TerminalId == id))
+      {
+        return false;
+      }
+
+      session.TerminalId = id;
+      return true;
     }
   }
 
@@ -301,25 +331,38 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private async Task RunSessionAsync(Session session, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
     _current.Value = session;
-    _logger.LogInformation("{Name}: セッション {Id} が {RemoteEndPoint} から接続しました", Name, session.Id, session.RemoteEndPoint);
-    session.TraceConnected();
-    Raise(SessionConnected, session);
+    var announced = false;
     try
     {
+      if (_options.RegisterAsync is not null && !await session.RegisterAsync(Reserve).ConfigureAwait(false))
+      {
+        return;
+      }
+
+      _logger.LogInformation("{Name}: セッション {Id} が {RemoteEndPoint} から接続しました", Name, session.Id, session.RemoteEndPoint);
+      session.TraceConnected();
+      announced = true;
+      Raise(SessionConnected, session);
       await session.RunAsync(handler).ConfigureAwait(false);
     }
     catch (Exception ex)
     {
       _logger.LogError(ex, "{Name}: セッション {Id} が想定外の例外で終わりました", Name, session.Id);
     }
-
-    lock (_gate)
+    finally
     {
-      _sessions.Remove(session.Id);
-    }
+      session.Disconnect();
+      lock (_gate)
+      {
+        _sessions.Remove(session.Id);
+      }
 
-    _logger.LogInformation("{Name}: セッション {Id} が切断しました", Name, session.Id);
-    Raise(SessionDisconnected, session);
+      if (announced)
+      {
+        _logger.LogInformation("{Name}: セッション {Id} が切断しました", Name, session.Id);
+        Raise(SessionDisconnected, session);
+      }
+    }
   }
 
   private void Raise(EventHandler<Session>? handlers, Session session)

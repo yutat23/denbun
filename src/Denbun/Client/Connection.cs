@@ -116,7 +116,7 @@ internal sealed class Connection
     _onNotification = onNotification;
     _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
-    _decoder = initialized?.Decoder ?? options.Framing!.CreateDecoder();
+    _decoder = session?.Decoder ?? initialized?.Decoder ?? options.Framing!.CreateDecoder();
     _hiddenBytes = initialized?.HiddenBytes ?? 0;
     if (initialized is { HasExchanged: true })
     {
@@ -529,9 +529,13 @@ internal sealed class Connection
     Exchange? exchange = null;
     try
     {
-      // 接続直後の処理で受け取り、まだ切り出していなかった電文。すべて捨てる
-      while (TryReadFrame(out _))
+      // クライアントの初期処理の残りは捨てる。サーバーでは端末登録と一緒に届いた通常電文も処理する。
+      while (TryReadFrame(out var buffered))
       {
+        if (_session is not null && buffered is not null)
+        {
+          Dispatch(buffered, null, false);
+        }
       }
 
       while (true)

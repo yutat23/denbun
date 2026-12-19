@@ -29,6 +29,8 @@ public sealed partial class Session
   {
     Id = id;
     _wire = wire;
+    Decoder = options.Framing!.CreateDecoder();
+    _ready = options.RegisterAsync is null;
     _options = options;
     _logger = logger;
     _trace = trace;
@@ -53,7 +55,7 @@ public sealed partial class Session
   public bool IsConnected => Volatile.Read(ref _closed) == 0;
 
   /// <summary>受信を続けているか。相手が切断した後、既に届いている電文を処理している間は false。</summary>
-  internal bool IsReceiving => Volatile.Read(ref _receiving) == 1;
+  internal bool IsReceiving => IsConnected && Volatile.Read(ref _receiving) == 1;
 
   /// <summary>相手の要求とは関係なく電文を送る。複数行の返信で、最後の 1 件より前を送るときにも使う。</summary>
   /// <param name="text">本文。終端は自動で付くため含めない。</param>
@@ -205,19 +207,26 @@ public sealed partial class Session
 
   private async Task ReceiveAsync()
   {
-    var decoder = _options.Framing!.CreateDecoder();
+    var decoder = Decoder;
     var buffer = new byte[4096];
     try
     {
-      while (await ReadAsync(buffer).ConfigureAwait(false) is > 0 and var count)
+      while (true)
       {
-        decoder.Append(buffer, count);
         while (decoder.TryRead(out var frame))
         {
           Log("受信", frame.ToString());
           Trace(TraceKind.Received, e => e.Frame = frame);
           await AddAsync(frame).ConfigureAwait(false);
         }
+
+        var count = await ReadAsync(buffer).ConfigureAwait(false);
+        if (count == 0)
+        {
+          break;
+        }
+
+        decoder.Append(buffer, count);
       }
     }
     catch (FramingException ex)

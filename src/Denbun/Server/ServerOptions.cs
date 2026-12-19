@@ -27,6 +27,15 @@ public sealed class ServerOptions
   /// <remarks>指定時は相手が送信を閉じた時点で接続を終了する。処理待ちの上限を超えた場合も切断する。</remarks>
   public Func<Frame, FrameKind>? Classify { get; set; }
 
+  /// <summary>
+  /// 指定すると、最初の電文で相手を確認し、端末 ID と登録成功の返信を返す。null を返すと接続を拒否する。
+  /// 既に接続中の端末と同じ ID は拒否する。相手の認証はアプリで行うこと。
+  /// </summary>
+  public Func<Frame, CancellationToken, Task<TerminalRegistration?>>? RegisterAsync { get; set; }
+
+  /// <summary>最初の電文の受信から登録処理と返信までを含む、接続直後の期限。</summary>
+  public TimeSpan RegistrationTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
   /// <summary>サーバーからの要求が送信の順番を待てる時間。</summary>
   public TimeSpan QueueTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -98,6 +107,7 @@ public sealed class ServerOptions
       throw new ArgumentException($"{nameof(Framing)} を指定してください。例: Framing.Delimited(Encoding.ASCII, \"\\r\")");
     }
 
+    Timeouts.Validate(RegistrationTimeout, nameof(RegistrationTimeout));
     Timeouts.Validate(QueueTimeout, nameof(QueueTimeout));
     Timeouts.Validate(ResponseTimeout, nameof(ResponseTimeout));
     if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)

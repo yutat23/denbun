@@ -57,6 +57,7 @@ internal static class ConfigurationReader
         case "RESPONSETIMEOUT": options.ResponseTimeout = ReadTime(item); break;
         case "MAXQUEUEDOPERATIONS": options.MaxQueuedOperations = ReadInt(item); break;
         case "MAXRESPONSEFRAMES": options.MaxResponseFrames = ReadInt(item); break;
+        case "REGISTRATIONTIMEOUT": options.RegistrationTimeout = ReadTime(item); break;
         case "SENDTIMEOUT": options.SendTimeout = ReadTime(item); break;
         case "DISCONNECTGRACEPERIOD": options.DisconnectGracePeriod = ReadTime(item); break;
         case "MAXCONNECTIONS": options.MaxConnections = ReadInt(item); break;

@@ -1,0 +1,142 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+
+namespace Denbun.Tests;
+
+public class TerminalTests
+{
+  private static ServerOptions Options() => new()
+  {
+    Address = IPAddress.Loopback,
+    Framing = Create.CrFraming,
+    RegisterAsync = (frame, _) => Task.FromResult(frame.Text.StartsWith("HELLO ", StringComparison.Ordinal)
+        ? new TerminalRegistration(frame.Text[6..], Reply.Text("READY"))
+        : null),
+  };
+
+  private static async Task<FakeDevice.Link> OpenAsync(DenbunServer server)
+  {
+    var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+    return new FakeDevice.Link(tcp);
+  }
+
+  private static async Task<Session> RegisterAsync(DenbunServer server, FakeDevice.Link link, string id)
+  {
+    await link.WriteAsync($"HELLO {id}\r");
+    Assert.Equal("READY", await link.ReadAsync());
+    await Wait.UntilAsync(() => server.FindSession(id) is not null, "端末登録");
+    return server.FindSession(id)!;
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 登録前は一覧に載せず_登録と一緒に届いた要求にも順に返信する(bool duplex)
+  {
+    var options = Options();
+    if (duplex)
+    {
+      options.Classify = _ => FrameKind.Request;
+    }
+
+    await using var server = new DenbunServer(options);
+    var connected = new ConcurrentQueue<Session>();
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.SessionConnected += (_, session) => connected.Enqueue(session);
+    server.Traced += (_, e) => traces.Enqueue(e);
+    server.Handle((s, f, _) => Task.FromResult(Reply.Text($"{s.TerminalId} {f.Text}")));
+    await server.StartAsync();
+    using var link = await OpenAsync(server);
+    await link.WriteAsync("HELLO ");
+    Assert.Empty(server.Sessions);
+    Assert.Empty(connected);
+    await link.WriteAsync("A\rone\rtwo\r");
+    Assert.Equal("READY", await link.ReadAsync());
+    Assert.Equal("A one", await link.ReadAsync());
+    Assert.Equal("A two", await link.ReadAsync());
+    var a = Assert.Single(server.Sessions);
+    Assert.Same(a, Assert.Single(connected));
+    Assert.Same(a, server.FindSession("A"));
+    Assert.Null(server.FindSession("a"));
+    Assert.Equal(["one", "two"], traces.Where(e => e.Kind == TraceKind.Received).Select(e => e.Frame!.Text));
+    Assert.DoesNotContain(traces, e => e.Messages.Contains("READY"));
+  }
+
+  [Fact]
+  public async Task 同じ端末IDの二重登録を拒否し_古い切断イベントで新しい登録を消さない()
+  {
+    await using var server = new DenbunServer(Options());
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var disconnected = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.SessionDisconnected += (_, session) => disconnected.TrySetResult(session.Id);
+    server.Handle(async (_, _, _) =>
+    {
+      entered.TrySetResult();
+      await release.Task.WaitAsync(Wait.Limit);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var a = await OpenAsync(server);
+    var old = await RegisterAsync(server, a, "A");
+    using var duplicate = await OpenAsync(server);
+    await duplicate.WriteAsync("HELLO A\r");
+    Assert.Empty(await duplicate.ReadToEndAsync());
+    Assert.Same(old, server.FindSession("A"));
+
+    await a.WriteAsync("wait\r");
+    await entered.Task.WaitAsync(Wait.Limit);
+    a.ShutdownSend();
+    await Wait.UntilAsync(() => server.FindSession("A") is null, "旧接続の受信終了");
+    using var b = await OpenAsync(server);
+    var current = await RegisterAsync(server, b, "A");
+    Assert.NotEqual(old.Id, current.Id);
+    release.SetResult();
+    Assert.Equal(old.Id, await disconnected.Task.WaitAsync(Wait.Limit));
+    Assert.Same(current, server.FindSession("A"));
+    await current.SendAsync("OK");
+    Assert.Equal("OK", await b.ReadAsync());
+  }
+
+  [Fact]
+  public async Task 未登録と拒否と時間切れの接続は通常の処理に渡さない()
+  {
+    var options = Options();
+    options.RegistrationTimeout = TimeSpan.FromMilliseconds(300);
+    var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    options.RegisterAsync = async (frame, ct) =>
+    {
+      if (frame.Text == "wait")
+      {
+        using var registration = ct.Register(() => canceled.TrySetResult());
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+      }
+
+      return null;
+    };
+    await using var server = new DenbunServer(options);
+    var connected = 0;
+    var handled = 0;
+    server.SessionConnected += (_, _) => Interlocked.Increment(ref connected);
+    server.Handle((_, _, _) =>
+    {
+      Interlocked.Increment(ref handled);
+      return Task.FromResult(Reply.None);
+    });
+    await server.StartAsync();
+    using var silent = await OpenAsync(server);
+    using var refused = await OpenAsync(server);
+    using var late = await OpenAsync(server);
+    await refused.WriteAsync("denied\rop\r");
+    await late.WriteAsync("wait\r");
+    Assert.Empty(await refused.ReadToEndAsync());
+    Assert.Empty(await silent.ReadToEndAsync());
+    Assert.Empty(await late.ReadToEndAsync());
+    await canceled.Task.WaitAsync(Wait.Limit);
+    await server.StopAsync().WaitAsync(Wait.Limit);
+    Assert.Equal(0, connected);
+    Assert.Equal(0, handled);
+  }
+}
