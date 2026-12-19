@@ -39,7 +39,11 @@ internal sealed record TargetStatus
   public PollStatus[]? Polls { get; init; }
 
   public SessionStatus[]? Sessions { get; init; }
+
+  public EmulatorView? Emulator { get; init; }
 }
+
+internal sealed record EmulatorView(EmulatorStatus Status, bool CanSendInvalidReply, bool CanFilterOperations, string? Summary);
 
 /// <summary>電文や例外の内容を含めず、登録ごとの集計と失敗の種類だけを送る。</summary>
 internal sealed record PollStatus(
@@ -203,7 +207,8 @@ internal sealed class ClientTarget : Target
 
 internal sealed class ServerTarget : Target
 {
-  private readonly DenbunServer _server;
+  public DenbunServer Server { get; }
+  public DeviceEmulator? Emulator { get; set; }
   private readonly bool _recordMessages;
   // 監視を途中から始めた場合にも、最初に観測した送受信から数える。切断した Session を保持しない。
   private readonly ConditionalWeakTable<Session, Traffic> _traffic = new();
@@ -214,27 +219,30 @@ internal sealed class ServerTarget : Target
   public ServerTarget(string id, DenbunServer server, History history, bool recordMessages)
       : base(id, history, recordMessages)
   {
-    _server = server;
+    Server = server;
     _recordMessages = recordMessages;
     server.Traced += OnTraced;
   }
 
-  public override SettingGroup[] GetSettings() => ConnectionSettings.ForServer(_server.GetOptions(), _recordMessages);
+  public override SettingGroup[] GetSettings() => ConnectionSettings.ForServer(Server.GetOptions(), _recordMessages);
 
   public override TargetStatus GetStatus() => new()
   {
     Id = Id,
     Kind = "server",
-    Name = _server.Name,
-    Address = $"ポート {_server.Port}",
-    State = _server.IsRunning ? "running" : "stopped",
+    Name = Server.Name,
+    Address = $"ポート {Server.Port}",
+    State = Server.IsRunning ? "running" : "stopped",
     Sent = Interlocked.Read(ref _sent),
     Received = Interlocked.Read(ref _received),
     Connections = Interlocked.Read(ref _connections),
-    Sessions = [.. _server.Sessions.Select(Snapshot)],
+    Sessions = [.. Server.Sessions.Select(Snapshot)],
+    Emulator = Emulator is { } device
+        ? new(device.Status, device.CanSendInvalidReply, device.CanFilterOperations, _recordMessages ? device.StateSummary : null)
+        : null,
   };
 
-  public override void Dispose() => _server.Traced -= OnTraced;
+  public override void Dispose() => Server.Traced -= OnTraced;
 
   private void OnTraced(object? sender, TraceEventArgs e)
   {

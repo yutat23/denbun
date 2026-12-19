@@ -826,12 +826,129 @@ public class WebUITests
     Assert.Empty(site.UI.History.GetAfter(0).Entries);
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task エミュレータは履歴を引き継ぎ_設定と適用回数を配信し_電文を伏せると状態も送らない(bool record)
+  {
+    await using var server = CreateDevice([]);
+    var device = new DeviceEmulator(server, (_, _, _) => Task.FromResult(Reply.Text("OK")),
+        Reply.Raw("PRIVATE-ERROR\r"), frame => frame.Text == "X")
+    {
+      StateSummary = "PRIVATE-STATE",
+    };
+    await using var ui = new DenbunWebUI(new() { Port = 0, AllowEmulatorControl = true, RecordMessages = record });
+    ui.Add(server);
+    await server.StartAsync();
+    await using var client = new DenbunClient(CreateOptions(server.Port));
+    client.Start();
+    await client.RequestAsync("P");
+    ui.AddEmulator(device);
+    await ui.StartAsync();
+    using var http = new HttpClient { BaseAddress = ui.Url };
+    using var updates = await Updates.OpenAsync(http);
+    var initial = (await updates.ReadAsync()).Data;
+    Assert.Equal("on", initial.GetProperty("emulatorControl").GetString());
+    Assert.Equal("off", initial.GetProperty("send").GetString());
+    var target = Assert.Single(initial.GetProperty("targets").EnumerateArray());
+    Assert.Equal(1, target.GetProperty("received").GetInt64());
+    Assert.Equal(record, target.GetProperty("emulator").TryGetProperty("summary", out _));
+    Assert.DoesNotContain("PRIVATE-ERROR", initial.ToString());
+    var id = target.GetProperty("sessions")[0].GetProperty("id").GetInt64();
+
+    var instance = ui.Instance;
+    using var applied = await PostAsync(http, "api/emulator", "1", new
+    {
+      instance, target = "s0", action = "apply", rule = new { fault = "invalidReply", once = true, operationsOnly = true },
+    });
+    applied.EnsureSuccessStatusCode();
+    Assert.True(device.Status.Rule.Once);
+    Assert.Equal("OK", (await client.RequestAsync("P")).Text);
+    Assert.Equal("PRIVATE-ERROR", (await client.RequestAsync("X")).Text);
+    Assert.Equal("OK", (await client.RequestAsync("X")).Text);
+    using var current = await Updates.OpenAsync(http);
+    var data = (await current.ReadAsync()).Data;
+    var status = data.GetProperty("targets")[0].GetProperty("emulator").GetProperty("status");
+    Assert.Equal(1, status.GetProperty("appliedCount").GetInt32());
+    Assert.Equal("invalidReply", status.GetProperty("lastFault").GetString());
+    if (!record)
+    {
+      Assert.DoesNotContain("PRIVATE-", data.ToString());
+    }
+
+    device.Configure(new(EmulatorFault.Silence));
+    using var reset = await PostAsync(http, "api/emulator", "1", new { instance, target = "s0", action = "reset" });
+    reset.EnsureSuccessStatusCode();
+    Assert.Equal(EmulatorFault.None, device.Status.Rule.Fault);
+    var close = new { instance, target = "s0", action = "disconnect", sessionId = id };
+    using var closed = await PostAsync(http, "api/emulator", "1", close);
+    closed.EnsureSuccessStatusCode();
+    using var retry = await PostAsync(http, "api/emulator", "1", close);
+    Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+  }
+
+  [Theory]
+  [InlineData(false, null, "1", null, HttpStatusCode.Forbidden)]
+  [InlineData(true, null, null, null, HttpStatusCode.Forbidden)]
+  [InlineData(true, "token", "wrong", null, HttpStatusCode.Forbidden)]
+  [InlineData(true, "token", "token", "cross-site", HttpStatusCode.Forbidden)]
+  [InlineData(true, "token", "token", "same-origin", HttpStatusCode.OK)]
+  public async Task 画面からの送信を許可してもエミュレータには別の許可が必要(
+      bool allow, string? token, string? header, string? site, HttpStatusCode expected)
+  {
+    await using var server = CreateDevice([]);
+    var device = new DeviceEmulator(server, (_, _, _) => Task.FromResult(Reply.Text("OK")));
+    await using var ui = new DenbunWebUI(new() { Port = 0, AllowSend = true, AllowEmulatorControl = allow, SendToken = token });
+    ui.AddEmulator(device);
+    await ui.StartAsync();
+    using var http = new HttpClient { BaseAddress = ui.Url };
+    if (site is not null)
+    {
+      http.DefaultRequestHeaders.Add("Sec-Fetch-Site", site);
+    }
+
+    using var response = await PostAsync(http, "api/emulator", header, new
+    {
+      instance = ui.Instance, target = "s0", action = "apply", rule = new { fault = "silence" },
+    });
+    Assert.Equal(expected, response.StatusCode);
+    Assert.Equal(expected == HttpStatusCode.OK ? EmulatorFault.Silence : EmulatorFault.None, device.Status.Rule.Fault);
+  }
+
+  [Fact]
+  public async Task 通常のサーバーや古い画面からの操作と無効な異常設定は拒否する()
+  {
+    Assert.Throws<ArgumentException>(() => new DenbunWebUI(new() { Port = 0, Address = "0.0.0.0", AllowEmulatorControl = true }));
+    await using var server = CreateDevice([]);
+    var device = new DeviceEmulator(server, (_, _, _) => Task.FromResult(Reply.Text("OK")));
+    await using var ui = new DenbunWebUI(new() { Port = 0, AllowEmulatorControl = true });
+    ui.Add(server);
+    await ui.StartAsync();
+    using var http = new HttpClient { BaseAddress = ui.Url };
+    var apply = new { instance = ui.Instance, target = "s0", action = "apply", rule = new { fault = "silence" } };
+    using var normal = await PostAsync(http, "api/emulator", "1", apply);
+    Assert.Equal(HttpStatusCode.NotFound, normal.StatusCode);
+    ui.AddEmulator(device);
+    using var stale = await PostAsync(http, "api/emulator", "1", apply with { instance = "before" });
+    Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+    using var invalid = await PostAsync(http, "api/emulator", "1", apply with { rule = new { fault = "invalidReply" } });
+    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    using var badDelay = await PostAsync(http, "api/emulator", "1", apply with { rule = new { fault = "delay" } });
+    Assert.Equal(HttpStatusCode.BadRequest, badDelay.StatusCode);
+    Assert.Equal(EmulatorFault.None, device.Status.Rule.Fault);
+    using var denied = await SendAsync(http, "1", new { instance = ui.Instance, target = "c0", message = "X" });
+    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+  }
+
   private static string[] Kinds(JsonElement update)
       => update.TryGetProperty("entries", out var entries) ? [.. entries.EnumerateArray().Select(e => e.GetProperty("kind").GetString()!)] : [];
 
   private static Task<HttpResponseMessage> SendAsync(HttpClient http, string? header, object body)
+      => PostAsync(http, "api/send", header, body);
+
+  private static Task<HttpResponseMessage> PostAsync(HttpClient http, string path, string? header, object body)
   {
-    var request = new HttpRequestMessage(HttpMethod.Post, "api/send") { Content = JsonContent.Create(body) };
+    var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
     if (header is not null)
     {
       request.Headers.Add("X-Denbun-Send", header);

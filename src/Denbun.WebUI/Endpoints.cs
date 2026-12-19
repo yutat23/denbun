@@ -51,6 +51,7 @@ internal static class Endpoints
     group.MapGet("app.js", (RequestDelegate)(context => WriteAssetAsync(context, "app.js", "text/javascript; charset=utf-8")));
     group.MapGet("api/stream", (RequestDelegate)(context => StreamAsync(context, ui, isLocal)));
     group.MapPost("api/send", (RequestDelegate)(context => SendAsync(context, ui, isLocal)));
+    group.MapPost("api/emulator", (RequestDelegate)(context => ControlEmulatorAsync(context, ui, isLocal)));
     return group;
   }
 
@@ -102,7 +103,8 @@ internal static class Endpoints
                 // 受け取っていない記録が既に捨てられていたら、続きではなく全体を送り直す
                 Reset = seq is null || hasGap,
                 Title = isFirst ? ui.Title : null,
-                Send = isFirst ? GetSendMode(context, ui, isLocal) : null,
+                Send = isFirst ? GetMode(context, ui, isLocal, ui.Options.AllowSend) : null,
+                EmulatorControl = isFirst ? GetMode(context, ui, isLocal, ui.Options.AllowEmulatorControl) : null,
                 Targets = targetsChanged ? targets : null,
                 // 作成済みの接続先の設定は変わらない。初回と接続先追加時だけ送る。
                 Settings = isFirst || targetCount != targets.Length ? ui.GetSettings() : null,
@@ -138,8 +140,8 @@ internal static class Endpoints
     return separator > 0 && id[..separator] == ui.Instance && long.TryParse(id[(separator + 1)..], out var seq) ? seq : null;
   }
 
-  private static SendMode GetSendMode(HttpContext context, DenbunWebUI ui, bool isLocal)
-      => !ui.Options.AllowSend ? SendMode.Off
+  private static SendMode GetMode(HttpContext context, DenbunWebUI ui, bool isLocal, bool enabled)
+      => !enabled ? SendMode.Off
           : ui.Options.SendToken is not null ? SendMode.Token
           : (isLocal && !IsForwarded(context.Request)) || context.User.Identity?.IsAuthenticated == true ? SendMode.On
           : SendMode.Off;
@@ -170,30 +172,106 @@ internal static class Endpoints
             && uri.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80)));
   }
 
-  private static async Task SendAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
+  private static string? CheckAccess(HttpContext context, DenbunWebUI ui, bool isLocal, bool enabled)
   {
     var header = context.Request.Headers[SendHeader].ToString();
-    var mode = GetSendMode(context, ui, isLocal);
+    var mode = GetMode(context, ui, isLocal, enabled);
     if (mode == SendMode.Off || header.Length == 0)
     {
-      await WriteAsync(StatusCodes.Status403Forbidden, "この画面からの送信は許可されていません。").ConfigureAwait(false);
-      return;
+      return "この画面からの操作は許可されていません。";
     }
 
     if (!IsSameOrigin(context.Request))
     {
-      await WriteAsync(StatusCodes.Status403Forbidden, "別のサイトからの送信は受け付けません。中継サーバーを使っている場合は、HTTPS で公開してください。")
-          .ConfigureAwait(false);
-      return;
+      return "別のサイトからの操作は受け付けません。中継サーバーを使っている場合は、HTTPS で公開してください。";
     }
 
-    if (mode == SendMode.Token && !IsSameToken(header, ui.Options.SendToken!))
+    return mode == SendMode.Token && !IsSameToken(header, ui.Options.SendToken!) ? "合言葉が違います。" : null;
+  }
+
+  private sealed record EmulatorRequest(string? Instance, string? Target, string? Action, EmulatorRule? Rule, long? SessionId);
+
+  private static async Task ControlEmulatorAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
+  {
+    if (CheckAccess(context, ui, isLocal, ui.Options.AllowEmulatorControl) is { } denied)
     {
-      await WriteAsync(StatusCodes.Status403Forbidden, "合言葉が違います。").ConfigureAwait(false);
+      await WriteAsync(403, denied).ConfigureAwait(false);
       return;
     }
 
-    var request = await ReadSendRequestAsync(context.Request).ConfigureAwait(false);
+    var request = await ReadRequestAsync<EmulatorRequest>(context.Request).ConfigureAwait(false);
+    if (request is not { Target: { } target, Action: { } action })
+    {
+      await WriteAsync(400, "機器と操作を指定してください。").ConfigureAwait(false);
+      return;
+    }
+
+    if (request.Instance != ui.Instance)
+    {
+      await WriteAsync(409, "アプリが再起動しました。機器を確認してください。").ConfigureAwait(false);
+      return;
+    }
+
+    if (ui.FindEmulator(target) is not { } device)
+    {
+      await WriteAsync(404, "エミュレータが見つかりません。").ConfigureAwait(false);
+      return;
+    }
+
+    string result;
+    switch (action)
+    {
+      case "apply" when request.Rule is { Fault: not EmulatorFault.None } rule:
+        try
+        {
+          device.Configure(rule);
+        }
+        catch (ArgumentException ex)
+        {
+          await WriteAsync(400, ex.Message).ConfigureAwait(false);
+          return;
+        }
+
+        result = "異常設定を適用しました。";
+        break;
+      case "reset":
+        device.Reset();
+        result = "正常に戻しました。";
+        break;
+      case "disconnect" when request.SessionId is > 0:
+        if (!device.Disconnect(request.SessionId.Value))
+        {
+          await WriteAsync(409, "この接続は終了しています。").ConfigureAwait(false);
+          return;
+        }
+
+        result = $"接続 #{request.SessionId} を切断しました。";
+        break;
+      default:
+        await WriteAsync(400, "異常設定または切断する接続を確認してください。").ConfigureAwait(false);
+        return;
+    }
+
+    ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} を操作しました。{Action} {Rule} {SessionId}",
+        context.Connection.RemoteIpAddress, device.Server.Name, action, request.Rule, request.SessionId);
+    await WriteAsync(200, result).ConfigureAwait(false);
+
+    Task WriteAsync(int status, string message)
+    {
+      context.Response.StatusCode = status;
+      return context.Response.WriteAsJsonAsync(new { message }, Json, context.RequestAborted);
+    }
+  }
+
+  private static async Task SendAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
+  {
+    if (CheckAccess(context, ui, isLocal, ui.Options.AllowSend) is { } denied)
+    {
+      await WriteAsync(StatusCodes.Status403Forbidden, denied).ConfigureAwait(false);
+      return;
+    }
+
+    var request = await ReadRequestAsync<SendRequest>(context.Request).ConfigureAwait(false);
     if (request is not { Target: { } target, Message: { } message })
     {
       await WriteAsync(StatusCodes.Status400BadRequest, "送信する電文を指定してください。").ConfigureAwait(false);
@@ -301,7 +379,7 @@ internal static class Endpoints
   };
 
   /// <returns>大きすぎるか、形式が違えば null。</returns>
-  private static async Task<SendRequest?> ReadSendRequestAsync(HttpRequest request)
+  private static async Task<T?> ReadRequestAsync<T>(HttpRequest request) where T : class
   {
     if (!request.HasJsonContentType())
     {
@@ -314,7 +392,7 @@ internal static class Endpoints
     {
       var length = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, request.HttpContext.RequestAborted)
           .ConfigureAwait(false);
-      return length > MaxSendBytes ? null : JsonSerializer.Deserialize<SendRequest>(buffer.AsSpan(0, length), Json);
+      return length > MaxSendBytes ? null : JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), Json);
     }
     catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
     {
@@ -346,6 +424,8 @@ internal static class Endpoints
     public string? Title { get; init; }
 
     public SendMode? Send { get; init; }
+
+    public SendMode? EmulatorControl { get; init; }
 
     public TargetStatus[]? Targets { get; init; }
 

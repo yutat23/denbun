@@ -87,6 +87,24 @@ DI を使うアプリで、`AddDenbun` の外で作ったクライアントを�
 
 端末 ID は `ServerOptions.RegisterAsync` でアプリが割り当てた値です。登録電文や登録時の返信は表示しません。登録を使わない場合や `RecordMessages = false` の場合は接続番号で区別します。接続元の IP アドレスが同じでも、別々の接続として扱います。
 
+## 機器エミュレータを操作する
+
+[映像切替器のサンプル](../../samples/Denbun.Sample.Emulator/README.md)では機器の状態を確認しながら、応答を変えたり、指定した接続だけを切断したりできます。「次の1回」と「操作のみ」を組み合わせると、定期照会を続けたまま次の切替だけを無応答にできます。
+
+![返信を 35% の確率で 200 ms 遅らせる設定](../../docs/images/webui-emulator.png)
+
+[DeviceEmulator](../Denbun.Emulator/README.md) を作り、サーバーの開始前に登録します。
+
+```csharp
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8081, AllowEmulatorControl = true });
+ui.AddEmulator(device);
+await ui.StartAsync();
+```
+
+- DI で既に登録したサーバーの場合も、`DenbunWebUI` を取得して `AddEmulator(device)` を呼びます。履歴はそのまま引き継ぎます。通常のサーバーには操作欄が出ません。
+- `AllowEmulatorControl` の既定は false です。設定を変更しなくても現在の異常設定と発生回数は確認できます。機器が設定した `StateSummary` は `RecordMessages = true` のときだけ表示します。
+- 画面からの電文送信は独立して `AllowSend` で許可します。操作は同じ合言葉・認証条件で保護されます。異常設定、解除、個別切断は送信元のアドレスとともにログに残ります。
+
 ## 操作を追跡する
 
 1. [3 階層のサンプル](../../README.ja.md#3階層で切替器を操作する)で、切替器に `lose`、端末 B に `8` と入力します。
@@ -110,7 +128,8 @@ DI を使うアプリで、`AddDenbun` の外で作ったクライアントを�
 | `RecordMessages` | `true` | `false` にすると電文の内容と端末 ID を伏せる。接続番号、アドレス、時刻、長さ、結果の種類、件数は残す。記録と接続先の状態に、`DeviceException` のメッセージも出さない。画面から送信したときのログには、内容の代わりに長さを残す |
 | `HistoryCapacity` | `1000` | 接続先ごとに残す記録の数。1 往復で 3 件使う |
 | `AllowSend` | `false` | 画面から機器へ送信できるようにする |
-| `SendToken` | なし | 送信するときに画面で入力する合言葉 |
+| `AllowEmulatorControl` | `false` | 登録したエミュレータの異常設定と個別切断を許可する |
+| `SendToken` | なし | 送信またはエミュレータの操作時に画面で入力する合言葉 |
 
 `RecordMessages` は、この画面の記録と、画面からの送信のログにだけ効きます。本体のログに残る内容は別に設定します。何がどこに残るかは、[denbun の README の「ログと監視画面に残る内容」](../../README.ja.md#ログと監視画面に残る内容)にまとめています。
 
@@ -120,8 +139,8 @@ DI を使うアプリで、`AddDenbun` の外で作ったクライアントを�
 
 - 専用のポートには、画面を開くための認証がありません。電文の内容を見られてよいネットワークだけで使ってください。
 - 通信は暗号化されません。合言葉も暗号化されずに流れます。暗号化が必要なら、HTTPS に対応した ASP.NET Core アプリに組み込んでください。
-- `AllowSend` を有効にするには `SendToken` が必須です。指定しないと起動時に例外になります。
-- ASP.NET Core アプリに組み込んだ場合は、`SendToken` が指定されているか、利用者がアプリ側で認証されているときにだけ送信できます。どちらも満たさない場合は送信欄が出ません。
+- 専用ポートを他の PC に公開して `AllowSend` または `AllowEmulatorControl` を有効にするには `SendToken` が必須です。指定しないと起動時に例外になります。
+- ASP.NET Core アプリに組み込んだ場合は、`SendToken` が指定されているか、利用者がアプリ側で認証されているときにだけ送信やエミュレータの操作ができます。どちらも満たさない場合は操作欄が出ません。
 - nginx などで中継して公開する場合は、専用のポートが `127.0.0.1` のままでも `SendToken` を必ず指定し、画面を開ける人を中継サーバー側の認証で限ってください。中継サーバーは HTTPS で公開し、転送先へは `Host` を `localhost` にして渡します(nginx の `proxy_pass http://localhost:8080;` の既定の動き)。
 
 画面から送信した操作は、送信元のアドレス、送信先、結果とともにログに残ります。電文の内容は、`RecordMessages` が `true` のときだけ残ります。

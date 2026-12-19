@@ -566,3 +566,60 @@ dialog footer { border-top: 1px solid var(--line); background: var(--panel); }
   html, body, .log { height: auto; overflow: visible; display: block; }
   .side, .tools, .send, .latest { display: none; }
 }
+
+/* 機器の応答状態と、試験用の異常設定 */
+main:has(#emulator:not([hidden])) { overflow-y: auto; }
+main:has(#emulator:not([hidden])) .log-frame { min-height: 10rem; }
+#emulator {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  margin: 0 1.25rem .875rem;
+  padding: .625rem .875rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ok);
+  border-radius: 5px;
+  background: var(--raised);
+}
+#emulator.armed { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 6%, var(--raised)); }
+.emulator-info { flex: 1 1 22rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .875rem; min-width: 0; }
+#fault-current { color: var(--ok); }
+.armed #fault-current { color: var(--warn); }
+#fault-count, #device-state, .fault-body .note { font-size: .8125rem; }
+#device-state { width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; text-wrap: balance; word-break: keep-all; font-variant-numeric: tabular-nums; }
+#faults { width: min(31rem, 94vw); }
+.fault-body { overflow-y: auto; padding: 0 1.25rem 1.125rem; }
+#fault-active { padding: .5rem .75rem; border-radius: 5px; background: var(--hover); font-weight: 600; }
+.fault-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin: 1rem 0 .75rem; }
+.fault-body label { display: grid; gap: .25rem; font-size: .8125rem; min-width: 0; }
+.fault-body :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.25rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  padding: .3rem .5rem;
+  font-size: .875rem;
+}
+#fault-delay-field { grid-column: 1 / -1; }
+#fault-auth { margin-top: .75rem; }
+.fault-actions { display: flex; align-items: end; justify-content: space-between; gap: .75rem; margin-top: 1rem; }
+.fault-actions button { min-height: 2.25rem; }
+.fault-actions button:disabled { cursor: default; opacity: .55; }
+.fault-disconnect { border-top: 1px solid var(--line); padding-top: .75rem; }
+.fault-disconnect label { flex: 1; }
+#fault-disconnect:not(:disabled) { color: var(--bad); }
+#fault-result { margin-top: .75rem; }
+#fault-result.good { color: var(--ok); }
+#fault-result.bad { color: var(--bad); }
+@media (max-width: 44rem) {
+  #emulator { margin: 0 .75rem .625rem; padding: .5rem .75rem; }
+  .fault-body { padding: 0 .875rem .875rem; }
+  .fault-fields { gap: .5rem; }
+}
+@media (max-width: 23rem) {
+  .fault-fields { grid-template-columns: minmax(0, 1fr); }
+}

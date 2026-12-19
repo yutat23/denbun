@@ -38,7 +38,10 @@ public sealed class WebUIOptions
   /// </summary>
   public bool AllowSend { get; set; }
 
-  /// <summary>画面から送信するときに入力させる合言葉。</summary>
+  /// <summary>AddEmulator で登録した機器の異常設定と個別切断を許可する。認証の条件は AllowSend と同じ。</summary>
+  public bool AllowEmulatorControl { get; set; }
+
+  /// <summary>画面から送信、またはエミュレータを操作するときに入力させる合言葉。</summary>
   public string? SendToken { get; set; }
 
   internal WebUIOptions ValidatedCopy()
@@ -64,10 +67,10 @@ public sealed class WebUIOptions
       throw new ArgumentException($"{nameof(SendToken)} に空文字は指定できません。");
     }
 
-    if (AllowSend && !hasToken && Port is not null && !IPAddress.IsLoopback(address))
+    if ((AllowSend || AllowEmulatorControl) && !hasToken && Port is not null && !IPAddress.IsLoopback(address))
     {
       throw new ArgumentException(
-          $"他の PC から開ける画面で {nameof(AllowSend)} を有効にするには、{nameof(SendToken)} を指定してください。" +
+          $"他の PC から開ける画面で {nameof(AllowSend)} または {nameof(AllowEmulatorControl)} を有効にするには、{nameof(SendToken)} を指定してください。" +
           "指定しないと、画面を開ける人は誰でも機器を操作できます。");
     }
 

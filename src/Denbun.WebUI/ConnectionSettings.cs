@@ -46,6 +46,7 @@ internal static class ConnectionSettings
     ["電文と端末 ID の記録"] = o.RecordMessages ? "有効" : "無効",
     ["接続先ごとの履歴"] = $"{o.HistoryCapacity} 件",
     ["画面からの送信設定"] = !o.AllowSend ? "無効" : o.SendToken is null ? "有効" : "有効（合言葉あり）",
+    ["エミュレータの操作"] = !o.AllowEmulatorControl ? "無効" : o.SendToken is null ? "有効" : "有効（合言葉あり）",
   });
 
   private static SettingGroup Reconnect(ClientOptions o)

@@ -55,3 +55,15 @@ file.Save(inputs);
 ```
 
 保存先は機器ごとに別のパスを指定します。型は DataContractJsonSerializer で扱える参照型にします。未保存なら `Load()` は null を返し、読み取りや変換の失敗は例外で伝えます。値の範囲は機器側で確認してください。書き込みは同じディレクトリに一時保存してから置き換えます。異常設定や回数は保存されません。
+
+## ブラウザで操作する
+
+.NET 10 のアプリでは Denbun.WebUI を加え、サーバーの開始前に次のように登録します。画面を終了するときは ui も破棄します。
+
+```csharp
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8081, AllowEmulatorControl = true });
+ui.AddEmulator(device);
+await ui.StartAsync();
+```
+
+画面は既定でこの PC だけから開けます。`AllowEmulatorControl` の既定は false です。通常のサーバーを `ui.Add(server)` しただけでは異常を設定できません。`RecordMessages = false` の場合は状態の要約も画面に送りません。

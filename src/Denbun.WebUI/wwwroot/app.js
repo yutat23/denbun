@@ -20,6 +20,9 @@ const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
   ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'overview', 'stats', 'chart',
     'trace', 'trace-title', 'trace-origin', 'trace-result', 'trace-steps', 'trace-note', 'trace-save',
+    'emulator', 'device-state', 'fault-current', 'fault-count', 'show-faults', 'faults', 'fault-target', 'fault-active',
+    'fault-form', 'fault-kind', 'fault-scope', 'fault-scope-field', 'fault-delay-field', 'fault-delay', 'fault-repeat', 'fault-rate',
+    'fault-session', 'fault-auth', 'fault-token', 'fault-apply', 'fault-reset', 'fault-disconnect', 'fault-result',
     'show-settings', 'settings', 'settings-target', 'settings-groups',
     'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
@@ -734,6 +737,7 @@ function renderHead() {
   const items = logs.get(selected)?.items ?? [];
   ui.hidePolls.parentElement.hidden = target?.kind === 'server';
   renderPolls(target);
+  renderEmulator(target);
   const connections = renderTerminals(target, items);
   ui.overview.hidden = !target;
   if (!target) return;
@@ -801,6 +805,114 @@ function reveal(item) {
   node.element.classList.remove('flash');
   void node.element.offsetWidth;
   node.element.classList.add('flash');
+}
+
+/* ---- 機器エミュレータ ---- */
+
+const FAULT_NAMES = { silence: '無応答', delay: '応答遅延', invalidReply: '不正応答', disconnect: '返信前に切断' };
+let controlMode = 'off';
+let controlPending = false;
+
+function describeRule(rule) {
+  if (!rule.fault || rule.fault === 'none') return '正常応答';
+  const fault = rule.fault === 'delay' ? `応答遅延 ${rule.delayMilliseconds} ms` : FAULT_NAMES[rule.fault];
+  return [fault, rule.operationsOnly ? '操作のみ' : '全応答', rule.once ? '1回限り' : '継続', `${rule.probabilityPercent}%`].join(' ・ ');
+}
+
+function renderEmulator(target) {
+  const device = target?.emulator;
+  ui.emulator.hidden = !device;
+  ui.showFaults.hidden = !device || controlMode === 'off';
+  if (ui.showFaults.hidden && ui.faults.open) ui.faults.close();
+  if (!device) return;
+  const { rule, appliedCount, lastFault } = device.status;
+  const description = describeRule(rule);
+  ui.faultCurrent.textContent = description;
+  ui.emulator.classList.toggle('armed', !!rule.fault && rule.fault !== 'none');
+  ui.faultCount.textContent = appliedCount ? `累計 ${appliedCount} 回（直近は${FAULT_NAMES[lastFault]}）` : '異常発生 0 回';
+  ui.deviceState.hidden = !device.summary;
+  ui.deviceState.textContent = device.summary ?? '';
+  if (!ui.faults.open) return;
+  ui.faultActive.textContent = `現在　${description}`;
+  const sessions = target.sessions.map((s) => [s.id, `#${s.id}　${s.terminalId ?? s.remote}`]);
+  const previous = ui.faultSession.value;
+  setChildren(ui.faultSession, JSON.stringify(sessions), () => [
+    h('option', { value: '' }, sessions.length ? '接続を選択' : '接続なし'),
+    ...sessions.map(([id, label]) => h('option', { value: id }, label)),
+  ]);
+  // 再接続で番号が変わっても別の接続を自動選択しない。
+  ui.faultSession.value = sessions.some(([id]) => String(id) === previous) ? previous : '';
+  updateFaultButtons();
+}
+
+function updateFaultButtons() {
+  ui.faultDelayField.hidden = ui.faultDelay.disabled = ui.faultKind.value !== 'delay';
+  ui.faultReset.disabled = ui.faultApply.disabled = controlPending || isOffline();
+  ui.faultDisconnect.disabled = ui.faultApply.disabled || !ui.faultSession.value;
+}
+
+function showFaults() {
+  const target = targets.find((t) => t.id === selected);
+  if (!target?.emulator || controlMode === 'off') return;
+  const { status: { rule }, canFilterOperations, canSendInvalidReply } = target.emulator;
+  ui.faultTarget.textContent = target.name;
+  ui.faultKind.querySelector('[value=invalidReply]').disabled = !canSendInvalidReply;
+  ui.faultKind.value = rule.fault && rule.fault !== 'none' ? rule.fault : 'silence';
+  ui.faultScopeField.hidden = !canFilterOperations;
+  const normal = !rule.fault || rule.fault === 'none';
+  ui.faultScope.value = canFilterOperations && (rule.operationsOnly || normal) ? 'operations' : 'all';
+  ui.faultRepeat.value = rule.once || normal ? 'once' : 'repeat';
+  ui.faultRate.value = rule.probabilityPercent ?? 100;
+  ui.faultDelay.value = rule.delayMilliseconds || 3000;
+  ui.faultSession.value = '';
+  ui.faultAuth.hidden = controlMode !== 'token';
+  ui.faultResult.hidden = true;
+  ui.faults.showModal();
+  renderEmulator(target);
+  ui.faultKind.focus();
+}
+
+async function controlEmulator(action) {
+  if (controlPending || !ui.faults.open || isOffline()) return;
+  const body = { instance, target: selected, action };
+  const token = controlMode === 'token' ? ui.faultToken.value : '1';
+  if (!token) {
+    ui.faultToken.focus();
+    showControlResult('合言葉を入力してください。', false);
+    return;
+  }
+  if (action === 'apply') {
+    body.rule = {
+      fault: ui.faultKind.value, once: ui.faultRepeat.value === 'once', probabilityPercent: ui.faultRate.valueAsNumber,
+      delayMilliseconds: ui.faultKind.value === 'delay' ? ui.faultDelay.valueAsNumber : 0,
+      operationsOnly: ui.faultScope.value === 'operations',
+    };
+  }
+  if (action === 'disconnect') body.sessionId = Number(ui.faultSession.value);
+  controlPending = true;
+  updateFaultButtons();
+  ui.faultResult.hidden = true;
+  try {
+    const response = await fetch('api/emulator', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': encodeURIComponent(token) },
+      body: JSON.stringify(body),
+    });
+    const { message } = await response.json();
+    if (!message) throw new Error();
+    showControlResult(message, response.ok);
+  } catch {
+    showControlResult('操作結果を確認できません。現在の設定と接続状態を確認してください。', false);
+  } finally {
+    controlPending = false;
+    updateFaultButtons();
+  }
+
+  function showControlResult(message, ok) {
+    if (body.instance !== instance || body.target !== selected) return;
+    ui.faultResult.className = ok ? 'good' : 'bad';
+    ui.faultResult.textContent = message;
+    ui.faultResult.hidden = false;
+  }
 }
 
 /* ---- 送信 ---- */
@@ -1068,6 +1180,7 @@ const identityOf = (id) => {
 
 function select(id) {
   if (ui.settings.open) ui.settings.close();
+  if (ui.faults.open) ui.faults.close();
   // 書きかけの電文を、別の機器に送らないようにする
   drafts.set(identityOf(selected), ui.sendText.value);
   selected = id;
@@ -1087,6 +1200,7 @@ function renderOffline() {
   const offline = isOffline() && lastMessageAt !== null;
   document.body.classList.toggle('stale', offline);
   ui.offline.hidden = !offline;
+  if (ui.faults.open) updateFaultButtons();
   if (offline) ui.offline.textContent = `アプリにつながりません。表示は ${formatSince(new Date(lastMessageAt))} 時点のものです。つながり次第、自動で再開します。`;
 }
 
@@ -1117,10 +1231,12 @@ function connect() {
     }
     if (update.title) title = update.title;
     if (update.send) sendMode = update.send;
+    if (update.emulatorControl) controlMode = update.emulatorControl;
     if (update.targets) targets = update.targets;
     if (restarted) {
       ui.trace.close();
       ui.settings.close();
+      ui.faults.close();
     }
     if (update.settings) settings = update.settings;
     if (update.webSettings) webSettings = update.webSettings;
@@ -1173,6 +1289,13 @@ ui.onlyProblems.addEventListener('change', refresh);
 ui.hidePolls.addEventListener('change', refresh);
 document.querySelectorAll('input[name=format]').forEach((input) => input.addEventListener('change', () => { nodes.forEach((node) => { node.version = null; }); renderLog(); }));
 ui.save.addEventListener('click', save);
+ui.showFaults.addEventListener('click', showFaults);
+ui.faults.addEventListener('close', () => { ui.faultToken.value = ''; });
+ui.faultKind.addEventListener('change', updateFaultButtons);
+ui.faultSession.addEventListener('change', updateFaultButtons);
+ui.faultForm.addEventListener('submit', (event) => { event.preventDefault(); controlEmulator('apply'); });
+ui.faultReset.addEventListener('click', () => controlEmulator('reset'));
+ui.faultDisconnect.addEventListener('click', () => controlEmulator('disconnect'));
 ui.showSettings.addEventListener('click', showSettings);
 ui.traceSave.addEventListener('click', () => saveEntries(traceEntries(traceId), traceId));
 ui.send.addEventListener('submit', send);

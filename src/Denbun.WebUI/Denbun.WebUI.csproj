@@ -19,6 +19,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Denbun/Denbun.csproj" />
+    <ProjectReference Include="../Denbun.Emulator/Denbun.Emulator.csproj" />
   </ItemGroup>
 
   <ItemGroup>

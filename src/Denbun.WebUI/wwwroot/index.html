@@ -48,6 +48,14 @@
     </table>
   </section>
 
+  <section id="emulator" aria-label="機器エミュレータ" hidden>
+    <div class="emulator-info">
+      <strong id="fault-current"></strong>
+      <span id="fault-count" class="note"></span>
+      <p id="device-state"></p>
+    </div>
+    <button id="show-faults" type="button" class="quiet" aria-haspopup="dialog" hidden>異常設定・切断</button>
+  </section>
   <section id="terminals" class="terminals" aria-label="接続端末" hidden>
     <div class="peer-list">
       <div class="peer peer-header" aria-hidden="true">
@@ -95,6 +103,57 @@
   </form>
   <p id="send-result" class="send-result" role="status" hidden></p>
 </main>
+<dialog id="faults" aria-labelledby="faults-title">
+  <header>
+    <div>
+      <h2 id="faults-title">エミュレータの操作</h2>
+      <p id="fault-target"></p>
+    </div>
+    <form method="dialog"><button class="quiet">閉じる</button></form>
+  </header>
+  <div class="fault-body">
+    <p id="fault-active"></p>
+    <label id="fault-auth" hidden>合言葉<input id="fault-token" type="password" autocomplete="off"></label>
+    <form id="fault-form">
+      <div class="fault-fields">
+        <label>異常の種類
+          <select id="fault-kind">
+            <option value="silence">無応答</option>
+            <option value="delay">応答遅延</option>
+            <option value="invalidReply">不正応答</option>
+            <option value="disconnect">返信前に切断</option>
+          </select>
+        </label>
+        <label id="fault-scope-field">対象
+          <select id="fault-scope">
+            <option value="operations">操作のみ</option>
+            <option value="all">照会を含むすべて</option>
+          </select>
+        </label>
+        <label>適用回数
+          <select id="fault-repeat">
+            <option value="once">次の1回</option>
+            <option value="repeat">解除するまで</option>
+          </select>
+        </label>
+        <label>発生確率（%）<input type="number" id="fault-rate" value="100" min="1" max="100" required></label>
+        <label id="fault-delay-field" hidden>遅延時間（ms）
+          <input type="number" id="fault-delay" value="3000" min="1" max="600000" required>
+        </label>
+      </div>
+      <p class="note">機器の処理後に異常を起こします。全接続が対象です。</p>
+      <div class="fault-actions">
+        <button id="fault-reset" class="quiet" type="button">正常に戻す</button>
+        <button id="fault-apply" class="primary" type="submit">設定を適用</button>
+      </div>
+    </form>
+    <div class="fault-actions fault-disconnect">
+      <label>今すぐ切断する接続<select id="fault-session"></select></label>
+      <button id="fault-disconnect" class="quiet" type="button" disabled>切断する</button>
+    </div>
+    <p id="fault-result" role="status" hidden></p>
+  </div>
+</dialog>
 <dialog id="settings" aria-labelledby="settings-title">
   <header>
     <div>

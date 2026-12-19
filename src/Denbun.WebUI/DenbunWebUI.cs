@@ -67,6 +67,32 @@ public sealed class DenbunWebUI : IAsyncDisposable
     Add(count => new ServerTarget($"s{count}", server, History, Options.RecordMessages));
   }
 
+  /// <summary>
+  /// エミュレータを監視する。既に登録したサーバーなら同じ履歴を使う。
+  /// 画面からの操作には <see cref="WebUIOptions.AllowEmulatorControl"/> も必要。
+  /// </summary>
+  public void AddEmulator(DeviceEmulator device)
+  {
+    ArgumentNullException.ThrowIfNull(device);
+    if (!Options.Enabled)
+    {
+      return;
+    }
+
+    lock (_gate)
+    {
+      ObjectDisposedException.ThrowIf(_isDisposed, this);
+      var target = _targets.OfType<ServerTarget>().FirstOrDefault(t => t.Server == device.Server);
+      if (target is null)
+      {
+        target = new ServerTarget($"s{_targets.Count}", device.Server, History, Options.RecordMessages);
+        _targets.Add(target);
+      }
+
+      target.Emulator = device;
+    }
+  }
+
   /// <summary><see cref="WebUIOptions.Port"/> で待ち受けを始める。指定していない場合と、無効にしている場合は何もしない。</summary>
   /// <exception cref="IOException">ポートを使えない場合。</exception>
   public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -205,6 +231,14 @@ public sealed class DenbunWebUI : IAsyncDisposable
     lock (_gate)
     {
       return _targets.OfType<ClientTarget>().FirstOrDefault(t => t.Id == id)?.Client;
+    }
+  }
+
+  internal DeviceEmulator? FindEmulator(string id)
+  {
+    lock (_gate)
+    {
+      return _targets.OfType<ServerTarget>().FirstOrDefault(t => t.Id == id)?.Emulator;
     }
   }
 

@@ -173,7 +173,8 @@ For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults 
 | `RecordMessages` | `true` | False hides payloads, terminal IDs, terminators and device rejection details. Session numbers, times and outcomes remain. |
 | `HistoryCapacity` | `1000` | In-memory entries per target, at least 1. A round trip uses multiple entries. |
 | `AllowSend` | `false` | Allow sending to devices from the browser. |
-| `SendToken` | `null` | Token for sending. Configure access to the page separately. |
+| `AllowEmulatorControl` | `false` | Allow fault injection and disconnection only for servers registered with `AddEmulator`. Independent of `AllowSend`. |
+| `SendToken` | `null` | Token for sending and emulator control. Configure access to the page separately. |
 
 Select a target and click `適用中の設定` to view its settings and the monitoring page's recording options. This view is read-only. It shows the configured defaults for the connection. Individual request overrides and values negotiated with the OS are outside its scope. The poll list shows current intervals and results.
 
