@@ -707,6 +707,7 @@ internal sealed class Connection
       }
     }
 
+    var trace = _session is not null && kind == FrameKind.Request ? new RequestTrace(frame.Sequence) : null;
     _monitor.Received(frame, isResponse ? exchange!.Operation : null, isResponse ? FrameKind.Response : kind);
     if (kind == FrameKind.Ignore)
     {
@@ -716,7 +717,7 @@ internal sealed class Connection
     if (_session is not null && !isResponse)
     {
       // 応答は Handle の完了を待たずに渡す。対応する要求がない応答を別の要求として処理しない。
-      if (kind == FrameKind.Response || !_session.TryPost(frame))
+      if (kind == FrameKind.Response || !_session.TryPost(frame, trace))
       {
         throw new DispatchException(kind == FrameKind.Response
             ? "待っていない応答を受信しました。"

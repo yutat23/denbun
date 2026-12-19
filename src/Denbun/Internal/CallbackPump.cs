@@ -59,6 +59,7 @@ internal sealed class CallbackPump<T>
 
   private async Task RunAsync()
   {
+    RequestTrace.Clear();
     while (await _channel.Reader.WaitToReadAsync().ConfigureAwait(false))
     {
       while (_channel.Reader.TryRead(out var item))

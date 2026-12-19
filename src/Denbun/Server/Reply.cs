@@ -1,5 +1,24 @@
 namespace Denbun;
 
+/// <summary>サーバーが要求を処理した結果。電文の内容からは推測せず、アプリで判定する。</summary>
+public enum RequestOutcome
+{
+  /// <summary>要求された処理が成功した。</summary>
+  Succeeded,
+
+  /// <summary>要求が拒否された。</summary>
+  Rejected,
+
+  /// <summary>機器への操作は送信していない。</summary>
+  NotSent,
+
+  /// <summary>実行されたかどうか分からない。</summary>
+  Unknown,
+
+  /// <summary>処理が失敗した。</summary>
+  Failed,
+}
+
 /// <summary>受信した電文への返信。</summary>
 public sealed class Reply
 {
@@ -13,6 +32,15 @@ public sealed class Reply
 
   /// <summary>返信しない。</summary>
   public static Reply None { get; } = new(null);
+
+  internal RequestOutcome? Outcome { get; private init; }
+
+  /// <summary>
+  /// サーバーの要求処理の記録に結果を付ける。元の返信は変更せず、送る電文の内容も変えない。
+  /// 省略すると、監視画面は返信の有無と処理の成否だけを表示する。
+  /// </summary>
+  public Reply WithOutcome(RequestOutcome outcome)
+      => new(Content, Terminator, IsRaw, Data) { Outcome = outcome };
 
   internal string? Content { get; }
 

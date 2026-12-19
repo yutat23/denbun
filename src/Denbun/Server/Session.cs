@@ -14,7 +14,8 @@ public sealed partial class Session
   private readonly SemaphoreSlim _sending = new(1, 1);
 
   // 処理を待つ電文。あふれそうな間は受信を止め、相手の送信を待たせる
-  private readonly Channel<Frame> _received = Channel.CreateBounded<Frame>(ServerOptions.MaxPendingFrames);
+  private readonly Channel<(Frame Frame, RequestTrace? Trace)> _received =
+      Channel.CreateBounded<(Frame, RequestTrace?)>(ServerOptions.MaxPendingFrames);
   private readonly CancellationTokenSource _closing = new();
 
   // 利用者の処理に渡す。登録された処理が戻らなくても、切断や、他のセッションの停止を止めないよう、別の流れでキャンセルする
@@ -86,7 +87,29 @@ public sealed partial class Session
     return SendAsync(copy, _options.Framing!.Describe(copy), cancellationToken, isRaw: true);
   }
 
-  internal async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw = false)
+  internal async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw = false, bool isReply = false)
+  {
+    var correlationId = RequestTrace.CurrentId;
+    try
+    {
+      await WriteAsync(data, text, cancellationToken, isRaw, isReply, correlationId).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (correlationId.HasValue && !isReply && ex is DenbunException or OperationCanceledException)
+    {
+      // 一斉送信の失敗は呼び出し側で処理しても、送れなかった相手を追跡できるようにする。
+      Trace(TraceKind.Failed, e =>
+      {
+        e.CorrelationId = correlationId;
+        e.Reason = (ex as DenbunException)?.Reason;
+        e.IsCanceled = ex is OperationCanceledException;
+        e.Delivery = (ex as DenbunException)?.Delivery ?? DeliveryState.NotSent;
+        e.Error = "端末への送信が失敗しました。";
+      });
+      throw;
+    }
+  }
+
+  private async Task WriteAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw, bool isReply, long? correlationId)
   {
     await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
     try
@@ -103,6 +126,8 @@ public sealed partial class Session
       Log("送信", text);
       Trace(TraceKind.Sending, e =>
       {
+        e.CorrelationId = correlationId;
+        e.IsReply = isReply;
         e.Messages = [text];
         e.Data = data;
         e.IsRaw = isRaw;
@@ -195,11 +220,15 @@ public sealed partial class Session
   {
     while (await _received.Reader.WaitToReadAsync().ConfigureAwait(false))
     {
-      while (_received.Reader.TryRead(out var frame))
+      while (_received.Reader.TryRead(out var item))
       {
         if (IsConnected)
         {
-          await HandleAsync(handler, frame).ConfigureAwait(false);
+          await HandleAsync(handler, item.Frame, item.Trace).ConfigureAwait(false);
+        }
+        else if (item.Trace is { } trace)
+        {
+          FinishRequest(trace, null, "処理を始める前に切断しました。");
         }
       }
     }
@@ -215,9 +244,14 @@ public sealed partial class Session
       {
         while (decoder.TryRead(out var frame))
         {
+          var trace = new RequestTrace(frame.Sequence);
           Log("受信", frame.ToString());
-          Trace(TraceKind.Received, e => e.Frame = frame);
-          await AddAsync(frame).ConfigureAwait(false);
+          Trace(TraceKind.Received, e =>
+          {
+            e.Frame = frame;
+            e.CorrelationId = frame.Sequence;
+          });
+          await AddAsync(frame, trace).ConfigureAwait(false);
         }
 
         var count = await ReadAsync(buffer).ConfigureAwait(false);
@@ -274,9 +308,9 @@ public sealed partial class Session
     return await read.ConfigureAwait(false);
   }
 
-  private async Task AddAsync(Frame frame)
+  private async Task AddAsync(Frame frame, RequestTrace trace)
   {
-    var write = _received.Writer.WriteAsync(frame, _closing.Token).AsTask();
+    var write = _received.Writer.WriteAsync((frame, trace), _closing.Token).AsTask();
     if (!await write.CompletesWithinAsync(_options.BacklogTimeout, CancellationToken.None).ConfigureAwait(false))
     {
       // 受信を止めている間は相手の切断に気づけない。処理が切断を待っていると、いつまでも終わらない
@@ -287,30 +321,55 @@ public sealed partial class Session
     await write.ConfigureAwait(false);
   }
 
-  private async Task HandleAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler, Frame frame)
+  private async Task HandleAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler, Frame frame, RequestTrace? trace)
   {
+    Reply? reply = null;
+    string? error = null;
+    trace?.Enter();
     try
     {
-      var reply = await handler(this, frame, _handlerClosing.Token).ConfigureAwait(false);
+      reply = await handler(this, frame, _handlerClosing.Token).ConfigureAwait(false);
       if (reply is { IsNone: false })
       {
         var (data, text) = reply.Encode(_options.Framing!);
-        await SendAsync(data, text, _closing.Token, reply.IsRaw).ConfigureAwait(false);
+        await SendAsync(data, text, _closing.Token, reply.IsRaw, isReply: true).ConfigureAwait(false);
       }
     }
     catch (OperationCanceledException) when (!IsConnected)
     {
-      // 処理中に切断された
+      error = "処理中に切断しました。";
     }
     catch (DenbunException ex)
     {
+      error = reply is null ? "要求の処理中に通信が失敗しました。" : "返信に失敗しました。";
       _logger.LogInformation("{Name}: セッション {Id} に返信できませんでした: {Reason}", _options.Name, Id, ex.Message);
     }
     catch (Exception ex)
     {
+      error = reply is null ? "要求の処理で例外が発生しました。" : "返信に失敗しました。";
       // 1 件の処理の失敗で、他の電文やセッションを巻き込まない
       _logger.LogError(ex, "{Name}: セッション {Id} の電文の処理が例外を投げました", _options.Name, Id);
     }
+    finally
+    {
+      if (trace is not null)
+      {
+        trace.Dispose();
+        FinishRequest(trace, reply, error);
+      }
+    }
+  }
+
+  private void FinishRequest(RequestTrace trace, Reply? reply, string? error)
+  {
+    Trace(TraceKind.RequestFinished, e =>
+    {
+      e.CorrelationId = trace.Id;
+      e.Elapsed = trace.Elapsed;
+      e.IsReply = reply is { IsNone: false };
+      e.Outcome = reply?.Outcome;
+      e.Error = error;
+    });
   }
 
   private void Log(string direction, string text)

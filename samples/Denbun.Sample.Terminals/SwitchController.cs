@@ -92,7 +92,8 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
   {
     if (frame.Text == "?GET")
     {
-      return Reply.Text(await RefreshAsync(token));
+      var state = await RefreshAsync(token);
+      return Reply.Text(state).WithOutcome(state == "OFFLINE" ? RequestOutcome.Failed : RequestOutcome.Succeeded);
     }
 
     if (!TerminalProtocol.IsSwitch(frame))
@@ -109,24 +110,26 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
       if (!device.IsConnected)
       {
         await PublishAsync("OFFLINE");
-        return Reply.Text("OFFLINE");
+        return Reply.Text("OFFLINE").WithOutcome(RequestOutcome.NotSent);
       }
 
       Console.WriteLine($"端末 {id} から切替器へ X1={input}");
       _lastSequence = await _switcher.SwitchAsync(1, input, token);
       await PublishAsync($"INPUT {input}");
-      return Reply.Text("OK");
+      return Reply.Text("OK").WithOutcome(RequestOutcome.Succeeded);
     }
     catch (DeviceException)
     {
-      return Reply.Text("REJECTED");
+      return Reply.Text("REJECTED").WithOutcome(RequestOutcome.Rejected);
     }
     catch (DenbunException ex)
     {
       // 応答だけが失われたかもしれない。切替を送り直さず、復旧後の照会で状態を確認する。
       Console.WriteLine($"切替器 {ex.Reason} / {ex.Delivery}");
       await PublishAsync("OFFLINE");
-      return Reply.Text(ex.Delivery == DeliveryState.PossiblySent ? "UNKNOWN" : "OFFLINE");
+      return ex.Delivery == DeliveryState.PossiblySent
+          ? Reply.Text("UNKNOWN").WithOutcome(RequestOutcome.Unknown)
+          : Reply.Text("OFFLINE").WithOutcome(RequestOutcome.NotSent);
     }
     finally
     {

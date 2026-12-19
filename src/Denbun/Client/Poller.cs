@@ -143,6 +143,7 @@ internal sealed class Poller<T>(
 
   public override async Task RunAsync(ConnectionSupervisor supervisor)
   {
+    RequestTrace.Clear();
     using var stopping = CancellationTokenSource.CreateLinkedTokenSource(supervisor.Stopping, Removed);
     var token = stopping.Token;
 

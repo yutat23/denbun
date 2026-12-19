@@ -8,7 +8,7 @@ public sealed partial class Session
 
   internal SemaphoreSlim Writer => _sending;
 
-  internal bool TryPost(Frame frame) => _received.Writer.TryWrite(frame);
+  internal bool TryPost(Frame frame, RequestTrace? trace) => _received.Writer.TryWrite((frame, trace));
 
   /// <summary>この接続に要求を送り、最初の応答を返す。<see cref="ServerOptions.Classify"/> の指定が必要。</summary>
   /// <remarks>

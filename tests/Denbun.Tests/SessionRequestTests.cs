@@ -66,6 +66,12 @@ public class SessionRequestTests
     var operation = traces.Where(e => e.OperationId.HasValue).ToList();
     Assert.Equal([TraceKind.Sending, TraceKind.Received, TraceKind.Completed], operation.Select(e => e.Kind));
     Assert.Single(operation.Select(e => e.OperationId).Distinct());
+    var id = Assert.Single(traces, e => e.IsRequest).CorrelationId;
+    Assert.NotNull(id);
+    Assert.All(operation, e => Assert.Equal(id, e.CorrelationId));
+    Assert.Equal(id, Assert.Single(traces, e => e.IsReply && e.Kind == TraceKind.Sending).CorrelationId);
+    Assert.Equal(id, Assert.Single(traces, e => e.Kind == TraceKind.RequestFinished).CorrelationId);
+    Assert.All(traces.Where(e => e.Frame?.Text.StartsWith('!') == true), e => Assert.Null(e.CorrelationId));
     Assert.All(operation, e => Assert.Same(Assert.Single(server.Sessions), e.Session));
   }
 

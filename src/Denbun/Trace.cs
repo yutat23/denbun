@@ -28,6 +28,9 @@ public enum TraceKind
 
   /// <summary>クライアントまたはセッションの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>
   Failed,
+
+  /// <summary>サーバーが受けた要求の処理が終了した。返信する場合は書き込みの後。処理や返信の失敗も含む。</summary>
+  RequestFinished,
 }
 
 /// <summary>
@@ -52,6 +55,18 @@ public sealed class TraceEventArgs : EventArgs
   /// 操作に属さない通知や返信では null。
   /// </summary>
   public long? OperationId { get; internal set; }
+
+  /// <summary>
+  /// サーバーが受けた要求の追跡番号。要求電文の <see cref="Frame.Sequence"/> を使う。
+  /// 受信から Handle 内で開始した操作、一斉送信、返信、処理終了まで、同じプロセス内で共通。対象外なら null。
+  /// </summary>
+  public long? CorrelationId { get; internal set; }
+
+  /// <summary>サーバーが Handle の戻り値を返信する送信か。処理終了の記録では返信を試みたか。</summary>
+  public bool IsReply { get; internal set; }
+
+  /// <summary>処理終了の記録に付ける、アプリが指定した結果。返信の成否は <see cref="Error"/> で区別する。</summary>
+  public RequestOutcome? Outcome { get; internal set; }
 
   /// <summary>定期照会による操作か。</summary>
   public bool IsPoll { get; internal set; }
@@ -98,7 +113,7 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>サーバーの場合の相手。</summary>
   public Session? Session { get; internal set; }
 
-  /// <summary>送信を始めてから、応答がそろうまでの時間。<see cref="Request.Parse"/> の時間は含めない。そろわなければ、失敗するまでの時間。</summary>
+  /// <summary>サーバーの要求処理終了では受信から処理終了までの時間。それ以外では送信を始めてから、応答がそろうまでの時間。<see cref="Request.Parse"/> の時間は含めない。そろわなければ、失敗するまでの時間。</summary>
   public TimeSpan? Elapsed { get; internal set; }
 
   /// <summary>失敗または切断の理由。</summary>

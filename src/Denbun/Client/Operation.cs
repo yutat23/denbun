@@ -72,6 +72,8 @@ internal sealed class Operation
   /// <summary>記録で、送信と応答を対応付けるための番号。</summary>
   public long Id { get; } = Interlocked.Increment(ref _lastId);
 
+  public long? CorrelationId { get; } = RequestTrace.CurrentId;
+
   /// <summary>ログや監視画面に出す形の電文。バイト列で渡されたものは、読める形にしてある。</summary>
   public IReadOnlyList<string> Messages { get; }
 

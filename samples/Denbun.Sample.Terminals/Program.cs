@@ -170,7 +170,7 @@ static DenbunServer CreateStandaloneServer(int port)
       Volatile.Write(ref input, frame.Text[^1] - '0');
       var result = await server.BroadcastAsync($"!INPUT {input}");
       Console.WriteLine($"端末 {id} から切替 {input}、通知 {result.Succeeded}/{result.Total}");
-      return Reply.Text("OK");
+      return Reply.Text("OK").WithOutcome(RequestOutcome.Succeeded);
     }
     finally
     {

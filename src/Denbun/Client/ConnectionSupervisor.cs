@@ -82,6 +82,7 @@ internal sealed class ConnectionSupervisor
 
   private async Task RunAsync(Task previous)
   {
+    RequestTrace.Clear();
     var failures = 0;
     OperationSignature? suspect = null;
     try

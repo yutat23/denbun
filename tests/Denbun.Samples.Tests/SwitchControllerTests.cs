@@ -57,12 +57,14 @@ public sealed class SwitchControllerTests
     }, NullLogger<DenbunServer>.Instance);
     await stub.StartAsync(default);
     var commands = new ConcurrentQueue<string>();
+    var traces = new ConcurrentQueue<TraceEventArgs>();
     var options = SwitchController.Device(stub.Port);
     options.ReconnectInitialDelay = TimeSpan.FromMilliseconds(50);
     options.ResponseTimeout = TimeSpan.FromMilliseconds(750);
     await using var device = new DenbunClient(options);
     device.Traced += (_, e) =>
     {
+      traces.Enqueue(e);
       if (e.Kind == TraceKind.Sending)
       {
         commands.Enqueue(e.Messages[0]);
@@ -75,6 +77,7 @@ public sealed class SwitchControllerTests
     using var controller = new SwitchController(server, device);
     await controller.StartAsync(default);
     await server.StartAsync();
+    server.Traced += (_, e) => traces.Enqueue(e);
     var aNotices = new ConcurrentQueue<string>();
     var bNotices = new ConcurrentQueue<string>();
     await using var a = StartTerminal("A", server.Port, aNotices);
@@ -98,6 +101,33 @@ public sealed class SwitchControllerTests
       Assert.Equal("OFFLINE", (await b.RequestAsync("?GET")).Text);
       Assert.Equal(["X1=3", "X1=8"], commands.Where(s => s.StartsWith('X')));
       Assert.Equal("P", commands.Last());
+
+      var switched = await TraceOfAsync("?SET 3");
+      Assert.Equal(RequestOutcome.Succeeded, switched[^1].Outcome);
+      Assert.Equal("A", switched[0].Session!.TerminalId);
+      Assert.Equal(["?ID", "X1=3", "!INPUT 3", "!INPUT 3", "OK"], switched.SelectMany(e => e.Kind == TraceKind.Sending ? e.Messages : []));
+      Assert.Equal(["A", "B"], switched.Where(e => e.Kind == TraceKind.Sending && e.Messages[0] == "!INPUT 3")
+          .Select(e => e.Session!.TerminalId).Order());
+      Assert.Equal(["?SET 3", "ID A", ""], switched.Where(e => e.Kind == TraceKind.Received).Select(e => e.Frame!.Text));
+      Assert.Equal(2, switched.Where(e => e.OperationId.HasValue).Select(e => e.OperationId).Distinct().Count());
+      Assert.True(switched[^1].Elapsed >= TimeSpan.Zero);
+
+      var unknown = await TraceOfAsync("?SET 8");
+      Assert.Equal(RequestOutcome.Unknown, unknown[^1].Outcome);
+      Assert.Contains(unknown, e => e.Kind == TraceKind.Failed && e.Delivery == DeliveryState.PossiblySent);
+      Assert.DoesNotContain(unknown, e => e.Messages.Contains("!INPUT 8"));
+      var offline = await TraceOfAsync("?SET 5");
+      Assert.Equal(RequestOutcome.NotSent, offline[^1].Outcome);
+      Assert.DoesNotContain(offline, e => e.Session is null);
+      Assert.All(traces.Where(e => e.IsPoll), e => Assert.Null(e.CorrelationId));
+
+      async Task<TraceEventArgs[]> TraceOfAsync(string command)
+      {
+        var id = Assert.Single(traces, e => e.Frame?.Text == command).CorrelationId;
+        Assert.NotNull(id);
+        await Wait.UntilAsync(() => traces.Any(e => e.CorrelationId == id && e.Kind == TraceKind.RequestFinished), "処理終了");
+        return traces.Where(e => e.CorrelationId == id).ToArray();
+      }
     }
     finally
     {

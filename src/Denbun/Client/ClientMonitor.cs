@@ -293,6 +293,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         IsIgnored = isIgnored,
         IsRequest = kind == FrameKind.Request,
         OperationId = operation?.Id,
+        CorrelationId = session is not null && kind == FrameKind.Request ? frame.Sequence : operation?.CorrelationId,
         IsPoll = operation?.IsPoll ?? false,
       });
     }
@@ -324,6 +325,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       {
         Session = session,
         OperationId = operation.Id,
+        CorrelationId = operation.CorrelationId,
         IsPoll = operation.IsPoll,
         PlannedMessages = operation.Messages.Count,
         WrittenMessages = kind == TraceKind.Sending ? null : operation.WrittenMessages,

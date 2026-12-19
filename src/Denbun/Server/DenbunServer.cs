@@ -280,6 +280,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   private async Task AcceptAsync(Socket listener, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
+    RequestTrace.Clear();
     while (true)
     {
       Socket socket;

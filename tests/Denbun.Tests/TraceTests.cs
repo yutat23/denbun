@@ -315,8 +315,14 @@ public class TraceTests
 
     await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
     Assert.Equal(
-        [TraceKind.Connected, TraceKind.Received, TraceKind.Sending, TraceKind.Disconnected], traces.Select(e => e.Kind));
+        [TraceKind.Connected, TraceKind.Received, TraceKind.Sending, TraceKind.RequestFinished, TraceKind.Disconnected], traces.Select(e => e.Kind));
     Assert.All(traces, e => Assert.Equal(1, e.Session!.Id));
+    var request = traces.ElementAt(1);
+    Assert.Equal(request.Frame!.Sequence, request.CorrelationId);
+    Assert.All(traces.Skip(1).Take(3), e => Assert.Equal(request.CorrelationId, e.CorrelationId));
+    Assert.True(traces.ElementAt(2).IsReply);
+    Assert.Null(traces.ElementAt(3).Outcome);
+    Assert.Null(traces.Last().CorrelationId);
     Assert.Equal("half", traces.Last().IncompleteData);
   }
 
