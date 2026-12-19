@@ -7,6 +7,50 @@ namespace Denbun.Tests;
 
 public class ServerTests
 {
+  [Fact]
+  public async Task 終了した処理から派生したタスクで停止すると他の処理の終了を待つ()
+  {
+    await using var server = CreateServer();
+    var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var stopping = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Handle(async (session, frame, token) =>
+    {
+      if (frame.Text == "A")
+      {
+        _ = Task.Run(async () =>
+        {
+          await stop.Task;
+          stopping.SetResult(server.StopAsync());
+        });
+        return Reply.Text("DONE");
+      }
+      entered.SetResult();
+      await release.Task;
+      return Reply.None;
+    });
+    await server.StartAsync();
+    using var a = await ConnectAsync(server);
+    await a.WriteAsync("A\r");
+    Assert.Equal("DONE", await a.ReadAsync("#"));
+    using var b = await ConnectAsync(server);
+    await b.WriteAsync("B\r");
+    await entered.Task.WaitAsync(Wait.Limit);
+    stop.SetResult();
+    var stopped = await stopping.Task.WaitAsync(Wait.Limit);
+    try
+    {
+      await Task.Delay(50);
+      Assert.False(stopped.IsCompleted);
+    }
+    finally
+    {
+      release.TrySetResult();
+    }
+    await stopped.WaitAsync(Wait.Limit);
+  }
+
   private static DenbunServer CreateServer(Action<ServerOptions>? configure = null)
   {
     var options = new ServerOptions

@@ -18,7 +18,15 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private readonly Dictionary<long, (Session Session, Task Running)> _sessions = [];
 
   // 受信処理の中から StopAsync を呼ばれたことを知るための目印
-  private readonly AsyncLocal<Session?> _current = new();
+  private readonly AsyncLocal<Processing?> _current = new();
+
+  // 派生タスクにも目印が残るので、元の処理が戻ったら引き継いだ側でも無効にする。
+  private sealed class Processing : IDisposable
+  {
+    public volatile bool Active = true;
+
+    public void Dispose() => Active = false;
+  }
 
   private Func<Session, Frame, CancellationToken, Task<Reply>>? _handler;
   private Socket? _listener;
@@ -184,7 +192,16 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
         throw new InvalidOperationException("Handle は StartAsync より前に呼んでください。");
       }
 
-      _handler = handler ?? throw new ArgumentNullException(nameof(handler));
+      if (handler is null)
+      {
+        throw new ArgumentNullException(nameof(handler));
+      }
+
+      _handler = async (session, frame, token) =>
+      {
+        using var scope = _current.Value = new Processing();
+        return await handler(session, frame, token).ConfigureAwait(false);
+      };
     }
   }
 
@@ -253,7 +270,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
     // 前回の停止で待つのをやめていた場合も、残っている処理の終了を待つ。
     // 受信処理の中から呼ばれた場合に待つと、自分自身や、同じく停止を呼んだ他の受信処理と待ち合って止まる
-    var running = _current.Value is null ? sessions.Select(static s => s.Running) : [];
+    var running = _current.Value is { Active: true } ? [] : sessions.Select(static s => s.Running);
     await WaitAsync(Task.WhenAll([accepting, .. running]), cancellationToken).ConfigureAwait(false);
     if (listener is not null)
     {
@@ -371,7 +388,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   private async Task RunSessionAsync(Session session, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
-    _current.Value = session;
+    using var scope = _current.Value = new Processing();
     var announced = false;
     try
     {

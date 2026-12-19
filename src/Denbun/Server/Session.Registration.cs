@@ -55,7 +55,11 @@ public sealed partial class Session
       Decoder.Append(buffer, count);
     }
 
-    var registration = await _options.RegisterAsync!(first, _handlerClosing.Token).ConfigureAwait(false);
+    // 登録後の切断でも、登録処理が残したキャンセル通知に認証情報が含まれることがある。
+    // 通常のハンドラーとはトークンを分け、例外本体をログに渡さない。
+    var registrationClosing = new CancellationTokenSource();
+    _closing.Token.Register(() => registrationClosing.CancelInBackground(new SafeLogger(_logger, suppressMessageContent: true)));
+    var registration = await _options.RegisterAsync!(first, registrationClosing.Token).ConfigureAwait(false);
     if (registration is null || string.IsNullOrWhiteSpace(registration.TerminalId) || !reserve(this, registration.TerminalId))
     {
       return false;

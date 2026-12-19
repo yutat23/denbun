@@ -67,7 +67,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     {
       Enqueue(operation, supervisor);
     }
-    catch (DenbunException ex) when (ex.Reason is DenbunFailure.QueueFull or DenbunFailure.NotConnected)
+    catch (DenbunException ex) when (ex.Reason is DenbunFailure.QueueFull or DenbunFailure.NotConnected or DenbunFailure.ConnectionLost)
     {
       monitor.Failed(operation, ex);
       throw;

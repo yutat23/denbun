@@ -242,6 +242,45 @@ public class TerminalTests
   }
 
   [Fact]
+  public async Task 登録中と登録後の切断でキャンセル処理の例外に含まれる電文は記録しない()
+  {
+    const string secret = "REG_SECRET";
+    var logger = new ListLogger<DenbunServer>();
+    var options = Options();
+    options.RegistrationTimeout = TimeSpan.FromMilliseconds(500);
+    using var entered = new SemaphoreSlim(0);
+    options.RegisterAsync = async (frame, token) =>
+    {
+      token.Register(() => throw new InvalidOperationException(frame.Text));
+      if (frame.Text.StartsWith("WAIT", StringComparison.Ordinal))
+      {
+        entered.Release();
+        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+      }
+      return new TerminalRegistration("A", Reply.Text("READY"));
+    };
+    await using var server = new DenbunServer(options, logger);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var registered = await OpenAsync(server);
+    await registered.WriteAsync($"{secret}\r");
+    Assert.Equal("READY", await registered.ReadAsync());
+    using var timedOut = await OpenAsync(server);
+    await timedOut.WriteAsync($"WAIT {secret}\r");
+    Assert.True(await entered.WaitAsync(Wait.Limit));
+    await timedOut.WaitForCloseAsync();
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error) == 1, "登録の期限切れ");
+    using var stopped = await OpenAsync(server);
+    await stopped.WriteAsync($"WAIT {secret}\r");
+    Assert.True(await entered.WaitAsync(Wait.Limit));
+    await server.StopAsync();
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error) == 3, "キャンセル時の記録");
+    Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(secret, StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Fields, field => field.Contains(secret, StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(secret, StringComparison.Ordinal));
+  }
+
+  [Fact]
   public async Task 未登録と拒否と時間切れの接続は通常の処理に渡さない()
   {
     var options = Options();

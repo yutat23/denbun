@@ -685,6 +685,8 @@ public class InitializationTests
       o.Framing = Framing.Custom(Length);
       o.AutoReconnect = false;
     }, logger);
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    client.Traced += (_, e) => traces.Enqueue(e);
     client.Start();
     var queued = client.RequestAsync(Request.Raw("COMMAND"u8.ToArray()));
     using (var link = await device.AcceptAsync())
@@ -694,6 +696,8 @@ public class InitializationTests
     }
 
     Assert.Equal(DeliveryState.NotSent, (await Tests.Create.FailureAsync(queued)).Delivery);
+    await Wait.UntilAsync(() => traces.Any(t => t.Kind == TraceKind.Disconnected), "切断");
+    Assert.Equal(DenbunFailure.ProtocolViolation, traces.First(t => t.Kind == TraceKind.Disconnected).Reason);
     await client.StopAsync();
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(Secret, StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(Secret, StringComparison.Ordinal));

@@ -69,6 +69,27 @@ public class SessionRequestTests
   }
 
   [Fact]
+  public async Task 切断済みのセッションへの要求は未送信の失敗を一度だけ記録する()
+  {
+    await using var server = Server();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    link.ShutdownSend();
+    await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
+    var failure = await Create.FailureAsync(session.RequestAsync("Q"));
+    var trace = Assert.Single(traces, e => e.Kind == TraceKind.Failed);
+    Assert.Equal(DenbunFailure.ConnectionLost, failure.Reason);
+    Assert.Equal(failure.Reason, trace.Reason);
+    Assert.Equal(DeliveryState.NotSent, trace.Delivery);
+    Assert.NotNull(trace.OperationId);
+    Assert.Same(session, trace.Session);
+  }
+
+  [Fact]
   public async Task 直前の要求中に届き始めた余分な応答を次の要求に使わず本来の応答まで読む()
   {
     await using var server = Server();
