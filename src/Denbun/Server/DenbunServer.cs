@@ -23,9 +23,22 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   // 派生タスクにも目印が残るので、元の処理が戻ったら引き継いだ側でも無効にする。
   private sealed class Processing : IDisposable
   {
+    private readonly AsyncLocal<Processing?> _slot;
+    private readonly Processing? _previous;
     public volatile bool Active = true;
 
-    public void Dispose() => Active = false;
+    public Processing(AsyncLocal<Processing?> slot)
+    {
+      _slot = slot;
+      _previous = slot.Value;
+      slot.Value = this;
+    }
+
+    public void Dispose()
+    {
+      Active = false;
+      _slot.Value = _previous;
+    }
   }
 
   private Func<Session, Frame, CancellationToken, Task<Reply>>? _handler;
@@ -199,7 +212,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
       _handler = async (session, frame, token) =>
       {
-        using var scope = _current.Value = new Processing();
+        using var scope = new Processing(_current);
         return await handler(session, frame, token).ConfigureAwait(false);
       };
     }
@@ -388,13 +401,17 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   private async Task RunSessionAsync(Session session, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
-    using var scope = _current.Value = new Processing();
+    using var scope = new Processing(_current);
     var announced = false;
     try
     {
-      if (_options.RegisterAsync is not null && !await session.RegisterAsync(Reserve).ConfigureAwait(false))
+      if (_options.RegisterAsync is not null)
       {
-        return;
+        using var registering = new Processing(_current);
+        if (!await session.RegisterAsync(Reserve).ConfigureAwait(false))
+        {
+          return;
+        }
       }
 
       _logger.LogInformation("{Name}: セッション {Id} が {RemoteEndPoint} から接続しました", Name, session.Id, session.RemoteEndPoint);
@@ -429,6 +446,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     {
       try
       {
+        using var scope = new Processing(_current);
         ((EventHandler<Session>)handler)(this, session);
       }
       catch (Exception ex)

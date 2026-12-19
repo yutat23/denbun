@@ -242,6 +242,36 @@ public class TerminalTests
   }
 
   [Fact]
+  public async Task 登録電文の切り出し中に停止したら登録処理を始めない()
+  {
+    var options = Options();
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var release = new ManualResetEventSlim();
+    var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    options.Framing = Framing.Custom(data =>
+    {
+      started.TrySetResult();
+      release.Wait(Wait.Limit);
+      return data.Length;
+    });
+    options.RegisterAsync = (_, _) =>
+    {
+      registered.TrySetResult();
+      return Task.FromResult<TerminalRegistration?>(null);
+    };
+    await using var server = new DenbunServer(options);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await OpenAsync(server);
+    await link.WriteAsync("A\r");
+    await started.Task.WaitAsync(Wait.Limit);
+    await server.StopAsync().WaitAsync(Wait.Limit);
+    release.Set();
+    await Task.Delay(150);
+    Assert.False(registered.Task.IsCompleted);
+  }
+
+  [Fact]
   public async Task 登録中と登録後の切断でキャンセル処理の例外に含まれる電文は記録しない()
   {
     const string secret = "REG_SECRET";
@@ -275,6 +305,7 @@ public class TerminalTests
     Assert.True(await entered.WaitAsync(Wait.Limit));
     await server.StopAsync();
     await Wait.UntilAsync(() => logger.Entries.Count(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error) == 3, "キャンセル時の記録");
+    Assert.Equal(3, logger.Entries.Count(e => e.Message.Contains(nameof(InvalidOperationException), StringComparison.Ordinal)));
     Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(secret, StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Fields, field => field.Contains(secret, StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(secret, StringComparison.Ordinal));

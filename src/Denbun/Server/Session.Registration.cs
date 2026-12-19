@@ -58,7 +58,13 @@ public sealed partial class Session
     // 登録後の切断でも、登録処理が残したキャンセル通知に認証情報が含まれることがある。
     // 通常のハンドラーとはトークンを分け、例外本体をログに渡さない。
     var registrationClosing = new CancellationTokenSource();
-    _closing.Token.Register(() => registrationClosing.CancelInBackground(new SafeLogger(_logger, suppressMessageContent: true)));
+    _closing.Token.Register(() => Task.Run(() => CancelRegistration(registrationClosing)).Forget());
+    // 電文の切り出しが停止や期限切れをまたいだ場合は、アプリの登録処理を開始しない。
+    if (!IsReceiving)
+    {
+      return false;
+    }
+
     var registration = await _options.RegisterAsync!(first, registrationClosing.Token).ConfigureAwait(false);
     if (registration is null || string.IsNullOrWhiteSpace(registration.TerminalId) || !reserve(this, registration.TerminalId))
     {
@@ -72,5 +78,18 @@ public sealed partial class Session
     }
 
     return true;
+  }
+
+  private void CancelRegistration(CancellationTokenSource source)
+  {
+    try
+    {
+      source.Cancel();
+    }
+    catch (AggregateException ex)
+    {
+      _logger.LogError("{Name}: 端末登録のキャンセル処理が例外を投げました ({Types})",
+          _options.Name, string.Join(", ", ex.InnerExceptions.Select(e => e.GetType().Name)));
+    }
   }
 }

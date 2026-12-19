@@ -7,23 +7,40 @@ namespace Denbun.Tests;
 
 public class ServerTests
 {
-  [Fact]
-  public async Task 終了した処理から派生したタスクで停止すると他の処理の終了を待つ()
+  [Theory]
+  [InlineData("register")]
+  [InlineData("connected")]
+  [InlineData("handler")]
+  public async Task 終了した処理から派生したタスクで停止すると他の処理の終了を待つ(string source)
   {
-    await using var server = CreateServer();
     var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var stopping = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    server.Handle(async (session, frame, token) =>
+    DenbunServer? owner = null;
+    void ScheduleStop(string from, string? id)
     {
-      if (frame.Text == "A")
+      if (source == from && id == "A")
       {
         _ = Task.Run(async () =>
         {
           await stop.Task;
-          stopping.SetResult(server.StopAsync());
+          stopping.SetResult(owner!.StopAsync());
         });
+      }
+    }
+    await using var server = CreateServer(o => o.RegisterAsync = (frame, _) =>
+    {
+      ScheduleStop("register", frame.Text);
+      return Task.FromResult<TerminalRegistration?>(new TerminalRegistration(frame.Text, Reply.None));
+    });
+    owner = server;
+    server.SessionConnected += (_, session) => ScheduleStop("connected", session.TerminalId);
+    server.Handle(async (session, frame, token) =>
+    {
+      if (session.TerminalId == "A")
+      {
+        ScheduleStop("handler", session.TerminalId);
         return Reply.Text("DONE");
       }
       entered.SetResult();
@@ -32,10 +49,10 @@ public class ServerTests
     });
     await server.StartAsync();
     using var a = await ConnectAsync(server);
-    await a.WriteAsync("A\r");
+    await a.WriteAsync("A\rREQUEST\r");
     Assert.Equal("DONE", await a.ReadAsync("#"));
     using var b = await ConnectAsync(server);
-    await b.WriteAsync("B\r");
+    await b.WriteAsync("B\rREQUEST\r");
     await entered.Task.WaitAsync(Wait.Limit);
     stop.SetResult();
     var stopped = await stopping.Task.WaitAsync(Wait.Limit);
