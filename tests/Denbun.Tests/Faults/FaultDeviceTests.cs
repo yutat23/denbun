@@ -32,4 +32,38 @@ public class FaultDeviceTests
     Assert.Empty(device.Of(DeviceEventKind.Executed, 2));
     Assert.Equal(10, device.Value);
   }
+
+  [Theory]
+  [InlineData("#-06")]
+  [InlineData("!004GET 1XX")]
+  [InlineData("#005GET 100")]
+  [InlineData("#999GET 1")]
+  public async Task 長さを持つ形で壊れた要求は_実行せずに接続を閉じる(string data)
+  {
+    await using var device = new FaultDevice(lengthFramed: true);
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync("127.0.0.1", device.Port);
+
+    await tcp.GetStream().WriteAsync(Encoding.ASCII.GetBytes(data));
+
+    await Wait.UntilAsync(() => device.IsClosed(1), "接続が閉じる");
+    Assert.Single(device.Events, e => e.Kind == DeviceEventKind.BadFrame);
+    Assert.DoesNotContain(device.Events, e => e.Kind is DeviceEventKind.Received or DeviceEventKind.Executed);
+  }
+
+  [Fact]
+  public async Task 長さを持つ形で正しい要求には_同じ形で応答する()
+  {
+    await using var device = new FaultDevice(lengthFramed: true);
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync("127.0.0.1", device.Port);
+    var stream = tcp.GetStream();
+
+    // GET 7 の検査値は、G、E、T、空白、7 の文字コードの和の下位 8 ビット
+    await stream.WriteAsync(Encoding.ASCII.GetBytes("#005GET 737"));
+
+    var buffer = new byte[13];
+    await stream.ReadExactlyAsync(buffer).AsTask().WaitAsync(Wait.Limit);
+    Assert.Equal("#007VAL 7 08A", Encoding.ASCII.GetString(buffer));
+  }
 }

@@ -26,19 +26,37 @@ internal sealed class FaultSession : IAsyncDisposable
   /// <param name="configure">クライアントの設定を変える。</param>
   /// <param name="requireLogin">模擬機器がログインを求め、クライアントは接続直後の処理でログインする。</param>
   /// <param name="start">false なら、クライアントを始めない。<see cref="DenbunClient.Start"/> を試験の側で呼ぶ。</param>
-  public FaultSession(Action<ClientOptions>? configure = null, bool requireLogin = false, bool start = true)
+  /// <param name="lengthFramed">
+  /// 長さと検査値を持つ形(<see cref="LengthFrame"/>)で読み書きする。検査値は <see cref="ClientOptions.Classify"/> で確かめ、合わなければ例外を投げる。
+  /// </param>
+  public FaultSession(Action<ClientOptions>? configure = null, bool requireLogin = false, bool start = true, bool lengthFramed = false)
   {
-    Device = new FaultDevice(requireLogin);
+    LengthFramed = lengthFramed;
+    Device = new FaultDevice(requireLogin, lengthFramed);
     Client = new DenbunClient(Create.Options(Device.Port, options =>
     {
-      options.Classify = frame => frame.Text.StartsWith("EVT ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response;
+      options.Framing = lengthFramed
+          ? Framing.Custom(LengthFrame.ReadLength, maxFrameBytes: MaxFrameBytes)
+          : Framing.Delimited(System.Text.Encoding.ASCII, "\r", maxFrameBytes: MaxFrameBytes);
+
+      // 検査値は、応答として受け付ける前にここで確かめる。Parse では確かめない
+      options.Classify = frame => Checked(frame).StartsWith("EVT ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response;
       if (requireLogin)
       {
         options.InitializeAsync = async (session, ct) =>
         {
-          await session.SendAsync("LOGIN", ct);
+          if (lengthFramed)
+          {
+            await session.SendRawAsync(System.Text.Encoding.ASCII.GetBytes(LengthFrame.Encode("LOGIN")), ct);
+          }
+          else
+          {
+            await session.SendAsync("LOGIN", ct);
+          }
+
+          // 接続直後の処理では Classify を通らないので、検査値もここで確かめる
           var reply = await session.ReceiveAsync(ct);
-          if (reply.Text != "WELCOME")
+          if (Checked(reply) != "WELCOME")
           {
             throw new DeviceException($"ログインできません: {reply.Text}");
           }
@@ -54,7 +72,12 @@ internal sealed class FaultSession : IAsyncDisposable
     }
   }
 
+  /// <summary>1 電文の最大バイト数。壊れた長さや終端のない応答を試すため、小さくしてある。</summary>
+  public const int MaxFrameBytes = LengthFrame.MaxBytes;
+
   public FaultDevice Device { get; }
+
+  public bool LengthFramed { get; }
 
   public DenbunClient Client { get; }
 
@@ -64,9 +87,8 @@ internal sealed class FaultSession : IAsyncDisposable
   public int Next() => Interlocked.Increment(ref _number);
 
   /// <summary>値を設定する要求。応答の番号と種類を確かめてから、拒否かどうかを判定する。</summary>
-  public static Request<bool> Set(int number, int value) => Request
-      .Create($"SET {number} {value}")
-      .Parse(response => Read(response.Last.Text, number) switch
+  public Request<bool> Set(int number, int value) => Build($"SET {number} {value}")
+      .Parse(response => Read(PayloadOf(response.Last), number) switch
       {
         ["OK"] => true,
         ["NG"] => throw new DeviceException($"機器が {number} を拒否しました。"),
@@ -74,13 +96,27 @@ internal sealed class FaultSession : IAsyncDisposable
       });
 
   /// <summary>値を照会する要求。</summary>
-  public static Request<int> Get(int number) => Request
-      .Create($"GET {number}")
-      .Parse(response => Read(response.Last.Text, number) switch
+  public Request<int> Get(int number) => Build($"GET {number}")
+      .Parse(response => Read(PayloadOf(response.Last), number) switch
       {
         ["VAL", var value] => int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
         var words => throw new FormatException($"照会の応答ではありません: {string.Join(" ", words)}"),
       });
+
+  /// <summary>トレースに残る電文の文字列。長さを持つ形では、組み立てた電文全体。</summary>
+  public string Wire(string payload) => LengthFramed ? LengthFrame.Encode(payload) : payload;
+
+  private Request Build(string payload)
+      => LengthFramed ? Request.Raw(System.Text.Encoding.ASCII.GetBytes(LengthFrame.Encode(payload))) : Request.Create(payload);
+
+  /// <summary>検査を済ませた電文の本文。</summary>
+  private string PayloadOf(Frame frame) => LengthFramed ? LengthFrame.PayloadOf(frame.Text) : frame.Text;
+
+  /// <summary>検査値を確かめて本文を返す。合わなければ例外を投げる。</summary>
+  private string Checked(Frame frame)
+      => !LengthFramed ? frame.Text
+          : LengthFrame.IsValid(frame.Text) ? LengthFrame.PayloadOf(frame.Text)
+          : throw new FormatException($"検査値が合いません: {frame.Text}");
 
   /// <summary>値を設定する。番号は呼ぶたびに振る。</summary>
   /// <param name="shape">要求の形を変える(待ち期限、前に送る電文など)。</param>
@@ -88,7 +124,7 @@ internal sealed class FaultSession : IAsyncDisposable
   {
     var n = number ?? Next();
     var request = Set(n, value);
-    return RunAsync(n, $"SET {n} {value}", async () =>
+    return RunAsync(n, Wire($"SET {n} {value}"), async () =>
     {
       await Client.RequestAsync(shape?.Invoke(request) ?? request, token);
       return null;
@@ -99,7 +135,7 @@ internal sealed class FaultSession : IAsyncDisposable
   public Task<Outcome> GetAsync(int? number = null, CancellationToken token = default)
   {
     var n = number ?? Next();
-    return RunAsync(n, $"GET {n}", async () => await Client.RequestAsync(Get(n), token));
+    return RunAsync(n, Wire($"GET {n}"), async () => await Client.RequestAsync(Get(n), token));
   }
 
   public async ValueTask DisposeAsync()
@@ -246,6 +282,13 @@ internal sealed class FaultSession : IAsyncDisposable
     var recorded = Traces.Where(t => t.OperationId == operations[0] && results.Contains(t.Kind)).ToList();
     Assert.Single(recorded);
     return recorded[0];
+  }
+
+  /// <summary>操作の応答として受け付けた電文の数(受信のトレースのうち、その操作のもの)。</summary>
+  public async Task<int> ResponsesReceivedAsync(Outcome outcome)
+  {
+    var result = await ResultOfAsync(outcome);
+    return Traces.Count(t => t.Kind == TraceKind.Received && t.OperationId == result.OperationId);
   }
 
   /// <summary>4 と 5 を、この組で呼び出した全ての操作について確かめる。</summary>

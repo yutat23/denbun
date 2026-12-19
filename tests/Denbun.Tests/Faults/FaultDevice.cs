@@ -39,6 +39,98 @@ public enum FaultKind
 
   /// <summary>何も変えずに、普段どおり実行して応答する。<see cref="Fault.Hold"/> で進行を止めるときに使う。</summary>
   Normal,
+
+  /// <summary>実行し、別の電文番号の応答を返す(取り違え)。</summary>
+  WrongNumber,
+
+  /// <summary>実行し、別の種類の応答を返す(<c>SET</c> に <c>VAL</c>、<c>GET</c> に <c>OK</c>)。</summary>
+  WrongKind,
+
+  /// <summary>実行せず、別の電文番号の <c>NG</c> を返す。</summary>
+  WrongNumberRejection,
+
+  /// <summary>終端(CR)を付けずに、最大長を超えるデータを書く。CR で区切る形で使う。</summary>
+  Unterminated,
+
+  /// <summary>実行し、検査値の合わない応答を返す。長さを持つ形で使う。</summary>
+  BadChecksum,
+
+  /// <summary>実行し、長さの欄を実際より長くした応答を返す。続きは送らない。長さを持つ形で使う。</summary>
+  LengthLonger,
+
+  /// <summary><see cref="LengthLonger"/> の応答を書いた後、切断する。</summary>
+  LengthLongerThenDisconnect,
+
+  /// <summary>実行し、長さの欄を最大長より大きくした応答を返す。長さを持つ形で使う。</summary>
+  LengthOverMax,
+
+  /// <summary>実行し、長さの欄を数字でなくした応答を返す。長さを持つ形で使う。</summary>
+  LengthUnreadable,
+
+  /// <summary>実行し、長さの欄を実際より短くした応答を返す。長さを持つ形で使う。</summary>
+  LengthShorter,
+}
+
+/// <summary>
+/// 長さと検査値を持つ電文の形。<c>#</c>、本文の長さ(10 進 3 桁)、本文、検査値(本文のバイトの和の下位 8 ビット、16 進 2 桁)。
+/// 本文は ASCII に限る。長さと検査値を、文字数と文字コードの和で計算しているため。
+/// </summary>
+internal static class LengthFrame
+{
+  /// <summary>本文以外のバイト数。</summary>
+  public const int Overhead = 6;
+
+  /// <summary>1 電文の最大バイト数。壊れた長さや終端のない応答を試すため、小さくしてある。</summary>
+  public const int MaxBytes = 64;
+
+  public static string Encode(string payload) => Encode(payload, payload.Length, Checksum(payload));
+
+  public static string Encode(string payload, int length, int checksum)
+      => FormattableString.Invariant($"#{length:D3}{payload}{checksum & 0xFF:X2}");
+
+  public static int Checksum(string payload) => payload.Sum(c => c) & 0xFF;
+
+  /// <summary>クライアントの切り出しに渡す。先頭が <c>#</c> でないか、長さの欄が数字 3 桁でなければ例外を投げる。</summary>
+  public static int? ReadLength(ReadOnlySpan<byte> received)
+  {
+    if (received.Length < 4)
+    {
+      return null;
+    }
+
+    return TryReadLength(received[..4], out var length) ? Overhead + length : throw new FormatException("長さの欄が不正です。");
+  }
+
+  /// <summary>先頭 4 バイトが <c>#</c> と数字 3 桁なら、本文の長さを返す。符号や空白は認めない。</summary>
+  public static bool TryReadLength(ReadOnlySpan<byte> header, out int length)
+  {
+    length = 0;
+    if (header[0] != (byte)'#')
+    {
+      return false;
+    }
+
+    foreach (var b in header[1..4])
+    {
+      if (b is < (byte)'0' or > (byte)'9')
+      {
+        return false;
+      }
+
+      length = length * 10 + (b - '0');
+    }
+
+    return true;
+  }
+
+  /// <summary>切り出した電文の検査値が合うか。</summary>
+  public static bool IsValid(string frame)
+      => frame.Length >= Overhead
+          && int.TryParse(frame[^2..], System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var checksum)
+          && checksum == Checksum(frame[4..^2]);
+
+  /// <summary>検査値を確かめずに本文を取り出す。検査は <see cref="IsValid"/> で先に行う。</summary>
+  public static string PayloadOf(string frame) => frame[4..^2];
 }
 
 /// <summary>
@@ -57,7 +149,7 @@ internal enum DeviceEventKind
   /// <summary>接続直後の処理(ログイン)。<see cref="DeviceEvent.Text"/> は ok、dropped、held のどれか。</summary>
   Login,
 
-  /// <summary>応答を書き始めた。</summary>
+  /// <summary>応答を書き始めた。<see cref="DeviceEvent.Text"/> は、実際に書くバイト列を ASCII で表したもの。</summary>
   Writing,
 
   /// <summary>応答の一部を書いた。<see cref="DeviceEvent.Text"/> は、それまでに書いたバイト数か、書いた部分。</summary>
@@ -67,6 +159,9 @@ internal enum DeviceEventKind
 
   /// <summary>故障の指定に従って、模擬機器の側から切断した。</summary>
   Dropped,
+
+  /// <summary>形の壊れた要求を受信した。実行せずに接続を閉じる。<see cref="DeviceEvent.Text"/> は受信したデータ。</summary>
+  BadFrame,
   Closed,
 }
 
@@ -102,9 +197,11 @@ internal sealed class FaultDevice : IAsyncDisposable
   /// <param name="requireLogin">
   /// 接続ごとに、最初の電文として <c>LOGIN</c> を求めて <c>WELCOME</c> を返す。それまでに届いた電文は記録するが実行しない。
   /// </param>
-  public FaultDevice(bool requireLogin = false)
+  /// <param name="lengthFramed">CR で区切る代わりに、<see cref="LengthFrame"/> の形で読み書きする。</param>
+  public FaultDevice(bool requireLogin = false, bool lengthFramed = false)
   {
     RequireLogin = requireLogin;
+    LengthFramed = lengthFramed;
     var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
     Port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -114,6 +211,8 @@ internal sealed class FaultDevice : IAsyncDisposable
   public int Port { get; }
 
   public bool RequireLogin { get; }
+
+  public bool LengthFramed { get; }
 
   /// <summary>今の値。</summary>
   public int Value => Volatile.Read(ref _value);
@@ -258,7 +357,7 @@ internal sealed class FaultDevice : IAsyncDisposable
   {
     var lines = Channel.CreateUnbounded<string>();
     var handling = Task.CompletedTask;
-    var line = new StringBuilder();
+    var pending = new List<byte>();
     var buffer = new byte[1024];
     try
     {
@@ -272,16 +371,16 @@ internal sealed class FaultDevice : IAsyncDisposable
           return;
         }
 
-        for (var i = 0; i < count; i++)
+        pending.AddRange(buffer.Take(count));
+        while (TryTake(pending, out var text) is { } isValid)
         {
-          if (buffer[i] != (byte)'\r')
+          if (!isValid)
           {
-            line.Append((char)buffer[i]);
-            continue;
+            // 形の壊れた要求は実行せず、接続を閉じる
+            Add(DeviceEventKind.BadFrame, connection, null, text);
+            return;
           }
 
-          var text = line.ToString();
-          line.Clear();
           Add(DeviceEventKind.Received, connection, NumberOf(text), text);
           lines.Writer.TryWrite(text);
         }
@@ -300,6 +399,58 @@ internal sealed class FaultDevice : IAsyncDisposable
       tcp.Dispose();
       Add(DeviceEventKind.Closed, connection);
     }
+  }
+
+  /// <summary>受信したバイト列から、先頭の電文の本文を取り出す。取り出した分は必ず消費する。</summary>
+  /// <returns>まだそろっていなければ null。電文を取り出せたら true。形が壊れていれば false で、<paramref name="text"/> は受信したデータ。</returns>
+  private bool? TryTake(List<byte> pending, out string text)
+  {
+    text = "";
+    if (!LengthFramed)
+    {
+      var end = pending.IndexOf((byte)'\r');
+      if (end < 0)
+      {
+        return pending.Count > LengthFrame.MaxBytes ? Invalid(pending, out text) : null;
+      }
+
+      text = Encoding.ASCII.GetString([.. pending.Take(end)]);
+      pending.RemoveRange(0, end + 1);
+      return true;
+    }
+
+    if (pending.Count < 4)
+    {
+      return null;
+    }
+
+    if (!LengthFrame.TryReadLength(pending.Take(4).ToArray(), out var length) || LengthFrame.Overhead + length > LengthFrame.MaxBytes)
+    {
+      return Invalid(pending, out text);
+    }
+
+    if (pending.Count < LengthFrame.Overhead + length)
+    {
+      return null;
+    }
+
+    var frame = Encoding.ASCII.GetString([.. pending.Take(LengthFrame.Overhead + length)]);
+    pending.RemoveRange(0, LengthFrame.Overhead + length);
+    if (!LengthFrame.IsValid(frame))
+    {
+      text = frame;
+      return false;
+    }
+
+    text = LengthFrame.PayloadOf(frame);
+    return true;
+  }
+
+  private static bool Invalid(List<byte> pending, out string text)
+  {
+    text = Encoding.ASCII.GetString([.. pending]);
+    pending.Clear();
+    return false;
   }
 
   private static int? NumberOf(string text)
@@ -393,6 +544,9 @@ internal sealed class FaultDevice : IAsyncDisposable
       case FaultKind.DisconnectBeforeExecute:
         Drop(tcp, connection);
         return false;
+      case FaultKind.WrongNumberRejection:
+        await WriteAsync(stream, connection, number, $"NG {number + 100}", null);
+        return true;
     }
 
     var reply = Execute(connection, number, text.Split(' '));
@@ -423,13 +577,53 @@ internal sealed class FaultDevice : IAsyncDisposable
       case FaultKind.WrongReply:
         reply = $"XX {number}";
         break;
+      case FaultKind.WrongNumber:
+        reply = string.Join(" ", reply.Split(' ').Select((word, i) => i == 1 ? (number + 100).ToString(System.Globalization.CultureInfo.InvariantCulture) : word));
+        break;
+      case FaultKind.WrongKind:
+        reply = reply.StartsWith("OK ", StringComparison.Ordinal) ? $"VAL {number} {Value}" : $"OK {number}";
+        break;
       case FaultKind.Delay:
         await Task.Delay(fault.Delay, _stop.Token);
         break;
+      case FaultKind.LengthLongerThenDisconnect:
+        await WriteAsync(stream, connection, number, reply, null, raw: Malformed(fault.Kind, reply));
+        Drop(tcp, connection);
+        return false;
+      case FaultKind.Unterminated or FaultKind.BadChecksum or FaultKind.LengthLonger or FaultKind.LengthOverMax
+          or FaultKind.LengthUnreadable or FaultKind.LengthShorter:
+        await WriteAsync(stream, connection, number, reply, null, raw: Malformed(fault.Kind, reply));
+        return true;
     }
 
     await WriteAsync(stream, connection, number, reply, fault?.Kind == FaultKind.Trickle ? fault.Delay : null);
     return true;
+  }
+
+  /// <summary>切り出しや検査で誤りになる応答のバイト列。</summary>
+  private byte[] Malformed(FaultKind kind, string reply)
+  {
+    if (kind == FaultKind.Unterminated)
+    {
+      return Encoding.ASCII.GetBytes(new string('X', 100));
+    }
+
+    if (!LengthFramed)
+    {
+      throw new InvalidOperationException($"{kind} は、長さを持つ形でだけ使えます。");
+    }
+
+    var checksum = LengthFrame.Checksum(reply);
+    var frame = kind switch
+    {
+      FaultKind.BadChecksum => LengthFrame.Encode(reply, reply.Length, checksum + 1),
+      FaultKind.LengthLonger or FaultKind.LengthLongerThenDisconnect => LengthFrame.Encode(reply, reply.Length + 5, checksum),
+      FaultKind.LengthOverMax => LengthFrame.Encode(reply, 999, checksum),
+      FaultKind.LengthShorter => LengthFrame.Encode(reply, reply.Length - 2, checksum),
+      FaultKind.LengthUnreadable => "#ABC" + LengthFrame.Encode(reply)[4..],
+      _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+    return Encoding.ASCII.GetBytes(frame);
   }
 
   private void Drop(TcpClient tcp, int connection)
@@ -465,10 +659,13 @@ internal sealed class FaultDevice : IAsyncDisposable
   }
 
   /// <summary>応答を書く。期限切れの後などで相手が既に閉じていれば、書き込みの失敗を記録する。</summary>
-  private async Task WriteAsync(NetworkStream stream, int connection, int? number, string reply, TimeSpan? interval, bool withTerminator = true)
+  /// <param name="withTerminator">false なら、電文の最後の 1 バイト(CR か検査値の 2 文字目)の手前までを書く。</param>
+  /// <param name="raw">指定すると、<paramref name="reply"/> を組み立てずに、このバイト列を書く。</param>
+  private async Task WriteAsync(NetworkStream stream, int connection, int? number, string reply, TimeSpan? interval, bool withTerminator = true, byte[]? raw = null)
   {
-    var bytes = Encoding.ASCII.GetBytes(withTerminator ? reply + "\r" : reply);
-    Add(DeviceEventKind.Writing, connection, number, reply);
+    var whole = raw ?? Encoding.ASCII.GetBytes(LengthFramed ? LengthFrame.Encode(reply) : reply + "\r");
+    var bytes = withTerminator ? whole : whole[..^1];
+    Add(DeviceEventKind.Writing, connection, number, Encoding.ASCII.GetString(bytes));
     try
     {
       if (interval is { } wait)
