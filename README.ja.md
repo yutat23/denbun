@@ -451,6 +451,8 @@ dotnet run --project samples/Denbun.Sample.Terminals -- A
 dotnet run --project samples/Denbun.Sample.Terminals -- B
 ```
 
+`server` と `controller` は、同じ PC の http://localhost:8080/ で[端末ごとの通信履歴](#監視画面web-ui)も表示します。
+
 両端末に `現在 INPUT 1` が出たら、A で `3` を入力します。サーバーが A に ID を照会し、A と B に `!INPUT 3` を通知すると、A に `切替完了` が出ます。B を `quit` で終了して A で別の番号に切り替え、B を起動し直すと、B が現在の入力を照会して表示します。サーバーで `A` と入力すると A だけに照会できます。
 
 この例では接続直後に端末が `HELLO A` か `HELLO B` を送り、`READY` を待ちます。サーバーでは次の設定を `new DenbunServer(options)` に渡します。
@@ -504,6 +506,8 @@ dotnet run --project samples/Denbun.Sample.Terminals -- controller
 dotnet run --project samples/Denbun.Sample.Terminals -- A
 dotnet run --project samples/Denbun.Sample.Terminals -- B
 ```
+
+http://localhost:8080/ で「制御サーバー」を選ぶと端末側の通信が、「switcher」を選ぶと切替器側の通信が見られます。
 
 1. 両端末に `現在 INPUT 1` が出たら、A に `3` を入力します。サーバーは A に ID を照会し、切替器に `X1=3` を送ります。切替器が `#` を返すと、両端末に `!INPUT 3`、A に `切替完了` が表示されます。同じ入力への切替では変更通知を省きます。
 2. 切替器のコンソールで `lose` と入力し、B で `8` を入力します。切替器は操作を実行し、応答だけを返しません。2 秒で応答期限が切れると B に結果不明、両端末に `!OFFLINE` が出ます。結果と通知の表示順は前後します。切替を再送せず、再接続後に `P` で状態を照会し、両端末に `!INPUT 8` を通知します。
@@ -682,6 +686,12 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 `AddDenbun` で登録したクライアントと、DI に登録した `DenbunServer` が自動で並びます。要求と応答は 1 行にまとまり、かかった時間、失敗の理由、機器に届いた可能性があるかが分かります。
 既定では、同じコンピューターからしか開けず、画面からの送信もできません。ASP.NET Core のアプリに組み込む方法と設定は、[Denbun.WebUI の README](./src/Denbun.WebUI/README.md) にあります。
 
+[操作端末のサンプル](#操作端末と制御サーバー)で「制御サーバー」を選ぶと、各端末の状態、接続先のアドレス、接続・切断時刻、最終通信時刻、送受信件数を確認できます。端末の行を押すと、その端末の履歴に絞り込めます。
+
+![端末 B の切断と再接続を表示した監視画面](./docs/images/webui-terminals.png)
+
+この例では、端末 B は接続 #2 を切断し、#3 でつなぎ直しました。「すべての接続」で前後を続けて見たり、#2 だけを選んで切断前の記録を保存したりできます。端末登録を使わない場合や `RecordMessages = false` の場合は、接続番号ごとに表示します。
+
 独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、処理はすぐに終え、その中で送信や停止の完了を待たないでください。複数のスレッドから同時に呼ばれることがあります。操作の結果は、操作を受け付けた順に届くとは限りません(接続が切れたときは、送信を待っていた操作の失敗が、送信中だった操作の失敗より先に届くことがあります)。同じ操作の記録は `OperationId` で対応付けてください。
 
 `SendInterval` を設定して `PrecededBy` を使うと、1 つの操作の送信の記録(`TraceKind.Sending`)が、書き込みごとに同じ `OperationId` で通知されます。操作の結果の記録には、送る予定だった電文数(`PlannedMessages`)と、書き込みを終えた電文数(`WrittenMessages`)が入ります。接続が途中で切れたときに、どこまで書いたかが分かります。ただし、機器が受け取ったかどうかは分かりません。送り直してよいかは、`Delivery` で判断してください。
@@ -698,7 +708,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 | `DeviceException` のメッセージ | `Parse` や接続直後の処理の中で書いた文。呼び出し側、ログ、監視画面に届く | 受信内容や認証情報を入れない |
 | 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` のメッセージは、警告ログと、待っていた操作の `InnerException` に残る | `DeviceException` のメッセージに受信内容や認証情報を入れない |
 | `Traced` イベント | 電文の内容 | 受け取る側で扱いを決める |
-| 監視画面の記録と接続先の状態 | 電文の内容、`DeviceException` のメッセージ | `RecordMessages` を `false` にする。時刻、長さ、結果の種類だけが残り、`DeviceException` のメッセージも表示されなくなる |
+| 監視画面の記録と接続先の状態 | 電文の内容、端末 ID、`DeviceException` のメッセージ | `RecordMessages` を `false` にするとこれらを伏せる。接続番号、アドレス、時刻、長さ、結果の種類、件数は残る |
 | 監視画面からの送信のログと結果 | 送信元、送信先、結果。`RecordMessages` が `true` なら内容も | `RecordMessages` を `false` にする。内容の代わりに長さが残り、文字コードで表せなかった文字も示さない |
 
 ## 注意

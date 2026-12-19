@@ -453,6 +453,8 @@ dotnet run --project samples/Denbun.Sample.Terminals -- A
 dotnet run --project samples/Denbun.Sample.Terminals -- B
 ```
 
+Both `server` and `controller` show [terminal history](#monitoring-page-web-ui) at http://localhost:8080/ on the same computer.
+
 Wait for `現在 INPUT 1` on both terminals and enter `3` on A. The server asks A for its ID and sends `!INPUT 3` to both terminals. A prints `切替完了` when the switch succeeds. Exit B with `quit`, select another input on A and restart B. B queries the current input and displays it. Enter `A` on the server to query just A.
 
 Each terminal sends `HELLO A` or `HELLO B` on connection and waits for `READY`. Pass these settings to `new DenbunServer(options)`.
@@ -506,6 +508,8 @@ dotnet run --project samples/Denbun.Sample.Terminals -- controller
 dotnet run --project samples/Denbun.Sample.Terminals -- A
 dotnet run --project samples/Denbun.Sample.Terminals -- B
 ```
+
+Open http://localhost:8080/ and select `制御サーバー` for terminal traffic or `switcher` for device traffic.
 
 1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `X1=3` to the switcher. Once the switcher replies with `#`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
 2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `P` and sends `!INPUT 8` to both terminals. It never retries the switch.
@@ -684,6 +688,12 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
 
+In the [terminal sample](#operator-terminals-and-control-server), select `制御サーバー` to see each terminal’s status, address, connection or disconnection time, last activity and message counts. Select a terminal to filter the history.
+
+![Terminal B disconnecting and reconnecting](./docs/images/webui-terminals.png)
+
+Here, B disconnected from session #2 and reconnected as #3. Use `すべての接続` to follow both sessions, or select just #2 to save the traffic before the disconnect. Without terminal registration or with `RecordMessages = false`, the page lists each session separately.
+
 To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete. Handlers may be called from several threads at once. Operation results do not necessarily arrive in the order the operations were accepted (when the connection drops, failures of operations waiting to be sent can arrive before the failure of the operation being sent). Match the events of one operation by `OperationId`.
 
 With `SendInterval` set and `PrecededBy` in use, a single operation emits a `TraceKind.Sending` trace for each write, all with the same `OperationId`. The operation's result trace includes the number of messages it planned to send (`PlannedMessages`) and the number of messages written (`WrittenMessages`). If the connection drops partway through, this shows how many writes completed. It does not show whether the device received them; use `Delivery` to decide whether to resend.
@@ -700,7 +710,7 @@ If messages carry passwords or personal information, check where each kind of ou
 | `DeviceException` messages | The text you write in `Parse` or during initialization. It reaches the caller, the logs and the monitoring page | Do not put received data or credentials in it |
 | Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. A `DeviceException` message is kept in the warning log and in the `InnerException` of waiting operations | Do not put received data or credentials in `DeviceException` messages |
 | `Traced` events | Message content | Up to the subscriber |
-| Monitoring page history and connection status | Message content and `DeviceException` messages | Set `RecordMessages` to `false`. Only time, length and kind of result are kept, and `DeviceException` messages are no longer shown |
+| Monitoring page history and connection status | Message content, terminal IDs and `DeviceException` messages | Set `RecordMessages` to `false` to hide these. Session numbers, addresses, timestamps, lengths, result types and counts remain visible |
 | Log and result of sends from the monitoring page | Sender, target and result, plus the content when `RecordMessages` is `true` | Set `RecordMessages` to `false`. The length is logged instead of the content, and characters that could not be encoded are not shown |
 
 ## Notes
