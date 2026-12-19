@@ -84,6 +84,36 @@ public class RepeatedFaultTests
     await new SceneRunner(session, failPending, $"乱数の種 {seed}").RunAsync(order);
   }
 
+#if LONG_FAULT_TESTS
+  // 通常の試験から分ける。4 条件は別々の接続先で同時に進め、同じ形では同じ順で故障を起こす。
+  [Fact]
+  public async Task LongFaultRun()
+  {
+    await Task.WhenAll(
+        RunLongAsync(false, false), RunLongAsync(false, true),
+        RunLongAsync(true, false), RunLongAsync(true, true));
+  }
+
+  private static async Task RunLongAsync(bool lengthFramed, bool failPending)
+  {
+    const int seed = 593;
+    var cycle = ScenesFor(lengthFramed);
+    // 1 場面につき設定と照会が 1 件ずつ。切断前にもう 1 件並べる場面がある。
+    var operations = cycle.Sum(s => s.Queued is null ? 2 : 3);
+    var rounds = (1000 + operations - 1) / operations;
+    var scenes = Enumerable.Range(0, rounds)
+        .SelectMany(i => SceneOrder.Shuffled(cycle, seed + i, fixedPrefix: 1)).ToArray();
+
+    await using var session = Start(lengthFramed, failPending);
+    await new SceneRunner(session, failPending, $"乱数の種 {seed} から {rounds} 周").RunAsync(scenes);
+    Assert.Equal(rounds * operations, session.Traces.Count(t =>
+        t.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed));
+    var expected = scenes.Where(s => s.Fault.HasValue).Select(s => s.Fault.ToString()).Order();
+    var actual = session.Device.Events.Where(e => e.Kind == DeviceEventKind.Faulted).Select(e => e.Text).Order();
+    Assert.Equal(expected, actual);
+  }
+#endif
+
   private static FaultSession Start(bool lengthFramed, bool failPending) => new(
       options =>
       {
