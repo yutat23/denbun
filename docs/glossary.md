@@ -11,17 +11,17 @@ Here is how the parts work together to route input 7 to output 1 on a video swit
 | Part | What it does in this example |
 |---|---|
 | Application | Passes the user's choices to `await switcher.SwitchAsync(1, 7)` |
-| Device class (`Switcher`) | Builds `X1=7`, recognizes `#` alone as success and `!` as rejection |
+| Device class (`Switcher`) | Builds `X1=7`, recognizes `#` alone as success and either `?` or `!` as rejection |
 | Client (`DenbunClient`) | Manages the TCP connection, sends and receives messages according to your settings, and waits for a reply |
 
-A device class is a C# class you write for a device model. No special base class or registration is required. You can also [query a device directly](../README.md#connecting-and-querying). When several screens or applications need the same operations, [putting them in a device class](../README.md#putting-a-device-in-a-class) lets you maintain the message format in one place.
+A device class is a C# class you write for a device model. You can instantiate it directly without a denbun base class or registration with denbun. Registering it with your application's dependency injection container is optional. You can also [query a device directly](../README.md#connecting-and-querying). When several screens or applications need the same operations, [putting them in a device class](../README.md#putting-a-device-in-a-class) lets you maintain the message format in one place.
 
 ## Messages and terminators
 
 A **message** is one unit of data as defined by the device protocol. TCP can deliver part of a message or several messages in a single read. `Framing` specifies how to split the byte stream into messages.
 
 - A **terminator** marks the end of a message. In `P\r`, the `\r` is CR (carriage return, one byte with the value `0x0D`).
-- A **frame** (`Frame`) is one received message. Splitting `1;2;3;4#` at `#` gives you `1;2;3;4` in `Text` and `#` in `Terminator`.
+- A **frame** (`Frame`) is one received message. Splitting `1;2;3;4#` at `#` gives you the body bytes in `Payload`, the string `1;2;3;4` in `Text` and `#` in `Terminator`.
 - For [length-prefixed messages](../README.md#length-prefixed-and-binary-messages), use `Framing.Custom` to determine the total length. In this case `Payload` includes the entire message, including any header and checksum, and `Terminator` is an empty string.
 
 ## Requests and responses
@@ -32,7 +32,7 @@ A **request** asks the peer to perform an operation or provide information. A **
 2. Call `await client.RequestAsync(GetRouting)` to send the query. Each call asks the device for its current state.
 3. Before the call returns the `int[]`, the function you supplied to `Parse` receives a `Response`. Its `Frames` collection contains this request's response messages in arrival order. `response.Last` is the last `Frame` in that collection.
 
-By default, one response message completes the request. For a multi-message response, use [`Until`](../README.md#messages-without-a-response) to specify when it is complete. Passing a string directly, as in `RequestAsync("P")`, gives you a single `Frame`.
+By default, one response message completes the request. For a multi-message response, use [`Until`](../README.md#receiving-multiple-response-messages) to specify when it is complete. Passing a string directly, as in `RequestAsync("P")`, gives you a single `Frame`.
 
 ## Classifying incoming messages
 
@@ -56,7 +56,9 @@ During normal operation, if you omit `Classify`, a notification arriving while t
 
 ## Failure reason and delivery state
 
-If the device returns a rejection defined by its protocol, throw `DeviceException` in `Parse` to tell the caller. If communication fails with `DenbunException`, check both `Reason` (why it failed) and `Delivery` (whether the request might have reached the peer).
+If the device returns a rejection defined by its protocol, throw `DeviceException` in `Parse`. Code awaiting `RequestAsync` can catch `DeviceException` directly. The connection stays open.
+
+If communication fails with `DenbunException`, check both `Reason` (why it failed) and `Delivery` (whether the request might have reached the peer).
 
 For example, when a connection is lost (`ConnectionLost`), what to do next depends on when the operation failed.
 
@@ -77,10 +79,12 @@ A **trace** records events such as connections, messages and operation results. 
 
 | Question | Identifier |
 |---|---|
-| Which connection received the message? | Compare `Frame.ConnectionNumber` with the connection number on the same client or with the server's `Session.Id`. Frames read directly during client initialization have number 0 |
+| Which connection received the message? | For a frame received by a client, compare `Frame.ConnectionNumber` with that client's `GetSnapshot().ConnectionCount`. For one received by the server, compare it with that session's `Session.Id`. Frames read directly during client initialization have number 0 |
 | Which arrived later, a query response or a notification? | Compare `Frame.Sequence` on the same client or session. Later frames have larger numbers. Gaps are possible |
 | Which send, response and result belong to the same operation? | `OperationId` identifies an operation. Each execution of a poll gets its own ID |
 | Which terminal request triggered a device operation? | `CorrelationId` uses the incoming request's `Sequence` to link related work within the server process |
+
+Each end assigns connection numbers independently. On terminal B's first connection, its number may be 1 while the server assigns 2 because it has already accepted terminal A.
 
 [Monitoring page](../README.md#monitoring-page-web-ui)
 

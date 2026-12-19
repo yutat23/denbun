@@ -2,7 +2,7 @@
 
 2026-12-19 時点で、v0.3 の[故障試験と連続運転](fault-tests.ja.md)、v0.4 の[アプリ間の通信](#アプリ間の通信v04)までを Mac で確認した。段階ごとの確認範囲は[ロードマップ](roadmap.md)にまとめた。実機での確認は v1.0 で行う。
 
-使い方は [README](../README.ja.md) に書く。ここには、なぜこの形にしたかを残す。
+使い方は [README](../README.ja.md) に、用語の意味は[用語集](glossary.ja.md)にまとめた。ここには、なぜこの形にしたかを残す。
 これからの方針と順番は[方針とロードマップ](roadmap.md)に書く。
 
 ## 1. 目的
@@ -210,7 +210,7 @@ Request.Create("P").PrecededBy("X1=2").Until(f => f.Text.Contains(';'));
 
 - 完了条件の既定は「最初の 1 件」。操作中に届いた電文は、応答に分類したものがすべて `Response.Frames` に残る。
 - 1 つの要求で待つのは、1 つの電文への応答だけ。`Create` は電文を 1 件しか受け取らない。`Create("X1=2", "P")` と書けると、どちらの電文に応答があるのかが読み取れない。
-  電文ごとに応答が返る機器では、`await` を 2 つ並べる。間に他の制御が入って困る場合は、機器クラスの中で `SemaphoreSlim` を使う。ただし `Poll` の定期照会は、この `SemaphoreSlim` を通らない。
+  電文ごとに応答が返る機器では、`await` を 2 つ並べる。間に他の制御が入って困る場合は、アプリ側で機種ごとの操作をまとめた[機器クラス](glossary.ja.md#機器クラスとクライアント)の中で `SemaphoreSlim` を使う。ただし `Poll` の定期照会は、この `SemaphoreSlim` を通らない。
 - 状態は `Stopped` / `Connecting` / `Connected` の 3 つ。「再接続中」は `Connecting` に含め、失敗の詳細は `GetSnapshot` で見る。
 
 ### 応答の解釈

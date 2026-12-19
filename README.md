@@ -7,11 +7,11 @@ A .NET library for exchanging short messages over persistent TCP connections bet
 ## What it is for
 
 Use denbun with video switchers, power controllers and measuring instruments. For example, you can ask a switcher which inputs are selected. This is a **query**. Suppose you send `P` followed by CR (carriage return, `\r` in C#) and the switcher replies with `1;2;3;4#`.
-A **terminator** marks the end of a message. In this example, denbun appends CR when sending and splits incoming messages at `#`. It also manages reconnections and timeouts.
+A **terminator** marks the end of a message. For this switcher, denbun appends CR when sending and splits incoming messages at `#`, `?` or `!`. It also manages reconnections and timeouts.
 
 - You can run `DenbunClient` on an operator terminal and `DenbunServer` on a control server. You can also write a stub that responds in place of a device.
 - Messages can end with a delimiter, carry their length, or be binary.
-- A **request** asks the device to do something. Its reply is the **response**. You can also send messages that expect no reply, handle notifications and requests from the device, and log in after connecting.
+- A **request** asks the device to perform an operation or answer a query. Its reply is the **response**. You can also send messages that expect no reply, handle notifications and requests from the device, and log in after connecting.
 - Transports other than TCP (UDP, serial and so on) and encrypted connections (such as TLS) are not supported.
 
 Exception messages, logs and XML documentation are in Japanese.
@@ -52,9 +52,11 @@ For example, a device class called `Switcher` lets your application route input 
       ▼
     Video switcher
 
-Here, `Switcher` treats a reply of `#` alone as success and `!` as rejection. The application can call the method without knowing the message format.
+Here, `Switcher` treats a reply of `#` alone as success and either `?` or `!` as rejection. The application can call the method without knowing the message format.
 
-No special base class or registration is required. You can [query a device directly](#connecting-and-querying) with `DenbunClient` first, then [write a device class](#putting-a-device-in-a-class) when you want to reuse an operation.
+Create the device class with `new Switcher(client)`. You don't need to inherit from a denbun base class or register the class with denbun. If you use [dependency injection (DI)](#dependency-injection-and-configuration), you can register it with your application's DI container.
+
+You can [query a device directly](#connecting-and-querying) with `DenbunClient` first, then [write a device class](#putting-a-device-in-a-class) when you want to reuse an operation.
 
 ## Installation
 
@@ -234,7 +236,7 @@ catch (DenbunException ex)
 }
 ```
 
-`DenbunException.Reason` tells you why the operation failed. `Delivery` tells you whether the request might have reached the peer. For example, `ConnectionLost` can mean `NotSent` if the request was still queued or `PossiblySent` if the client was waiting for a response.
+`DenbunException.Reason` tells you why the operation failed. `Delivery` tells you whether the request might have reached the peer. For example, a request [restricted to the current connection](#choosing-a-queue-timeout-and-connection-policy) can fail with `ConnectionLost`. `Delivery` is `NotSent` if the request was still queued and `PossiblySent` if the client was waiting for a response.
 
 The table assumes the default connection settings.
 
@@ -317,6 +319,10 @@ The bundled switcher replies with `#` when `X1=7` succeeds, so use `RequestAsync
 | Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=7")`. Check the result with the query response |
 | Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
 
+#### Receiving multiple response messages
+
+`PrecededBy` specifies what to send before the query. On this model, a rejected switch produces `!` followed by the query response. `Until` tells the client to wait for the message ending in `#` so `Parse` can check both messages.
+
 ```csharp
 // A device that sends "!" before the query response when switching fails
 static readonly Request<int[]> GetRouting = Request
@@ -338,7 +344,7 @@ Do not use `SendAsync` for messages that may be answered on error. A late answer
 
 ### Polling
 
-`Poll` repeats a request to check the device's state. Use it to check whether the device application responds. You can also enable [TCP keepalive](./docs/glossary.md#polling-and-connection-health) to check the underlying TCP connection.
+`Poll` repeats a request to check the device's state. Use it to check whether the device application responds. [TCP keepalive](./docs/glossary.md#polling-and-connection-health) is enabled by default and lets the OS check the underlying TCP connection. You can use both together.
 
 ```csharp
 client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) =>

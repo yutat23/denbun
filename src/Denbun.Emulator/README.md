@@ -2,9 +2,11 @@
 
 TCP 機器の代役を作るための `Denbun` の追加パッケージです。.NET 10 と .NET Standard 2.0 に対応します。機器固有の処理を実行してから、指定した条件で返信を変えます。Web 画面なしでも利用できます。
 
-Simulate a TCP device with `DenbunServer` on .NET 10 or .NET Standard 2.0. The emulator processes a command before applying a fault to the reply. In the example, send `P`, `ON` and `P` with a CR after each command. The first query returns `0`, the power command gets no reply, and the last query returns `1`. The device changed state even though the reply was lost.
+Simulate a TCP device with `DenbunServer` on .NET 10 or .NET Standard 2.0. The emulator processes a command before applying a fault to the reply. In the example, send `P`, `ON` and `P` with a carriage return (CR) after each command. The first query returns `0`, the power command gets no reply, and the last query returns `1`. The device changed state even though the reply was lost.
 
 ## 最初の機器
+
+この例では電源の状態を尋ねる照会（`P`）と、電源を入れる操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。
 
 ```csharp
 using System.Net;
