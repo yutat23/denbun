@@ -350,4 +350,53 @@ public class InvariantTests
       Assert.Equal("b", (await second.WaitAsync(Wait.Limit)).Text);
     }
   }
+
+  [Theory]
+  [InlineData("OK\rO", "K\rNG\r", "\r")]
+  [InlineData("OK\rOK", "\rNG\r", "\r")]
+  [InlineData("OK\r\nO", "K\rNG\r", "\r\n")]
+  [InlineData("OK\r\n", "XNG\r", "\r\nX")]
+  public async Task 不変条件9_応答の先頭が前の操作中に届いたら次の操作で完結しても使わない(
+      string firstRead, string secondRead, string longer)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+        o.Framing = Framing.Delimited(Encoding.ASCII, "\r", longer == "\r" ? ["\r"] : ["\r", longer]));
+    using var link = await device.AcceptAsync();
+    var first = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync(firstRead);
+    Assert.Equal("OK", (await first).Text);
+
+    var second = client.RequestAsync("B");
+    Assert.Equal("B", await link.ReadAsync());
+    await link.WriteAsync(secondRead);
+    Assert.Equal("NG", (await second).Text);
+  }
+
+  [Fact]
+  public async Task 不変条件9_長さ指定の電文でも前の要求中に届いたヘッダーを次の応答にしない()
+  {
+    using var device = new FakeDevice();
+    var partial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = Create.Started(device.Port, o => o.Framing = Framing.Custom(bytes =>
+    {
+      if (bytes.Length == 1)
+      {
+        partial.TrySetResult();
+      }
+
+      return bytes[0];
+    }));
+    using var link = await device.AcceptAsync();
+    var first = client.RequestAsync(Request.Raw([1]));
+    await link.ReadBytesAsync(1);
+    await link.WriteBytesAsync([2, 10, 2]);
+    await first;
+    await partial.Task.WaitAsync(Wait.Limit);
+    var second = client.RequestAsync(Request.Raw([2]));
+    await link.ReadBytesAsync(1);
+    await link.WriteBytesAsync([10, 2, 20]);
+    Assert.Equal(20, (await second).Last.Payload.Span[1]);
+  }
 }

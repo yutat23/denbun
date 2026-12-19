@@ -532,7 +532,7 @@ internal sealed class Connection
     {
       // サーバーでは Connection を作った後に端末登録を読むので、ここで未読分を数える。
       _initialBytes = _decoder.Buffered;
-      while (TryReadFrame(out var buffered, out _))
+      while (TryReadFrame(0, out var buffered, out _))
       {
         if (buffered is not null)
         {
@@ -540,6 +540,10 @@ internal sealed class Connection
         }
       }
 
+      // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。
+      // Exchange 自体を持ち越すと、通知の続きが来るまで過去の応答を保持してしまう。
+      long? pendingOperationId = null;
+      var pendingCanComplete = false;
       while (true)
       {
         var count = await ReadAsync(buffer).ConfigureAwait(false);
@@ -565,12 +569,20 @@ internal sealed class Connection
         await logged.ConfigureAwait(false);
 
         _decoder.Append(buffer, count);
-        while (TryReadFrame(out var frame, out var initial))
+        while (TryReadFrame(count, out var frame, out var continued))
         {
           if (frame is not null)
           {
-            Dispatch(frame, initial ? null : exchange, canComplete);
+            var owner = continued && pendingOperationId != exchange?.Operation.Id ? null : exchange;
+            Dispatch(frame, owner, continued ? pendingCanComplete : canComplete);
           }
+        }
+
+        if (_decoder.Buffered <= count)
+        {
+          // 残りはすべて今回届いた分。さらに分割された場合も最初の読み取りを基準にする。
+          pendingOperationId = exchange?.Operation.Id;
+          pendingCanComplete = canComplete;
         }
 
         // 一緒に届いた電文をすべて確かめてから、次の操作を始めさせる。
@@ -614,11 +626,11 @@ internal sealed class Connection
   }
 
   /// <summary>初期化や登録と一緒に届いた電文を区別する。非公開の電文は記録せず null にする。</summary>
-  private bool TryReadFrame(out Frame? frame, out bool initial)
+  private bool TryReadFrame(int appended, out Frame? frame, out bool continued)
   {
     frame = null;
-    initial = false;
-    if (_initialBytes > 0)
+    continued = false;
+    if (_decoder.Buffered > appended)
     {
       // 長い終端の続きなどは次の電文に含めない。同じ読み取りで届いた通常の応答まで除外しないため。
       var before = _decoder.Buffered;
@@ -629,9 +641,10 @@ internal sealed class Connection
         return false;
       }
 
-      initial = _initialBytes > 0;
+      continued = _decoder.Buffered > appended;
     }
 
+    var initial = _initialBytes > 0;
     var buffered = _decoder.Buffered;
     try
     {
