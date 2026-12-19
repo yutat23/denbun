@@ -27,6 +27,10 @@ jobs:
         run: dotnet run --project samples/Denbun.Sample.NetFramework --configuration Release --no-build
       - name: Pack
         run: |
-          dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts
-          dotnet pack src/Denbun.Emulator/Denbun.Emulator.csproj --configuration Release --no-build --output artifacts
-          dotnet pack src/Denbun.WebUI/Denbun.WebUI.csproj --configuration Release --no-build --output artifacts
+          dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts/packages
+          dotnet pack src/Denbun.Emulator/Denbun.Emulator.csproj --configuration Release --no-build --output artifacts/packages
+          dotnet pack src/Denbun.WebUI/Denbun.WebUI.csproj --configuration Release --no-build --output artifacts/packages
+      - name: Exercise the packaged libraries in a standalone application
+        run: |
+          dotnet restore tests/Denbun.PackageTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/consumer-packages
+          dotnet run --project tests/Denbun.PackageTests -c Release --no-restore
