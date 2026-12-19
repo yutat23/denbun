@@ -26,6 +26,7 @@ jobs:
         shell: bash
         run: |
           dotnet tests/Denbun.Soak/bin/Release/net10.0/Denbun.Soak.dll ${{ matrix.mode }} | tee ${{ matrix.mode }}.csv
+          dotnet tests/Denbun.Soak/bin/Release/net10.0/Denbun.Soak.dll ${{ matrix.mode }} --verify ${{ matrix.mode }}.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

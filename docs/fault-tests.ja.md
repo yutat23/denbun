@@ -214,6 +214,8 @@ dotnet run -c Release --project tests/Denbun.Soak -- disconnect
 
 [TCP soak tests](../.github/workflows/soak.yml) は GitHub Actions から手動で、または毎週日曜 02:17（日本時間）に実行する。2 条件を個別に判定し、失敗した場合も測定済みの CSV を 30 日間保存する。
 
+保存した CSV も読み直し、ヘッダー・行数・列数・数値・要求件数・接続回数・送信待ち件数を検査する。手元で再検査するときは `dotnet run -c Release --project tests/Denbun.Soak -- normal --verify normal.csv` を使う。切断ありの場合は `disconnect --verify disconnect.csv` に置き換える。
+
 起動直後の 5 回を除き、残り 25 回を 5 回ずつ区切って中央値を取る。隣り合う区間で 4 回中 3 回以上増え、最初と最後の差が要求 Task 1 件、ハンドル 8 個、マネージドメモリ 512 KiB、ワーキングセット 64 MiB のいずれかの基準以上なら、その項目と推移を示して失敗する。単発の増加は除く。これは調査の目安であり、緩やかな増加や一定量の保持を見落とす可能性がある。ログは累計なので判定に含めない。
 
 ## v0.3 の検証記録 (2026-12-19)

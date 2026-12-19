@@ -7,14 +7,25 @@ using Microsoft.Extensions.Logging;
 
 // 受信履歴を保存する故障試験とは分けて、同じクライアントを使い続けたときの資源の変化を見る。
 // 電文は本文の長さ 1 バイトと通し番号 4 バイト。機器側は DenbunServer を使わずに読み書きする。
-var disconnect = args switch
+var disconnect = args.FirstOrDefault() switch
 {
-    ["normal"] => false,
-    ["disconnect"] => true,
+    "normal" => false,
+    "disconnect" => true,
     _ => throw new ArgumentException("normal か disconnect を指定してください。"),
 };
-const int batches = 30;
-const int size = 1000;
+if (args is [_, "--verify", var path])
+{
+  ResourceSample.CheckCsv(File.ReadLines(path), disconnect);
+  return;
+}
+
+if (args.Length != 1)
+{
+  throw new ArgumentException("保存した CSV の検証はモードの後に --verify とファイル名を指定してください。");
+}
+
+const int batches = ResourceSample.BatchCount;
+const int size = ResourceSample.BatchSize;
 using var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
 using var process = Process.GetCurrentProcess();
@@ -33,7 +44,7 @@ var device = ServeAsync(stop.Token);
 client.Start();
 try
 {
-  Console.WriteLine("seconds,requests,connections,queued,liveRequestTasks,handles,managedBytes,workingSetBytes,logs");
+  Console.WriteLine(ResourceSample.Header);
   var samples = new List<ResourceSample>(batches);
   var tasks = new List<WeakReference>();
   for (var batch = 1; batch <= batches; batch++)
