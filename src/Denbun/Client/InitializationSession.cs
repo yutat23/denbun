@@ -300,7 +300,7 @@ public sealed class InitializationSession
 
     // 確かめた直後に書き始める。記録は利用側のロガーを呼ぶので、その時間で期限を過ぎないよう後にする
     var writing = _wire.WriteAsync(data);
-    _monitor.InitializationTransfer("sent", data.Length);
+    _monitor.InitializationTransfer("sending", data.Length);
     await writing.ConfigureAwait(false);
     _lastActivity = _age.Elapsed;
   }
@@ -509,7 +509,7 @@ internal static class Initialization
       }).Forget();
       return stopping.IsCancellationRequested
           ? null
-          : new Failure($"Initialization timed out after {options.InitializationTimeout.TotalSeconds:0.###} s {stoppedAt}.");
+          : new Failure($"Initialization timed out after {Timeouts.Format(options.InitializationTimeout)} {stoppedAt}.");
     }
 
     cancel.Dispose();

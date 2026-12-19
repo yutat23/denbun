@@ -146,7 +146,7 @@ public class InitializationTests
     Assert.DoesNotContain(texts, t => t?.Contains(Secret, StringComparison.Ordinal) == true);
     Assert.DoesNotContain(texts, t => t?.Contains("WELCOME", StringComparison.Ordinal) == true);
     Assert.DoesNotContain(texts, t => t?.Contains("password", StringComparison.Ordinal) == true);
-    Assert.Contains(logger.Entries, e => e.Message.Contains("sent 12 bytes", StringComparison.Ordinal));
+    Assert.Contains(logger.Entries, e => e.Message.Contains("sending 12 bytes", StringComparison.Ordinal));
     Assert.DoesNotContain(traces, t => t.Kind is TraceKind.Sending or TraceKind.Received);
   }
 

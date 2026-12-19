@@ -103,7 +103,7 @@ internal sealed class Wire : IDisposable
       }
     }
 
-    throw last ?? new TimeoutException($"Could not connect within {timeout.TotalSeconds:0.###} s.");
+    throw last ?? new TimeoutException($"Could not connect within {Timeouts.Format(timeout)}.");
   }
 
   private static async Task<IPAddress[]> ResolveAsync(string host, TimeSpan timeout, CancellationToken cancellationToken)
@@ -116,6 +116,6 @@ internal sealed class Wire : IDisposable
 
     resolve.Forget();
     cancellationToken.ThrowIfCancellationRequested();
-    throw new TimeoutException($"Could not resolve host {host} within {timeout.TotalSeconds:0.###} s.");
+    throw new TimeoutException($"Could not resolve host {host} within {Timeouts.Format(timeout)}.");
   }
 }

@@ -163,7 +163,7 @@ public sealed partial class Session
       cancellationToken.ThrowIfCancellationRequested();
 
       // 書き込んだ後に記録すると、それを受けた相手の次の電文の方が先に記録されることがある
-      Log("Sent", text);
+      Log("Sending", text);
       Trace(TraceKind.Sending, e =>
       {
         e.CorrelationId = correlationId;
@@ -180,7 +180,7 @@ public sealed partial class Session
         Disconnect();
         throw new DenbunException(
             DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent,
-            $"Disconnected because the write did not finish within {_options.SendTimeout.TotalSeconds:0.###} s.");
+            $"Disconnected because the write did not finish within {Timeouts.Format(_options.SendTimeout)}.");
       }
 
       await write.ConfigureAwait(false);
@@ -222,6 +222,7 @@ public sealed partial class Session
   {
     // 処理が長引いている間も相手の切断に気づけるよう、受信は処理と分ける
     var processing = ProcessAsync(handler);
+    CloseReason? closeReason = null;
     if (_requests is null)
     {
       await ReceiveAsync().ConfigureAwait(false);
@@ -230,7 +231,7 @@ public sealed partial class Session
     {
       var result = await _requests.Connection.RunAsync(_closing.Token).ConfigureAwait(false);
       _incompleteData = result.IncompleteData;
-      _disconnectReason = result.Reason.Message;
+      closeReason = result.Reason;
       Disconnect();
       _received.Writer.TryComplete();
     }
@@ -242,7 +243,9 @@ public sealed partial class Session
     Trace(TraceKind.Disconnected, e =>
     {
       e.IncompleteData = _incompleteData;
-      e.Error = Volatile.Read(ref _disconnectReason);
+      e.Error = closeReason?.Message ?? Volatile.Read(ref _disconnectReason);
+      e.Reason = closeReason?.Failure;
+      e.ResponseTimeout = closeReason?.ResponseTimeout;
     });
   }
 
@@ -343,7 +346,7 @@ public sealed partial class Session
     {
       // 切断を確定したときだけ、理由を残す。停止などで先に切断していれば、無受信は理由ではない。
       // 確定した後に読み終えたデータは、もう処理しない
-      var reason = $"Disconnected after {idle.TotalSeconds:0.###} s without receiving data.";
+      var reason = $"Disconnected after {Timeouts.Format(idle)} without receiving data.";
       Volatile.Write(ref _disconnectReason, reason);
       read.Forget();
       _logger.LogInformation("{Name}: Session {Id}: {Reason}", _options.Name, Id, reason);

@@ -181,7 +181,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     {
       foreach (var message in messages)
       {
-        logger.Log(MessageLevel, "{Name}: Sent {Message}", options.Name, ControlText.Escape(message));
+        logger.Log(MessageLevel, "{Name}: Sending {Message}", options.Name, ControlText.Escape(message));
       }
     }
 
@@ -256,7 +256,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   {
     if (logger.IsEnabled(MessageLevel))
     {
-      logger.Log(MessageLevel, "{Name}: Sent reply {Message}", options.Name, ControlText.Escape(text));
+      logger.Log(MessageLevel, "{Name}: Sending reply {Message}", options.Name, ControlText.Escape(text));
     }
 
     if (trace.IsEnabled)

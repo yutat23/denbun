@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 
@@ -262,6 +263,23 @@ public class TraceTests
     Assert.Equal(deadline, traces.First(e => e.Kind == TraceKind.Disconnected).ResponseTimeout);
     Assert.Equal("status=on!", traces.First(e => e.Kind == TraceKind.Disconnected).IncompleteData);
     Assert.Contains(logger.Entries, e => e.Message.Contains("terminator settings") && e.Message.Contains("status=on!"));
+  }
+
+  [Fact]
+  public void 小数点の異なる環境でも診断の秒数は同じ書式になる()
+  {
+    var original = CultureInfo.CurrentCulture;
+    try
+    {
+      var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+      culture.NumberFormat.NumberDecimalSeparator = ",";
+      CultureInfo.CurrentCulture = culture;
+      Assert.Equal("0.45 s", Timeouts.Format(TimeSpan.FromMilliseconds(450)));
+    }
+    finally
+    {
+      CultureInfo.CurrentCulture = original;
+    }
   }
 
   [Fact]

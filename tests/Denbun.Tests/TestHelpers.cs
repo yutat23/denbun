@@ -206,6 +206,10 @@ internal sealed class ThrowingLogger<T> : ILogger<T>
 /// <summary>指定した文字列を含むログの出力に時間がかかる。</summary>
 internal sealed class SlowLogger<T>(string text, int milliseconds) : ILogger<T>
 {
+  private volatile bool _wasDelayed;
+
+  public bool WasDelayed => _wasDelayed;
+
   public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
   public bool IsEnabled(LogLevel logLevel) => true;
@@ -215,6 +219,7 @@ internal sealed class SlowLogger<T>(string text, int milliseconds) : ILogger<T>
   {
     if (formatter(state, exception).Contains(text))
     {
+      _wasDelayed = true;
       Thread.Sleep(milliseconds);
     }
   }

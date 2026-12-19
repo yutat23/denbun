@@ -91,8 +91,8 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
           connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
           DeliveryState.NotSent,
           connected
-              ? $"Connected, but sending did not start within {operation.QueueTimeout.TotalSeconds:0.###} s. Waiting for earlier operations, the send interval, or a reply to a device request."
-              : $"Could not connect within {operation.QueueTimeout.TotalSeconds:0.###} s.",
+              ? $"Connected, but sending did not start within {Timeouts.Format(operation.QueueTimeout)}. Waiting for earlier operations, the send interval, or a reply to a device request."
+              : $"Could not connect within {Timeouts.Format(operation.QueueTimeout)}.",
           supervisor?.LastConnectError));
     }
 

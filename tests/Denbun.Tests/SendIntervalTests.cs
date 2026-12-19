@@ -252,7 +252,7 @@ public class SendIntervalTests
     using var device = new FakeDevice();
 
     // 通知のログが遅れている間に、最後の電文の送信が始まる
-    var logger = new SlowLogger<DenbunClient>("(通知) N", 600);
+    var logger = new SlowLogger<DenbunClient>("Received (notification) N", 600);
     await using var client = Create.Started(
         device.Port,
         o =>
@@ -267,6 +267,7 @@ public class SendIntervalTests
     Assert.Equal("X", await link.ReadAsync());
     await link.WriteAsync("N\rERR\r");
     Assert.Equal("P", await link.ReadAsync());
+    Assert.True(logger.WasDelayed);
     await link.WriteAsync("ok\r");
 
     Assert.Equal(["ERR", "ok"], (await request).Frames.Select(f => f.Text));

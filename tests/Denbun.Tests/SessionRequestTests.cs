@@ -195,14 +195,20 @@ public class SessionRequestTests
   public async Task 期限切れや切断で未送信の要求も終了し_新しい接続に持ち越さない(bool timeout)
   {
     await using var server = Server();
+    var events = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => events.Enqueue(e);
     server.Handle((_, _, _) => Task.FromResult(Reply.None));
     await server.StartAsync();
     using var link = await ConnectAsync(server);
     var session = Assert.Single(server.Sessions);
-    var a = session.RequestAsync(Request.Create("A").WithResponseTimeout(TimeSpan.FromMilliseconds(500)));
+    var a = session.RequestAsync(Request.Create("A").Until(f => f.Text == "END").WithResponseTimeout(TimeSpan.FromMilliseconds(500)));
     Assert.Equal("A", await link.ReadAsync());
     var b = session.RequestAsync("B");
-    if (!timeout)
+    if (timeout)
+    {
+      await link.WriteAsync("partial\r");
+    }
+    else
     {
       link.Dispose();
     }
@@ -218,6 +224,17 @@ public class SessionRequestTests
     }
 
     await Wait.UntilAsync(() => server.Sessions.Count == 0, "切断");
+    await Wait.UntilAsync(() => events.Any(e => e.Kind == TraceKind.Disconnected), "切断の記録");
+    var disconnected = Assert.Single(events, e => e.Kind == TraceKind.Disconnected);
+    Assert.Equal(first.Reason, disconnected.Reason);
+    Assert.Equal(timeout ? TimeSpan.FromMilliseconds(500) : (TimeSpan?)null, disconnected.ResponseTimeout);
+    Assert.Equal(first.ResponseTimeout, disconnected.ResponseTimeout);
+    if (timeout)
+    {
+      Assert.Contains(events, e => e.Kind == TraceKind.Received && e.Frame?.Text == "partial");
+      Assert.Contains(events, e => e.Kind == TraceKind.Failed && e.ResponseTimeout == first.ResponseTimeout);
+    }
+
     using var fresh = await ConnectAsync(server);
     var closed = await Assert.ThrowsAsync<DenbunException>(() => session.RequestAsync("old"));
     Assert.Equal(DeliveryState.NotSent, closed.Delivery);

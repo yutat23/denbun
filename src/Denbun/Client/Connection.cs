@@ -382,7 +382,7 @@ internal sealed class Connection
     {
       isExpired = Expire(exchange, new CloseReason(
           DenbunFailure.ResponseTimeout,
-          FormattableString.Invariant($"{(operation.ExpectsResponse ? "Response" : "Write")} timed out after {operation.ResponseTimeout.TotalSeconds:0.###} s."))
+          $"{(operation.ExpectsResponse ? "Response" : "Write")} timed out after {Timeouts.Format(operation.ResponseTimeout)}.")
       {
         ResponseTimeout = operation.ExpectsResponse ? operation.ResponseTimeout : null,
       });
@@ -637,7 +637,7 @@ internal sealed class Connection
     if (_options.ReceiveIdleTimeout is { } idle && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false))
     {
       read.Forget();
-      Close(new CloseReason(DenbunFailure.ConnectionLost, $"Disconnected after {idle.TotalSeconds:0.###} s without receiving data."));
+      Close(new CloseReason(DenbunFailure.ConnectionLost, $"Disconnected after {Timeouts.Format(idle)} without receiving data."));
       return 0;
     }
 
@@ -887,7 +887,7 @@ internal sealed class Connection
       {
         write.Forget();
         Close(new CloseReason(
-            DenbunFailure.ResponseTimeout, $"Timed out after {_options.ResponseTimeout.TotalSeconds:0.###} s writing a reply to a device request."));
+            DenbunFailure.ResponseTimeout, $"Timed out after {Timeouts.Format(_options.ResponseTimeout)} writing a reply to a device request."));
         return;
       }
 

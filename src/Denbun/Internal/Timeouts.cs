@@ -1,9 +1,14 @@
+using System.Globalization;
+
 namespace Denbun;
 
 internal static class Timeouts
 {
   // Task.Delay と Timer が全ての対象フレームワークで受け付ける上限
   private static readonly TimeSpan Max = TimeSpan.FromMilliseconds(int.MaxValue);
+
+  /// <summary>診断文の秒数はアプリのカルチャにかかわらず小数点を使う。</summary>
+  public static string Format(TimeSpan value) => value.TotalSeconds.ToString("0.#######", CultureInfo.InvariantCulture) + " s";
 
   public static TimeSpan Validate(TimeSpan value, string name)
   {

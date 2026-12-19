@@ -349,9 +349,9 @@ public class ClientTests
       await client.RequestAsync("A");
     }
 
-    var messages = logger.Entries.Select(e => e.Message).Where(m => m.Contains("Sent") || m.Contains("Received")).ToArray();
+    var messages = logger.Entries.Select(e => e.Message).Where(m => m.Contains("Sending") || m.Contains("Received")).ToArray();
     Assert.Equal(600, messages.Length);
-    Assert.All(messages.Chunk(2), pair => Assert.True(pair[0].Contains("Sent A") && pair[1].Contains("Received (response) re:A")));
+    Assert.All(messages.Chunk(2), pair => Assert.True(pair[0].Contains("Sending A") && pair[1].Contains("Received (response) re:A")));
     Assert.Equal((300L, 300L), (client.GetSnapshot().MessagesSent, client.GetSnapshot().MessagesReceived));
   }
 
@@ -375,8 +375,9 @@ public class ClientTests
   {
     // 応答のログに時間がかかり、処理が終わる前に期限が来る
     using var device = new FakeDevice();
+    var logger = new SlowLogger<DenbunClient>("Received (response)", 600);
     await using var client = Create.Started(
-        device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300), new SlowLogger<DenbunClient>("受信(応答)", 600));
+        device.Port, o => o.ResponseTimeout = TimeSpan.FromMilliseconds(300), logger);
     using var link = await device.AcceptAsync();
 
     var request = client.RequestAsync("A");
@@ -387,6 +388,7 @@ public class ClientTests
     await client.SendAsync("B");
     Assert.Equal("B", await link.ReadAsync());
     Assert.Equal(1, client.GetSnapshot().ConnectionCount);
+    Assert.True(logger.WasDelayed);
   }
 
   [Fact]
