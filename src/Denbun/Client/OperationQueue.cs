@@ -131,6 +131,13 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
         throw Stopped();
       }
 
+      // 照会の対象を決めてからここに来るまでに切断された場合も、次の接続で改めて照会する。
+      if (operation.Target is { } target && supervisor?.Current != target)
+      {
+        DiscardPoll(operation);
+        return;
+      }
+
       // 切断の確定と同じロックで判定する。切断後の指示が次の接続に紛れ込まないようにする。
       if (!operation.IsPoll && supervisor is not null && (operation.Policy.RequireCurrent ?? supervisor.FailIfNotConnected))
       {
@@ -211,8 +218,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
             return StartResult.ConnectionClosed;
           default:
             node.List!.Remove(node);
-            operation.Fail(new DenbunException(
-                DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信する前に接続が切れました。"));
+            DiscardPoll(operation);
             continue;
         }
       }
@@ -243,6 +249,13 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
 
       _disconnected |= permanent;
+      // 照会を次の接続まで残すと、古い待ち期限で新しい接続の混雑を判定してしまう。
+      foreach (var poll in _polls)
+      {
+        DiscardPoll(poll);
+      }
+      _polls.Clear();
+
       if (_operations.Count == 0)
       {
         return [];
@@ -294,6 +307,9 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
 
   public static DenbunException Stopped()
       => new(DenbunFailure.Stopped, DeliveryState.NotSent, "クライアントは開始していないか、停止しています。");
+
+  private static void DiscardPoll(Operation poll)
+      => poll.Fail(new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信する前に接続が切れました。"));
 
   private LinkedList<Operation> GetList(Operation operation) => operation.IsPoll ? _polls : _operations;
 }

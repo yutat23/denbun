@@ -264,6 +264,8 @@ By default the first poll runs on connection and subsequent polls run at the giv
 
 `Poll` can be called before or after the client starts. Dispose the returned object to stop polling. Polling pauses while disconnected. Set `ClientOptions.PollOnConnect = false` to wait one interval on initial connection, on reconnection and when registering a poll while connected. The default is `true`. The interval is counted from the end of the previous run. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
 
+A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
+
 The optional `onError` handler receives polling failures and exceptions thrown by the result handler (`UpdateScreenAsync` above). A callback error can occur even when the device replied successfully. Handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
 
 ```csharp

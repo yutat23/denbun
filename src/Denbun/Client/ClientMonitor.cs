@@ -314,7 +314,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         ConnectedAt = _connectedAt,
         LastReceivedAt = _lastReceivedAt,
         ConnectionCount = _connections,
-        Pending = current?.Number == _connections ? current.Pending : null,
+        Pending = _state == ConnectionState.Connected && current?.Number == _connections ? current.Pending : null,
         MessagesSent = _sent,
         MessagesReceived = _received,
         QueuedOperations = queuedOperations,

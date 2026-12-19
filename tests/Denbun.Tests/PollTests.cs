@@ -6,6 +6,51 @@ public class PollTests
 {
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
+  [Fact]
+  public void 接続番号を固定した要求は定期照会に登録できない()
+  {
+    using var client = new DenbunClient(Create.Options(1));
+    var request = Status.WithConnectionPolicy(ConnectionPolicy.ForConnection(1));
+    Assert.Throws<ArgumentException>("request", () => client.Poll(request, TimeSpan.FromMinutes(1), (_, _) => Task.CompletedTask));
+    Assert.Empty(client.GetPolls());
+  }
+
+  [Fact]
+  public async Task 再接続後に先行操作があっても_旧接続の未送信の照会を期限切れにしない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var first = await device.AcceptAsync();
+    var blocker = client.RequestAsync("A");
+    Assert.Equal("A", await first.ReadAsync());
+    var errors = new ConcurrentQueue<Exception>();
+    using var poll = client.Poll(Status.WithQueueTimeout(TimeSpan.FromMilliseconds(400)), TimeSpan.FromMinutes(1),
+        (_, _) => Task.CompletedTask, (error, _) =>
+        {
+          errors.Enqueue(error);
+          return Task.CompletedTask;
+        });
+    await Wait.UntilAsync(() => client.GetSnapshot().QueuedOperations == 1, "照会が並ぶ");
+    // 次の照会の期限と混ざらないようにする。一時停止では既に並んだ照会は取り下げない。
+    var id = Assert.Single(client.GetPolls()).Id;
+    client.PausePoll(id);
+    var second = client.RequestAsync("B");
+    first.Dispose();
+    await Create.FailureAsync(blocker);
+    using var next = await device.AcceptAsync();
+    Assert.Equal("B", await next.ReadAsync());
+    Assert.Equal(0, client.GetSnapshot().QueuedOperations);
+    await next.AssertSilentAsync(550);
+    await next.WriteAsync("OK\r");
+    await second;
+    client.ResumePoll(id);
+    Assert.Equal("P", await next.ReadAsync());
+    await next.WriteAsync("OK\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == 1, "再接続後の照会");
+    Assert.Equal(0, client.GetPolls()[0].FailureCount);
+    Assert.Empty(errors);
+  }
+
   [Theory]
   [InlineData(true)]
   [InlineData(false)]

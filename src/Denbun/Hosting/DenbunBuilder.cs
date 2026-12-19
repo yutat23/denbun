@@ -172,6 +172,7 @@ public sealed class DenbunClientBuilder
       throw new ArgumentNullException(nameof(onResult));
     }
 
+    DenbunClient.ValidatePoll(request);
     return Configure((services, client) => client.Poll(
         name,
         request,

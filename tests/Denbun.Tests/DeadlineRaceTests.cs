@@ -123,6 +123,9 @@ public class DeadlineRaceTests
       Assert.True(classifying.Wait(Wait.Limit));
       var failure = await Create.FailureAsync(request);
       Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
+      Assert.False(client.IsConnected);
+      Assert.Equal(ConnectionState.Connecting, client.GetSnapshot().State);
+      Assert.Null(client.GetSnapshot().ConnectedAt);
     }
     finally
     {

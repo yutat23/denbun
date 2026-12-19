@@ -110,7 +110,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
         throw new ObjectDisposedException(nameof(DenbunClient));
       }
 
-      if (_supervisor is { Stopping.IsCancellationRequested: false })
+      if (_supervisor is { IsStopping: false })
       {
         return;
       }
@@ -223,6 +223,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// 接続している間、定期的に要求を送る。既定では接続した直後にも 1 回送る(<see cref="ClientOptions.PollOnConnect"/>)。
   /// 通常の操作を優先し、前回の処理が終わるまで次は送らない。
   /// 応答がなければ接続を作り直すため、機器の死活監視を兼ねる。
+  /// 切断時には未送信の照会を取り下げ、新しい接続で再開する。ForConnection を指定した要求は登録できない。
   /// </summary>
   /// <param name="request">送る要求。</param>
   /// <param name="every">前回の処理が終わってから次を送るまでの間隔。</param>
@@ -250,16 +251,12 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       Func<T, CancellationToken, Task> onResult,
       Func<Exception, CancellationToken, Task>? onError = null)
   {
-    if (request is null)
-    {
-      throw new ArgumentNullException(nameof(request));
-    }
-
     if (onResult is null)
     {
       throw new ArgumentNullException(nameof(onResult));
     }
 
+    ValidatePoll(request);
     Timeouts.Validate(every, nameof(every));
 
     // 電文の誤りは、実行中のログではなくここで分かるようにする
@@ -275,7 +272,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       var snapshot = new PollSnapshot(++_nextPollId, string.IsNullOrWhiteSpace(name) ? null : name, every);
       var poller = new Poller<T>(this, snapshot, request, onResult, onError, _logger);
       _pollers.Add(poller);
-      if (_supervisor is { Stopping.IsCancellationRequested: false } supervisor)
+      if (_supervisor is { IsStopping: false } supervisor)
       {
         Run(poller, supervisor);
       }
@@ -377,13 +374,26 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       Request<T> request, CancellationToken cancellationToken, Connection? pollTarget = null, TimeSpan? pollTimeout = null)
       => Operation.FromRequest(_options, request.Inner, cancellationToken, pollTarget, pollTimeout, request.ParseResponse, request.Parser);
 
+  internal static void ValidatePoll<T>(Request<T> request)
+  {
+    if (request is null)
+    {
+      throw new ArgumentNullException(nameof(request));
+    }
+
+    if (request.Inner.Policy.Number is not null)
+    {
+      throw new ArgumentException("定期照会は接続ごとに再開するため、ForConnection で接続番号を指定できません。", nameof(request));
+    }
+  }
+
   internal static Task<object?> ExecuteAsync(ConnectionSupervisor supervisor, Operation operation)
       => supervisor.Queue.ExecuteAsync(operation, supervisor.Monitor, supervisor);
 
   private static void Run(Poller poller, ConnectionSupervisor supervisor)
       => _ = Task.Run(() => poller.RunAsync(supervisor));
 
-  private ConnectionSupervisor GetSupervisor() => _supervisor ?? throw OperationQueue.Stopped();
+  private ConnectionSupervisor GetSupervisor() => _supervisor is { IsStopping: false } supervisor ? supervisor : throw OperationQueue.Stopped();
 
   /// <summary>動いている接続の管理。試験で、ロックを取る順序を固定するために使う。</summary>
   internal ConnectionSupervisor? Supervisor => _supervisor;

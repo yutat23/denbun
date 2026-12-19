@@ -120,6 +120,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 - 端末 ID の確認などを挟むときは、その前に同じクライアントの `GetSnapshot()` で接続中か確かめ、`ConnectionCount` を控えます。`ConnectionPolicy.ForConnection(number)` はその接続だけに送ります。`CurrentOnly` は要求をクライアントに渡した時点の接続を使うため、確認中の再接続を区別できません。通知を基に操作するなら、その通知の `Frame.ConnectionNumber` を使えます。
 - 応答不要なら `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` または `SendRawAsync(data, policy, token)` を使います。監視画面は送信開始時の接続番号を `ForConnection(number)` で全行に指定します。接続が変わったら残りを送りません。送信開始済みの操作はどの設定でも再送しません。Poll とサーバーの要求はその接続だけで動きます。
 - Poll はコードで名前、要求、間隔、結果処理、任意の失敗処理を登録します。複数登録できます。初回の動作は接続先単位の `PollOnConnect` で選び、以後は前回の処理完了から各間隔を数えます。切断中は実行しません。通常の操作が優先されます。
+- 切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
 - Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。再開時は接続中ならすぐ照会します。登録の戻り値を `Dispose` すると解除します。[コード例](../README.ja.md#定期照会の一覧と個別操作)
 
 ## ServerOptions

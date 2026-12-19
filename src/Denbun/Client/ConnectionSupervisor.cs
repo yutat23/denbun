@@ -17,6 +17,7 @@ internal sealed class ConnectionSupervisor
   private TaskCompletionSource<Connection> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private TaskCompletionSource<bool> _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private volatile Exception? _lastConnectError;
+  private volatile bool _autoStopping;
 
   public ConnectionSupervisor(
       ClientOptions options,
@@ -49,6 +50,8 @@ internal sealed class ConnectionSupervisor
   public ClientMonitor Monitor => _monitor;
 
   public CancellationToken Stopping { get; }
+
+  public bool IsStopping => _autoStopping || Stopping.IsCancellationRequested;
 
   public Exception? LastConnectError => _lastConnectError;
 
@@ -203,7 +206,13 @@ internal sealed class ConnectionSupervisor
   private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect, Initialization.State? initialized, int failures)
   {
     // 受信や操作の後始末が終わる前に、切断を決めた時点で待ち先を切り替える
-    void OnClosing() => Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
+    ConnectionStateChangedEventArgs? closing = null;
+    void OnClosing()
+    {
+      Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
+      _autoStopping = !CanReconnect(0);
+      closing = _monitor.ChangeState(IsStopping ? ConnectionState.Stopped : ConnectionState.Connecting);
+    }
 
     var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _onNotification, _getRequestHandler, suspect, initialized);
     // 接続通知を受けた側からすぐ送っても、未接続として拒否しない。
@@ -217,9 +226,10 @@ internal sealed class ConnectionSupervisor
     }
 
     var result = await connection.RunAsync(Stopping).ConfigureAwait(false);
-    if (!Stopping.IsCancellationRequested && CanReconnect(0))
+    // 通知時にログの出力を伴うことがあるため、接続と送信待ちのロックの外で行う。
+    if (closing is not null)
     {
-      ChangeState(ConnectionState.Connecting);
+      _onStateChanged(closing);
     }
     return result;
   }

@@ -264,6 +264,8 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 `Poll` はクライアントを開始する前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。切断中は照会しません。`ClientOptions.PollOnConnect` は既定で `true` です。`false` にすると、初回接続・再接続・接続中の登録時も、指定した間隔を待ってから照会します。間隔は、前回の処理が終わってから数えます。起動時の操作(電源を入れるなど)を最初の照会より先に済ませたい場合は、その操作を終えてから `Poll` を呼びます。
 
+切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
+
 省略可能な引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさないでください。画面の更新やデータベースの処理の失敗は、結果の処理の中で扱います。`onError` を省略すると、失敗は警告ログに残ります。
 
 ```csharp
