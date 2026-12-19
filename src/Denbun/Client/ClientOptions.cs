@@ -2,6 +2,16 @@ using Microsoft.Extensions.Configuration;
 
 namespace Denbun;
 
+/// <summary>再接続までの待ち方。</summary>
+public enum ReconnectStrategy
+{
+  /// <summary>失敗が続くと待ち時間を倍にする。安定した接続が切れたらすぐに接続を試す。</summary>
+  ExponentialBackoff,
+
+  /// <summary>切断や接続失敗のたびに <see cref="ClientOptions.ReconnectInitialDelay"/> だけ待つ。</summary>
+  Fixed,
+}
+
 /// <summary>
 /// クライアントの設定。<see cref="DenbunClient"/> は作成時に写しを取るため、後から変えても影響しない。
 /// </summary>
@@ -36,11 +46,32 @@ public sealed class ClientOptions
   /// </summary>
   public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
-  /// <summary>再接続の最初の待ち時間。失敗が続くと <see cref="ReconnectMaxDelay"/> まで倍々に延びる。</summary>
+  /// <summary>接続失敗、初期化失敗、切断の後につなぎ直すか。false でも Start ごとに最初の 1 回は試す。</summary>
+  public bool AutoReconnect { get; set; } = true;
+
+  /// <summary>
+  /// 初回を除く再試行の上限。null は無制限、0 は再試行なし。初期化まで成功すると数え直す。
+  /// 上限に達しても接続できなければ停止し、再び Start するまで接続しない。
+  /// </summary>
+  public int? MaxReconnectAttempts { get; set; }
+
+  /// <summary>再接続までの待ち方。既定は指数バックオフ。</summary>
+  public ReconnectStrategy ReconnectStrategy { get; set; } = ReconnectStrategy.ExponentialBackoff;
+
+  /// <summary>再接続の最初の待ち時間。固定間隔の場合は毎回この時間を待つ。</summary>
   public TimeSpan ReconnectInitialDelay { get; set; } = TimeSpan.FromSeconds(1);
 
-  /// <summary>再接続の待ち時間の上限。</summary>
+  /// <summary>指数バックオフでの待ち時間の上限。固定間隔では使わない。</summary>
   public TimeSpan ReconnectMaxDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+  /// <summary>初回接続、再接続、接続中の登録時にすぐ定期照会するか。false なら最初も照会間隔だけ待つ。</summary>
+  public bool PollOnConnect { get; set; } = true;
+
+  /// <summary>
+  /// 未接続のときに新しく受けた送信と要求を、接続を待たず NotConnected / NotSent で失敗させる。
+  /// 初期化中も未接続。接続中に受け付けた操作の扱いは <see cref="FailPendingOnDisconnect"/> で指定する。
+  /// </summary>
+  public bool FailIfNotConnected { get; set; }
 
   /// <summary>送信を待てる操作の数。</summary>
   public int MaxQueuedOperations { get; set; } = 1000;
@@ -168,7 +199,17 @@ public sealed class ClientOptions
       Timeouts.Validate(idle, nameof(ReceiveIdleTimeout));
     }
 
-    if (ReconnectMaxDelay < ReconnectInitialDelay)
+    if (MaxReconnectAttempts < 0)
+    {
+      throw new ArgumentOutOfRangeException(nameof(MaxReconnectAttempts), "再接続の上限は 0 以上か、無制限の null にしてください。");
+    }
+
+    if (ReconnectStrategy is not (ReconnectStrategy.ExponentialBackoff or ReconnectStrategy.Fixed))
+    {
+      throw new ArgumentOutOfRangeException(nameof(ReconnectStrategy));
+    }
+
+    if (ReconnectStrategy == ReconnectStrategy.ExponentialBackoff && ReconnectMaxDelay < ReconnectInitialDelay)
     {
       throw new ArgumentException($"{nameof(ReconnectMaxDelay)} は {nameof(ReconnectInitialDelay)} 以上にしてください。");
     }

@@ -26,6 +26,18 @@ internal static class ConfigurationReader
         case "SENDINTERVAL": options.SendInterval = ReadTime(item); break;
         case "INITIALIZATIONTIMEOUT": options.InitializationTimeout = ReadTime(item); break;
         case "RECEIVEIDLETIMEOUT": options.ReceiveIdleTimeout = ReadTime(item); break;
+        case "AUTORECONNECT": options.AutoReconnect = ReadBool(item); break;
+        case "MAXRECONNECTATTEMPTS": options.MaxReconnectAttempts = ReadInt(item); break;
+        case "RECONNECTSTRATEGY":
+          options.ReconnectStrategy = item.Value?.ToUpperInvariant() switch
+          {
+            "EXPONENTIALBACKOFF" => ReconnectStrategy.ExponentialBackoff,
+            "FIXED" => ReconnectStrategy.Fixed,
+            _ => throw Invalid(item, "ExponentialBackoff または Fixed"),
+          };
+          break;
+        case "POLLONCONNECT": options.PollOnConnect = ReadBool(item); break;
+        case "FAILIFNOTCONNECTED": options.FailIfNotConnected = ReadBool(item); break;
         case "RECONNECTINITIALDELAY": options.ReconnectInitialDelay = ReadTime(item); break;
         case "RECONNECTMAXDELAY": options.ReconnectMaxDelay = ReadTime(item); break;
         case "MAXQUEUEDOPERATIONS": options.MaxQueuedOperations = ReadInt(item); break;

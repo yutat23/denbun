@@ -95,7 +95,8 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   public bool IsConnected => State == ConnectionState.Connected;
 
   /// <summary>
-  /// 接続を始め、停止するまで保ち続ける。接続の完了は待たない。既に始めている場合は何もしない。
+  /// 接続を始める。接続の完了は待たない。既に始めている場合は何もしない。
+  /// 自動再接続が無効または上限に達して停止した後も、再び呼び出せる。
   /// </summary>
   public void Start()
   {
@@ -207,7 +208,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   }
 
   /// <summary>
-  /// 接続している間、定期的に要求を送る。接続した直後にも 1 回送る。
+  /// 接続している間、定期的に要求を送る。既定では接続した直後にも 1 回送る(<see cref="ClientOptions.PollOnConnect"/>)。
   /// 通常の操作を優先し、前回の処理が終わるまで次は送らない。
   /// 応答がなければ接続を作り直すため、機器の死活監視を兼ねる。
   /// </summary>

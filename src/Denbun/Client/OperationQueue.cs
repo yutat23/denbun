@@ -65,9 +65,9 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
 
     try
     {
-      Enqueue(operation);
+      Enqueue(operation, supervisor);
     }
-    catch (DenbunException ex) when (ex.Reason == DenbunFailure.QueueFull)
+    catch (DenbunException ex) when (ex.Reason is DenbunFailure.QueueFull or DenbunFailure.NotConnected)
     {
       monitor.Failed(operation, ex);
       throw;
@@ -117,7 +117,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     }
   }
 
-  public void Enqueue(Operation operation)
+  public void Enqueue(Operation operation, ConnectionSupervisor? supervisor = null)
   {
     lock (_gate)
     {
@@ -129,6 +129,13 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       if (_closed)
       {
         throw Stopped();
+      }
+
+      // 切断の確定と同じロックで判定する。切断後の指示が次の接続に紛れ込まないようにする。
+      if (!operation.IsPoll && supervisor is { FailIfNotConnected: true, Current: null })
+      {
+        throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent,
+            "接続していないため送信しませんでした。", supervisor.LastConnectError);
       }
 
       if (_operations.Count >= capacity && !operation.IsPoll)

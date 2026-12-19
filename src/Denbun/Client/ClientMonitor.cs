@@ -72,7 +72,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     logger.Log(
         failures == 1 ? LogLevel.Warning : LogLevel.Debug,
         exception,
-        "{Name}: {Host}:{Port} に接続できません({Failures} 回目)。接続できるまで繰り返します",
+        "{Name}: {Host}:{Port} に接続できません({Failures} 回目)",
         options.Name, options.Host, options.Port, failures);
     if (trace.IsEnabled)
     {
@@ -92,7 +92,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
     // 説明は利用側が書くので、受信内容が入っていることがある。監視画面などが別に扱えるよう、分けて残す
     RecordError(error, deviceMessage);
-    logger.LogWarning("{Name}: {Error}({Failures} 回目)。接続を作り直します", options.Name, detailed, failures);
+    logger.LogWarning("{Name}: {Error}({Failures} 回目)", options.Name, detailed, failures);
     if (trace.IsEnabled)
     {
       trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error, DeviceMessage = deviceMessage });
@@ -159,6 +159,9 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   public void Crashed(Exception exception)
       => logger.LogCritical(exception, "{Name}: 想定外の例外で停止しました", options.Name);
+
+  public void ReconnectStopped(int attempts)
+      => logger.LogWarning("{Name}: 再接続の設定により停止しました。再試行 {Attempts} 回", options.Name, attempts);
 
   public void Cancel(CancellationTokenSource source) => source.CancelSafely(logger);
 

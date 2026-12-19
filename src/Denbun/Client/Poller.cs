@@ -81,7 +81,7 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
     }
   }
 
-  // 接続先が変わったときと再開時は、間隔を待たない。待機中に設定が変わったら残り時間を計算し直す。
+  // 待機中に設定が変わったら残り時間を計算し直す。
   protected async Task<(Connection Connection, TimeSpan Interval)> WaitForTurnAsync(
       ConnectionSupervisor supervisor, Connection? previous, CancellationToken token)
   {
@@ -94,6 +94,13 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
       {
         token.ThrowIfCancellationRequested();
         changed = _changed.Task;
+        if (previous != connection && !supervisor.PollOnConnect)
+        {
+          // 接続ごとに一度だけ待ち始める。間隔の変更で待ち始めの時刻をずらさない。
+          previous = connection;
+          _sinceCompletion.Restart();
+        }
+
         if (_snapshot.IsPaused)
         {
           delayMs = Timeout.Infinite;

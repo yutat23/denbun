@@ -52,6 +52,13 @@ internal sealed class ConnectionSupervisor
 
   public Exception? LastConnectError => _lastConnectError;
 
+  public bool FailIfNotConnected => _options.FailIfNotConnected;
+
+  public bool PollOnConnect => _options.PollOnConnect;
+
+  private bool CanReconnect(int attempts)
+      => _options.AutoReconnect && (_options.MaxReconnectAttempts is not int limit || attempts < limit);
+
   /// <summary>接続するまで待つ。停止した場合は <see cref="DenbunException"/>。</summary>
   public async Task<Connection> WaitForConnectionAsync(CancellationToken cancellationToken)
   {
@@ -83,7 +90,11 @@ internal sealed class ConnectionSupervisor
   private async Task RunAsync(Task previous)
   {
     RequestTrace.Clear();
+    // 待ち時間は短い接続が続いても延ばす。再試行の上限は初期化まで成功するたびに数え直す。
     var failures = 0;
+    var attempts = 0;
+    var first = true;
+    var canShorten = true;
     OperationSignature? suspect = null;
     try
     {
@@ -92,6 +103,21 @@ internal sealed class ConnectionSupervisor
       ChangeState(ConnectionState.Connecting);
       while (!Stopping.IsCancellationRequested)
       {
+        if (!first)
+        {
+          if (!CanReconnect(attempts))
+          {
+            _monitor.ReconnectStopped(attempts);
+            break;
+          }
+
+          await DelayAsync(failures, canShorten).ConfigureAwait(false);
+          Stopping.ThrowIfCancellationRequested();
+          attempts++;
+        }
+
+        first = false;
+        canShorten = true;
         Wire wire;
         try
         {
@@ -107,7 +133,6 @@ internal sealed class ConnectionSupervisor
 
           _lastConnectError = ex;
           _monitor.ConnectFailed(ex, ++failures);
-          await DelayAsync(failures).ConfigureAwait(false);
           continue;
         }
 
@@ -125,7 +150,7 @@ internal sealed class ConnectionSupervisor
 
             var error = _monitor.InitializationFailed(failure.Message, failure.DeviceMessage, ++failures);
             _lastConnectError = new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, error);
-            await DelayAsync(failures, canShorten: false).ConfigureAwait(false);
+            canShorten = false;
             continue;
           }
 
@@ -133,9 +158,9 @@ internal sealed class ConnectionSupervisor
         }
 
         _lastConnectError = null;
-        _monitor.Connected(failures);
+        attempts = 0;
         var connected = Stopwatch.StartNew();
-        var result = await UseAsync(wire, suspect, initialized).ConfigureAwait(false);
+        var result = await UseAsync(wire, suspect, initialized, failures).ConfigureAwait(false);
         connected.Stop();
         _monitor.Disconnected(result.Reason, result.IncompleteData);
 
@@ -153,8 +178,6 @@ internal sealed class ConnectionSupervisor
         {
           suspect = null;
         }
-
-        await DelayAsync(failures).ConfigureAwait(false);
       }
     }
     catch (OperationCanceledException) when (Stopping.IsCancellationRequested)
@@ -168,6 +191,8 @@ internal sealed class ConnectionSupervisor
     }
     finally
     {
+      // 自動停止でも Poll の待機を解除し、同じクライアントを Start し直せるようにする。
+      _monitor.Cancel(_stopping);
       Queue.Close();
       ChangeState(ConnectionState.Stopped);
       _connected.TrySetException(OperationQueue.Stopped());
@@ -175,29 +200,39 @@ internal sealed class ConnectionSupervisor
     }
   }
 
-  private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect, Initialization.State? initialized)
+  private async Task<ConnectionResult> UseAsync(Wire wire, OperationSignature? suspect, Initialization.State? initialized, int failures)
   {
     // 受信や操作の後始末が終わる前に、切断を決めた時点で待ち先を切り替える
     void OnClosing() => Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
 
     var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _onNotification, _getRequestHandler, suspect, initialized);
-    ChangeState(ConnectionState.Connected);
+    // 接続通知を受けた側からすぐ送っても、未接続として拒否しない。
+    var change = _monitor.ChangeState(ConnectionState.Connected);
     _connected.TrySetResult(connection);
+    _monitor.Connected(failures);
+    if (change is not null)
+    {
+      _onStateChanged(change);
+    }
 
     var result = await connection.RunAsync(Stopping).ConfigureAwait(false);
-
-    if (!Stopping.IsCancellationRequested)
+    if (!Stopping.IsCancellationRequested && CanReconnect(0))
     {
       ChangeState(ConnectionState.Connecting);
     }
-
     return result;
   }
 
   /// <param name="failures">続けて失敗した回数。</param>
   /// <param name="canShorten">操作が待っていれば、最初の待ち時間を超える分を打ち切るか。</param>
-  private async Task DelayAsync(int failures, bool canShorten = true)
+  private async Task DelayAsync(int failures, bool canShorten)
   {
+    if (_options.ReconnectStrategy == ReconnectStrategy.Fixed)
+    {
+      await Task.Delay(_options.ReconnectInitialDelay, Stopping).ConfigureAwait(false);
+      return;
+    }
+
     if (failures == 0)
     {
       return;
