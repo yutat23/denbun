@@ -50,6 +50,11 @@ else if (mode is "controller" or "server")
   }
 
   builder.Services.AddHostedService<ServerLifetime>();
+  builder.Services.AddDenbunWebUI(options =>
+  {
+    options.Port = 8080;
+    options.Title = "映像切替の監視";
+  });
 }
 else
 {
@@ -76,6 +81,11 @@ try
 {
   var server = host.Services.GetService<DenbunServer>();
   var stub = host.Services.GetService<SwitcherStub>();
+  if (host.Services.GetService<DenbunWebUI>()?.Url is { } url)
+  {
+    Console.WriteLine($"監視画面 {url}");
+  }
+
   var client = mode is "A" or "B" ? host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired(mode) : null;
   Console.WriteLine(stub is not null ? $"切替器 ポート {stub.Port} / lose、quit"
       : server is not null ? $"ポート {server.Port} / A、B、quit"

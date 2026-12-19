@@ -10,6 +10,7 @@ internal static class TerminalProtocol
 
   public static ServerOptions Server(int port) => new()
   {
+    Name = "制御サーバー",
     Address = IPAddress.Loopback,
     Port = port,
     Framing = Lines,
