@@ -1,7 +1,5 @@
 'use strict';
 
-const MAX_ENTRIES = 3000; // 接続先ごとに、画面が持つ記録の数
-const MAX_POLLS = 60; // サーバー側の History.PollCapacity と同じ
 const PAGE = 400; // 一度に表示する行数
 const MAX_BARS = 80;
 
@@ -35,7 +33,7 @@ let sendMode = 'off';
 let targets = [];
 let settings = {};
 let webSettings;
-let logs = new Map(); // 接続先 → 1 行ずつの記録
+const logs = new Map(); // 接続先 → 1 行ずつの記録
 let clockOffset = 0; // アプリの時計 − この PC の時計
 let lastMessageAt = null;
 let selected = decodeURIComponent(location.hash.slice(1));
@@ -66,7 +64,7 @@ function h(tag, props, ...children) {
 function addEntry(entry) {
   entry.date = new Date(entry.at);
   let log = logs.get(entry.target);
-  if (!log) logs.set(entry.target, (log = { items: [], ops: new Map(), polls: [] }));
+  if (!log) logs.set(entry.target, (log = { items: [], ops: new Map() }));
   const last = log.items.at(-1);
 
   // 受信した要求の行に最終結果を載せる。履歴の上限で要求が消えていれば、終了だけでも残す。
@@ -88,16 +86,7 @@ function addEntry(entry) {
     item.version = entry.seq;
     if (entry.kind === 'sending') item.sent.push(entry);
     else if (entry.kind === 'received') item.received.push(entry);
-    else {
-      item.result = entry;
-      if (item.poll && entry.kind === 'completed') {
-        log.polls.push(item);
-        if (log.polls.length > MAX_POLLS) {
-          const index = log.items.indexOf(log.polls.shift());
-          if (index >= 0) forget(log, log.items.splice(index, 1));
-        }
-      }
-    }
+    else item.result = entry;
   } else if (entry.kind === 'sending' || entry.kind === 'received') {
     log.items.push({ type: 'message', key: `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry });
   } else {
@@ -108,14 +97,28 @@ function addEntry(entry) {
       type: 'event', key: repeated ? last.key : `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry,
     });
   }
-  if (log.items.length > MAX_ENTRIES) forget(log, log.items.splice(0, log.items.length - MAX_ENTRIES));
 }
 
-function forget(log, items) {
-  for (const item of items) {
-    if (item.op) log.ops.delete(item.op);
-    const index = item.poll ? log.polls.indexOf(item) : -1;
-    if (index >= 0) log.polls.splice(index, 1);
+/** 件数の上限や照会の間引きで消えた分だけを除く。操作の一部が残る場合はその行を組み直す。 */
+function removeEntries(removed) {
+  for (const [target, seqs] of Object.entries(removed)) {
+    const log = logs.get(target);
+    if (!log) continue;
+    const gone = new Set(seqs);
+    const remaining = [];
+    log.items = log.items.filter((item) => {
+      const entries = entriesOf(item);
+      if (!entries.some((e) => gone.has(e.seq))) return true;
+      if (item.op) log.ops.delete(item.op);
+      for (const e of entries) {
+        if (!gone.has(e.seq)) remaining.push(e);
+      }
+      return false;
+    });
+    if (remaining.length) {
+      for (const e of remaining.sort((a, b) => a.seq - b.seq)) addEntry(e);
+      log.items.sort((a, b) => a.seq - b.seq);
+    }
   }
 }
 
@@ -478,7 +481,7 @@ function renderLog() {
     let node = nodes.get(row.key);
     if (!node) nodes.set(row.key, (node = row.type === 'day' ? { element: h('h3', { class: 'day' }, formatLongDay(row.date)) } : createNode()));
     node.row = row;
-    const version = `${format} ${row.version}`;
+    const version = `${format} ${row.seq} ${row.version}`;
     if (row.type !== 'day' && node.version !== version) {
       node.version = version;
       node.element.className = `row ${row.type === 'event' ? `event${isBadEvent(row.entry) ? ' bad' : ''}` : ''}`;
@@ -805,7 +808,8 @@ function renderHead() {
 
 function renderChart(ops) {
   ui.chart.hidden = ops.length < 2;
-  setChildren(ui.bars, ops.map((item) => item.key).join(), () => {
+  setChildren(ui.bars, ops.map((item) => `${item.key}/${item.seq}/${item.version}`).join(), () => {
+    hideTip();
     const max = Math.max(1, ...ops.filter((item) => !isFailed(item)).map((item) => item.result.ms));
     ui.chartMax.textContent = `直近${ops.length}回 最大 ${formatElapsed(max)}`;
     return ops.map((item) => {
@@ -1125,13 +1129,15 @@ function tracePeer(e) {
   return e.terminalId == null ? `接続 #${e.session}` : `端末 ${e.terminalId}`;
 }
 
+const deliveryText = (e) => e.delivery === 'PossiblySent' ? '届いた可能性があります' : e.delivery === 'NotSent' ? '未送信' : '';
+
 function traceStep(e, server) {
   const incoming = e.kind === 'received';
   const peer = e.session ? tracePeer(e) : nameOf(e.target);
   const local = e.session ? nameOf(e.target) : server;
   const time = timeCell(e.date);
   if (e.kind === 'failed' || e.kind === 'rejected') {
-    const detail = e.delivery === 'PossiblySent' ? '届いた可能性があります' : e.delivery === 'NotSent' ? '未送信' : '';
+    const detail = deliveryText(e);
     return h('li', { class: 'trace-failure' }, time,
       h('strong', null, peer), h('span', null, [failureOf(e), detail].filter(Boolean).join(' ・ ')));
   }
@@ -1204,10 +1210,10 @@ function exportLines(e) {
   }
   if (e.kind === 'completed') return [`完了${who} ${formatElapsed(e.ms)}`];
   if (e.kind === 'rejected') return [`機器が拒否${who}${e.error ? ` ${e.error}` : ''}`];
-  if (e.kind === 'failed') return [`失敗${who} ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
+  if (e.kind === 'failed') return [`失敗${who}${e.delivery ? ' ' + deliveryText(e) : ''} ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
   if (e.kind === 'connected') return [`接続${who}`];
   if (e.kind === 'connectFailed') return [`接続できません${e.count > 1 ? ` (${e.count}回)` : ''}: ${e.error ?? ''}`];
-  return [`切断${who}: ${e.error ?? ''}`, ...(e.incomplete ? [`終端が届かないまま残ったデータ: ${named(e.incomplete)}`] : [])];
+  return [`切断${who}: ${e.error ?? ''}`, ...(e.incomplete != null ? [`終端が届かないまま残ったデータ: ${e.incomplete ? named(e.incomplete) : '(内容は記録していません)'}`] : [])];
 }
 
 /* ---- 全体 ---- */
@@ -1222,28 +1228,55 @@ function render() {
   if (ui.trace.open) renderTrace();
 }
 
-/** 接続先の番号は起動ごとに変わり得るので、同じ接続先かどうかは名前とアドレスで見分ける。 */
-const identityOf = (id) => {
-  const target = targets.find((t) => t.id === id);
-  return target ? JSON.stringify([target.kind, target.name, target.address]) : '';
-};
+/** 再起動前後で種別・名前・アドレスがどちらも一意だった接続先だけ、旧番号と新番号を対応させる。 */
+function matchTargets(before, after) {
+  function unique(list) {
+    const ids = new Map();
+    for (const t of list) {
+      const key = JSON.stringify([t.kind, t.name, t.address]);
+      ids.set(key, ids.has(key) ? null : t.id);
+    }
+    return ids;
+  }
+  const next = unique(after);
+  const matches = new Map();
+  for (const [key, id] of unique(before)) {
+    if (id && next.get(key)) matches.set(id, next.get(key));
+  }
+  return matches;
+}
+
+function restoreDrafts(before, after) {
+  const matches = matchTargets(before, after);
+  if (selected) drafts.set(selected, ui.sendText.value);
+  const saved = new Map(drafts);
+  drafts.clear();
+  for (const [oldId, id] of matches) {
+    if (saved.has(oldId)) drafts.set(id, saved.get(oldId));
+  }
+  return matches.get(selected) ?? '';
+}
 
 function select(id) {
   if (ui.settings.open) ui.settings.close();
   if (ui.faults.open) ui.faults.close();
-  // 書きかけの電文を、別の機器に送らないようにする
-  drafts.set(identityOf(selected), ui.sendText.value);
+  // 同じ名前・アドレスの機器があっても、同じ起動中は必ず接続先の番号で分ける。
+  if (selected) drafts.set(selected, ui.sendText.value);
+  setTarget(id);
+  render();
+}
+
+function setTarget(id) {
   selected = id;
   selectedPeer = '';
   selectedSession = null;
-  ui.sendText.value = drafts.get(identityOf(id)) ?? '';
+  ui.sendText.value = drafts.get(id) ?? '';
   runs = new WeakMap();
   history.replaceState(null, '', id ? `#${id}` : location.pathname + location.search);
   limit = PAGE;
   following = true;
   unseen = 0;
   hideTip();
-  render();
 }
 
 function renderOffline() {
@@ -1252,6 +1285,21 @@ function renderOffline() {
   ui.offline.hidden = !offline;
   if (ui.faults.open) updateFaultButtons();
   if (offline) ui.offline.textContent = `アプリにつながりません。表示は ${formatSince(new Date(lastMessageAt))} 時点のものです。つながり次第、自動で再開します。`;
+}
+
+function resetHistory() {
+  logs.clear();
+  nodes.clear();
+  runs = new WeakMap();
+  rowCount = unseen = 0;
+  ui.rows.replaceChildren();
+  // 再起動すると操作番号や連番が再び 1 から始まる。前の電文とグラフを再利用しない。
+  for (const element of [ui.traceSteps, ui.bars]) {
+    delete element.dataset.signature;
+    element.replaceChildren();
+  }
+  hideTip();
+  ui.tip.textContent = '';
 }
 
 let source;
@@ -1272,13 +1320,9 @@ function connect() {
     lastMessageAt = update.now;
     const nextInstance = event.lastEventId.split(':')[0];
     const restarted = instance !== '' && instance !== nextInstance;
-    const selectedIdentity = identityOf(selected);
+    const previous = targets;
     instance = nextInstance;
-    if (update.reset) {
-      logs = new Map();
-      nodes.clear();
-      ui.rows.replaceChildren();
-    }
+    if (update.reset || restarted) resetHistory();
     if (update.title) title = update.title;
     if (update.send) sendMode = update.send;
     if (update.emulatorControl) controlMode = update.emulatorControl;
@@ -1290,22 +1334,13 @@ function connect() {
     }
     if (update.settings) settings = update.settings;
     if (update.webSettings) webSettings = update.webSettings;
-    if (restarted || (selected && !targets.some((t) => t.id === selected))) {
-      selectedPeer = '';
-      selectedSession = null;
-    }
-    if (restarted && identityOf(selected) !== selectedIdentity) {
-      // 再起動で番号が入れ替わった。同じ接続先を選び直し、なければ選択を解く
-      const draft = ui.sendText.value;
-      const same = targets.find((t) => identityOf(t.id) === selectedIdentity);
-      selected = '';
-      ui.sendText.value = '';
-      select(same?.id ?? '');
-      if (same) ui.sendText.value = draft;
-      else drafts.set(selectedIdentity, draft);
-    }
-    if (selected && !targets.some((t) => t.id === selected)) selected = '';
+    if (update.removed) removeEntries(update.removed);
     for (const entry of update.entries ?? []) addEntry(entry);
+    if (restarted) {
+      setTarget(restoreDrafts(previous, targets));
+    } else if (selected && !targets.some((t) => t.id === selected)) {
+      setTarget('');
+    }
     if (!following && !update.reset) unseen += (update.entries ?? []).filter((e) => (!selected || e.target === selected) && matchesPeer(e, selectedPeer, selectedSession) && !e.poll && e.kind !== 'completed').length;
     renderOffline();
     render();

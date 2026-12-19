@@ -96,6 +96,11 @@ internal sealed class History(int capacity)
   private long _lastSeq;
   private long _lastDiscardedSeq;
 
+  // 配信済みの記録が後で消えたことを差分で知らせる。電文本体は保持しない。
+  // この範囲より古い画面には、履歴全体を送り直す。
+  private const int MaxRemovals = 4096;
+  private readonly LinkedList<(long At, string Target, long Seq)> _removals = new();
+
   public void Add(Entry entry)
   {
     lock (_gate)
@@ -143,7 +148,7 @@ internal sealed class History(int capacity)
   /// 指定した番号より後の記録を、古い順に返す。
   /// 指定した番号より後に既に捨てた記録があれば、続きとしてはつながらないので、残っているすべてを返して HasGap を true にする。
   /// </summary>
-  public (Entry[] Entries, long LastSeq, bool HasGap) GetAfter(long seq)
+  public (Entry[] Entries, long LastSeq, bool HasGap, Dictionary<string, List<long>>? Removed) GetAfter(long seq)
   {
     lock (_gate)
     {
@@ -159,7 +164,22 @@ internal sealed class History(int capacity)
       }
 
       entries.Sort(static (x, y) => x.Seq.CompareTo(y.Seq));
-      return ([.. entries], _lastSeq, hasGap);
+      Dictionary<string, List<long>>? removed = null;
+      if (seq > 0)
+      {
+        for (var node = _removals.Last; node is not null && node.Value.At > seq; node = node.Previous)
+        {
+          var (_, target, discarded) = node.Value;
+          removed ??= [];
+          if (!removed.TryGetValue(target, out var list))
+          {
+            removed.Add(target, list = []);
+          }
+          list.Add(discarded);
+        }
+      }
+
+      return ([.. entries], _lastSeq, hasGap, removed);
     }
   }
 
@@ -197,6 +217,12 @@ internal sealed class History(int capacity)
   private void Discard(Log log, LinkedListNode<Entry> node)
   {
     _lastDiscardedSeq = Math.Max(_lastDiscardedSeq, node.Value.Seq);
+    _removals.AddLast((_lastSeq, node.Value.Target, node.Value.Seq));
+    if (_removals.Count > MaxRemovals)
+    {
+      _lastDiscardedSeq = Math.Max(_lastDiscardedSeq, _removals.First!.Value.At);
+      _removals.RemoveFirst();
+    }
     log.Entries.Remove(node);
   }
 

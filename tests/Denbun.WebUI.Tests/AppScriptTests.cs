@@ -8,9 +8,110 @@ namespace Denbun.Tests;
 public class AppScriptTests
 {
   [Fact]
+  public void 下書きは接続先番号で分け_再起動前後で一意に決まるものだけ復元する()
+  {
+    var engine = Load("matchTargets", "restoreDrafts", "select", "setTarget");
+    engine.Execute("""
+        const a = {id:'c0',kind:'client',name:'A',address:'local'};
+        const b = {...a,id:'c1'};
+        const c = {...a,id:'c2',name:'C'};
+        const ui = {sendText:{value:'a'},settings:{},faults:{}};
+        const history = {replaceState(){}}, location = {}, PAGE = 400;
+        const drafts = new Map();
+        let selected = 'c0', selectedPeer, selectedSession, runs, following, unseen, limit;
+        function hideTip() {}
+        function render() {}
+        select('c1');
+        """);
+    Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
+    engine.Execute("ui.sendText.value = 'b'; select('c0');");
+    Assert.Equal("a", engine.Evaluate("ui.sendText.value").AsString());
+    engine.Execute("""
+        drafts.set('c2', 'c');
+        setTarget(restoreDrafts([a,b,c], [a,{...c,id:'c1'}]));
+        """);
+    Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
+    Assert.Equal("", engine.Evaluate("selected").AsString());
+    Assert.Equal("c", engine.Evaluate("drafts.get('c1')").AsString());
+    Assert.Equal(1, engine.Evaluate("drafts.size").AsNumber());
+    Assert.Equal(0, engine.Evaluate("matchTargets([a], [a,b]).size").AsNumber());
+  }
+
+  [Fact]
+  public void 履歴のリセットで同じ連番の操作追跡とグラフも描き直す()
+  {
+    var engine = Load("resetHistory", "hideTip", "setChildren");
+    engine.Execute("""
+        const logs = new Map(), nodes = new Map();
+        let runs, rowCount, unseen;
+        const element = () => ({ dataset:{signature:'1'}, text:'旧', replaceChildren(value) { this.text = value; } });
+        const ui = {traceSteps:element(),bars:element(),rows:element(),tip:{textContent:'旧'}};
+        resetHistory();
+        setChildren(ui.traceSteps,'1',()=>['新しい要求']);
+        setChildren(ui.bars,'1',()=>['20 ms']);
+        """);
+    Assert.Equal("新しい要求", engine.Evaluate("ui.traceSteps.text").AsString());
+    Assert.Equal("20 ms", engine.Evaluate("ui.bars.text").AsString());
+    Assert.True(engine.Evaluate("ui.tip.hidden && !ui.tip.textContent").AsBoolean());
+  }
+
+  [Fact]
+  public void 履歴の削除を受け取ると集計と保存内容と操作の残りが再読込時と一致する()
+  {
+    var engine = Load("addEntry", "entriesOf", "removeEntries", "peerKey", "terminalRows", "peerTotals",
+        "formatElapsed", "exportLines", "deliveryText", "requestResult");
+    engine.Execute("""
+        const logs = new Map();
+        const active = {id:2,terminalId:'A',received:1};
+        const add = (seq,kind,other={}) => addEntry({seq,kind,target:'s0',at:seq,...other});
+        const totals = () => peerTotals(terminalRows([active],logs.get('s0').items)[0].connections);
+        const saved = () => logs.get('s0').items.flatMap(entriesOf).flatMap(exportLines).join('|');
+        add(1,'disconnected',{closedSession:{id:1,terminalId:'A',sent:10,received:5}});
+        add(2,'connected');
+        add(3,'received',{size:1});
+        add(4,'connected',{target:'s1'});
+        """);
+    Assert.Equal(2, engine.Evaluate("totals().connections").AsNumber());
+    engine.Execute("removeEntries({s0:[1]}); const live = saved();");
+    Assert.Equal("1/0/1", engine.Evaluate("Object.values(totals()).join('/')").AsString());
+    Assert.Single(engine.Evaluate("logs.get('s1').items").AsArray());
+    engine.Execute("""
+        logs.clear();
+        add(2,'connected');
+        add(3,'received',{size:1});
+        """);
+    Assert.True(engine.Evaluate("live === saved()").AsBoolean());
+    engine.Execute("""
+        add(5,'sending',{op:2});
+        add(6,'received',{correlationId:1});
+        add(7,'received',{op:2});
+        add(8,'requestFinished',{correlationId:1});
+        add(9,'completed',{op:2});
+        removeEntries({s0:[2,3,5,6]});
+        """);
+    Assert.Equal("7,8,9", engine.Evaluate("logs.get('s0').items.flatMap(entriesOf).map(e=>e.seq).sort().join()").AsString());
+    Assert.Equal("7,8", engine.Evaluate("logs.get('s0').items.map(e=>e.seq).join()").AsString());
+  }
+
+  [Fact]
+  public void 保存した通信記録で未送信と送信の可能性と非表示の未完電文を区別できる()
+  {
+    var engine = Load("exportLines", "deliveryText", "named", "CONTROLS", "CONTROL_NAMES", "pad");
+    engine.Execute("""
+        const failure = delivery => exportLines({kind:'failed', delivery, error:'切断'})[0];
+        const disconnect = incomplete => exportLines({kind:'disconnected', incomplete});
+        """);
+    Assert.Contains("未送信", engine.Evaluate("failure('NotSent')").AsString());
+    Assert.Contains("届いた可能性があります", engine.Evaluate("failure('PossiblySent')").AsString());
+    Assert.Equal(1, engine.Evaluate("disconnect().length").AsNumber());
+    Assert.Contains("内容は記録していません", engine.Evaluate("disconnect('')[1]").AsString());
+    Assert.Contains("ABC", engine.Evaluate("disconnect('ABC')[1]").AsString());
+  }
+
+  [Fact]
   public void 履歴の差分を受けると同じ原因の件数だけを更新し理由の推移も保存する()
   {
-    var engine = Load("MAX_ENTRIES", "addEntry", "exportLines");
+    var engine = Load("addEntry", "deliveryText", "exportLines");
     engine.Execute("""
         const logs = new Map();
         const fail = (seq, error, count, firstSeq) => addEntry({target:'c', kind:'connectFailed', at:seq, seq, error, count, firstSeq});
@@ -267,7 +368,7 @@ public class AppScriptTests
   public void 端末を選ぶと要求と応答を含めて絞り込めて_保存した記録にも接続番号が残る()
   {
     var engine = Load("peerKey", "entryOf", "matchesPeer", "isFailed", "isProblem", "isBadEvent", "hasRecord",
-        "entriesOf", "searchText", "visibleItems", "CONTROLS", "CONTROL_NAMES", "pad", "named", "formatElapsed", "exportLines");
+        "entriesOf", "searchText", "visibleItems", "CONTROLS", "CONTROL_NAMES", "pad", "named", "formatElapsed", "deliveryText", "exportLines");
     engine.Execute("""
         const selected = 's1';
         const ui = { search: {value: ''}, hidePolls: {}, onlyProblems: {} };
@@ -293,8 +394,8 @@ public class AppScriptTests
   [Fact]
   public void 操作の追跡は表示中の絞り込みに関係なく同じ番号の通信だけを記録順に集める()
   {
-    var engine = Load("MAX_ENTRIES", "entryOf", "entriesOf", "addEntry", "traceEntries", "requestResult",
-        "isFailed", "isProblem", "isBadEvent", "searchText", "exportLines", "formatElapsed");
+    var engine = Load("entryOf", "entriesOf", "addEntry", "traceEntries", "requestResult",
+        "isFailed", "isProblem", "isBadEvent", "searchText", "deliveryText", "exportLines", "formatElapsed");
     engine.Execute("""
         const logs = new Map(), selected = 's1', selectedPeer = 't:A';
         const origin = {target: 's1', session: 1, correlationId: 9};

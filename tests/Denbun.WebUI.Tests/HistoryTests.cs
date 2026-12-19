@@ -3,6 +3,40 @@ namespace Denbun.Tests;
 public class HistoryTests
 {
   [Fact]
+  public void 配信済みの記録が上限で消えたら対象ごとに差分で知らせる()
+  {
+    var history = new History(2);
+    history.Add(Entry(TraceKind.Disconnected, "s0"));
+    history.Add(Entry(TraceKind.Connected, "s0"));
+    history.Add(Entry(TraceKind.Connected, "c1"));
+    var seen = history.GetAfter(0).LastSeq;
+    history.Add(Entry(TraceKind.Received, "s0"));
+    var change = history.GetAfter(seen);
+    Assert.False(change.HasGap);
+    Assert.Equal([1L], change.Removed!["s0"]);
+    Assert.False(change.Removed.ContainsKey("c1"));
+    Assert.Null(history.GetAfter(change.LastSeq).Removed);
+    Assert.Null(history.GetAfter(0).Removed);
+    history.Add(Entry(TraceKind.Received, "s0"));
+    Assert.Equal([1L, 2L], history.GetAfter(seen).Removed!["s0"].Order());
+  }
+
+  [Fact]
+  public void 定期照会の間引きは途中の記録だけを差分から削除する()
+  {
+    var history = new History(500);
+    history.Add(Entry(TraceKind.Connected));
+    for (var op = 1; op <= History.PollCapacity; op++)
+    {
+      AddOperation(history, op, true, TraceKind.Completed);
+    }
+    var seen = history.GetAfter(0).LastSeq;
+    AddOperation(history, 100, true, TraceKind.Completed);
+    Assert.Equal([2L, 3L], history.GetAfter(seen).Removed!["c0"].Order());
+    Assert.Equal(1L, history.GetAfter(0).Entries[0].Seq);
+  }
+
+  [Fact]
   public void 成功した定期照会は間引き_それ以外の記録を押し出さない()
   {
     var history = new History(1000);
@@ -99,7 +133,7 @@ public class HistoryTests
       AddOperation(history, op, poll: true, TraceKind.Completed);
     }
 
-    var (entries, lastSeq, _) = history.GetAfter(0);
+    var (entries, lastSeq, _, _) = history.GetAfter(0);
 
     Assert.Equal([1, 198, 199, 200, 201], entries.Select(e => e.Seq));
     Assert.Equal(201, lastSeq);
@@ -119,7 +153,7 @@ public class HistoryTests
     Assert.False(history.GetAfter(seen).HasGap);
     AddOperation(history, 4, poll: false, TraceKind.Completed);
 
-    var (entries, _, hasGap) = history.GetAfter(seen);
+    var (entries, _, hasGap, _) = history.GetAfter(seen);
     Assert.True(hasGap);
     Assert.Equal([5, 6, 7, 8], entries.Select(e => e.Seq));
   }

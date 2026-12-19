@@ -90,7 +90,7 @@ internal static class Endpoints
     {
       do
       {
-        var (entries, lastSeq, hasGap) = ui.History.GetAfter(seq ?? 0);
+        var (entries, lastSeq, hasGap, removed) = ui.History.GetAfter(seq ?? 0);
         var targets = ui.GetStatuses();
         var targetsJson = JsonSerializer.SerializeToUtf8Bytes(targets, Json);
         var targetsChanged = !targetsJson.AsSpan().SequenceEqual(lastTargets);
@@ -110,6 +110,7 @@ internal static class Endpoints
                 Settings = isFirst || targetCount != targets.Length ? ui.GetSettings() : null,
                 WebSettings = isFirst ? ConnectionSettings.ForWebUI(ui.Options) : null,
                 Entries = entries.Length > 0 ? entries : null,
+                Removed = removed,
               },
               Json);
           await response.WriteAsync($"id: {ui.Instance}:{lastSeq}\ndata: {update}\n\n", stopping.Token).ConfigureAwait(false);
@@ -445,6 +446,8 @@ internal static class Endpoints
     public SettingGroup? WebSettings { get; init; }
 
     public Entry[]? Entries { get; init; }
+
+    public Dictionary<string, List<long>>? Removed { get; init; }
   }
 
   private sealed record SendRequest(string? Instance, string? Target, string? Message, bool NoResponse, long? Connection);

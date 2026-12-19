@@ -17,6 +17,31 @@ namespace Denbun.Tests;
 
 public class WebUITests
 {
+  [Fact]
+  public async Task 保持上限で消えた記録の番号を差分と配信再開時に伝える()
+  {
+    await using var site = await Site.StartAsync(o => o.HistoryCapacity = 2);
+    using var http = site.CreateHttp();
+    void Add(TraceKind kind) => site.UI.History.Add(new Entry { Target = "s0", Kind = kind, At = DateTimeOffset.UtcNow });
+    Add(TraceKind.Disconnected);
+    Add(TraceKind.Connected);
+    using var stream = await Updates.OpenAsync(http);
+    var (id, first) = await stream.ReadAsync();
+    var old = first.GetProperty("entries").EnumerateArray().First(e => e.GetProperty("target").GetString() == "s0").GetProperty("seq").GetInt64();
+    Add(TraceKind.Received);
+    using var resumed = await Updates.OpenAsync(http, id);
+    foreach (var reader in new[] { stream, resumed })
+    {
+      var update = (await reader.ReadAsync()).Data;
+      Assert.Equal(old, Assert.Single(update.GetProperty("removed").GetProperty("s0").EnumerateArray()).GetInt64());
+      Assert.Equal("received", Assert.Single(update.GetProperty("entries").EnumerateArray()).GetProperty("kind").GetString());
+    }
+    using var reload = await Updates.OpenAsync(http);
+    var current = (await reload.ReadAsync()).Data;
+    Assert.False(current.TryGetProperty("removed", out _));
+    Assert.DoesNotContain(current.GetProperty("entries").EnumerateArray(), e => e.GetProperty("seq").GetInt64() == old);
+  }
+
   [Theory]
   [InlineData(true)]
   [InlineData(false)]
