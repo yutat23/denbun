@@ -112,6 +112,30 @@ internal abstract class FrameDecoder
   /// <summary>受け取ったが、まだ電文として切り出していないバイト数。</summary>
   public abstract int Buffered { get; }
 
+  internal abstract ReadOnlySpan<byte> BufferedData { get; }
+
+  private volatile PendingFrame? _pending;
+  public PendingFrame? Pending => _pending;
+
+  // 受信側が読み切った時点でだけ更新する。監視側には再利用する受信バッファを渡さない。
+  public void UpdatePending(int appended, bool suppress)
+  {
+    var previous = _pending;
+    if (Buffered == 0)
+    {
+      ClearPending();
+      return;
+    }
+
+    var continuing = previous is not null && Buffered > appended;
+    var preview = suppress ? default : continuing && previous!.Preview.Length == 64
+        ? previous.Preview
+        : BufferedData.Slice(0, Math.Min(Buffered, 64)).ToArray();
+    _pending = new PendingFrame(continuing ? previous!.Since : DateTimeOffset.UtcNow, Buffered, preview);
+  }
+
+  public void ClearPending() => _pending = null;
+
   /// <summary>まだ切り出していないバイト列を取り出し、空にする。</summary>
   public abstract byte[] TakeRemaining();
 

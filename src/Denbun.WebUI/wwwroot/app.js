@@ -18,7 +18,7 @@ const STATES = { connected: '接続中', connecting: '接続しています', fa
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
-  ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'overview', 'stats', 'chart',
+  ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'pending', 'overview', 'stats', 'chart',
     'trace', 'trace-title', 'trace-origin', 'trace-result', 'trace-steps', 'trace-note', 'trace-save',
     'emulator', 'device-state', 'fault-current', 'fault-count', 'show-faults', 'faults', 'fault-target', 'fault-active',
     'fault-form', 'fault-kind', 'fault-scope', 'fault-scope-field', 'fault-delay-field', 'fault-delay', 'fault-repeat', 'fault-rate',
@@ -717,6 +717,37 @@ function showSettings() {
   ui.settingsGroups.scrollTop = 0;
 }
 
+function pendingText(p) {
+  const waiting = p.custom ? '電文の続き待ち' : p.terminators ? p.terminators.map(named).join(' / ') + ' 待ち' : '終端待ち';
+  const hex = p.hex;
+  const text = hex && hex.match(/../g).map((pair) => {
+    const value = parseInt(pair, 16);
+    return value < 127 ? named(String.fromCharCode(value)) : '<' + pair + '>';
+  }).join('') + (p.size * 2 > hex.length ? '…' : '');
+  return { waiting, text };
+}
+
+function renderPending(target) {
+  const rows = [];
+  for (const t of target ? [target] : targets) {
+    const name = target ? '' : t.name + '　';
+    if (t.pending) rows.push([name, t.pending]);
+    for (const s of t.sessions ?? []) {
+      if (!s.pending || !matchesPeer({ terminalId: s.terminalId, session: s.id }, selectedPeer, selectedSession)) continue;
+      rows.push([name + (s.terminalId ?? s.remote) + ' #' + s.id + '　', s.pending]);
+    }
+  }
+  ui.pending.hidden = !rows.length;
+  if (!rows.length) return;
+  const spans = rows.map(([, p]) => formatSpan(new Date(p.since)));
+  setChildren(ui.pending, JSON.stringify([rows, spans]), () => rows.map(([name, p], i) => {
+    const { waiting, text } = pendingText(p);
+    return h('div', null, h('strong', null, name + waiting),
+      h('span', null, p.size + ' バイト受信　' + spans[i] + '経過'),
+      text && h('code', null, text), p.hex && h('code', { class: 'hex-preview' }, spaced(p.hex, p.size)));
+  }));
+}
+
 function renderHead() {
   const target = targets.find((t) => t.id === selected);
   ui.showSettings.hidden = !target || !settings[selected];
@@ -739,6 +770,7 @@ function renderHead() {
   renderPolls(target);
   renderEmulator(target);
   const connections = renderTerminals(target, items);
+  renderPending(target);
   ui.overview.hidden = !target;
   if (!target) return;
   const ops = items.filter((item) => item.type === 'op' && matchesPeer(entryOf(item), selectedPeer, selectedSession)

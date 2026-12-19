@@ -304,7 +304,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  public ConnectionSnapshot GetSnapshot(int queuedOperations, long droppedNotifications)
+  public ConnectionSnapshot GetSnapshot(int queuedOperations, long droppedNotifications, Connection? current)
   {
     lock (_gate)
     {
@@ -314,6 +314,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         ConnectedAt = _connectedAt,
         LastReceivedAt = _lastReceivedAt,
         ConnectionCount = _connections,
+        Pending = current?.Number == _connections ? current.Pending : null,
         MessagesSent = _sent,
         MessagesReceived = _received,
         QueuedOperations = queuedOperations,

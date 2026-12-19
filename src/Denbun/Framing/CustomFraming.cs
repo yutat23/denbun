@@ -104,6 +104,8 @@ internal sealed class CustomFraming : Framing
 
     public override int Buffered => Count;
 
+    internal override ReadOnlySpan<byte> BufferedData => _buffer.AsSpan(_start, Buffered);
+
     public override byte[] TakeRemaining()
     {
       var remaining = _buffer.AsSpan(_start, Count).ToArray();

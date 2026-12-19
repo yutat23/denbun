@@ -46,6 +46,9 @@ public sealed partial class Session
   /// <summary>サーバー内で一意の番号。</summary>
   public long Id { get; }
 
+  /// <summary>受信中でまだ切り出せていない電文。なければ null。</summary>
+  public PendingFrame? Pending => IsReceiving ? Decoder.Pending : null;
+
   /// <summary>相手のアドレス。</summary>
   public IPEndPoint RemoteEndPoint => _wire.RemoteEndPoint;
 
@@ -237,6 +240,7 @@ public sealed partial class Session
   private async Task ReceiveAsync()
   {
     var decoder = Decoder;
+    var appended = 0;
     var buffer = new byte[4096];
     try
     {
@@ -244,6 +248,7 @@ public sealed partial class Session
       {
         while (decoder.TryRead(out var frame))
         {
+          decoder.ClearPending();
           var trace = new RequestTrace(frame.Sequence);
           Log("受信", frame.ToString());
           Trace(TraceKind.Received, e =>
@@ -254,6 +259,7 @@ public sealed partial class Session
           await AddAsync(frame, trace).ConfigureAwait(false);
         }
 
+        decoder.UpdatePending(appended, _options.SuppressMessageContent);
         var count = await ReadAsync(buffer).ConfigureAwait(false);
         if (count == 0)
         {
@@ -261,6 +267,7 @@ public sealed partial class Session
         }
 
         decoder.Append(buffer, count);
+        appended = count;
       }
     }
     catch (FramingException ex)
@@ -275,6 +282,7 @@ public sealed partial class Session
     }
     finally
     {
+      decoder.ClearPending();
       _incompleteData = decoder.GetIncompleteData();
       if (_incompleteData is not null)
       {

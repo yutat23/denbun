@@ -36,12 +36,16 @@ internal sealed record TargetStatus
 
   public long Connections { get; init; }
 
+  public PendingStatus? Pending { get; init; }
+
   public PollStatus[]? Polls { get; init; }
 
   public SessionStatus[]? Sessions { get; init; }
 
   public EmulatorView? Emulator { get; init; }
 }
+
+internal sealed record PendingStatus(DateTimeOffset Since, int Size, bool Custom, string? Hex, IReadOnlyList<string>? Terminators);
 
 internal sealed record EmulatorView(EmulatorStatus Status, bool CanSendInvalidReply, bool CanFilterOperations, string? Summary);
 
@@ -52,7 +56,7 @@ internal sealed record PollStatus(
 
 /// <summary>接続 1 回分の状態。件数は、この接続の監視を始めてから数える。</summary>
 internal sealed record SessionStatus(
-    long Id, string? TerminalId, string Remote, DateTimeOffset ConnectedAt, long Sent, long Received, DateTimeOffset? LastActivity);
+    long Id, string? TerminalId, string Remote, DateTimeOffset ConnectedAt, long Sent, long Received, DateTimeOffset? LastActivity, PendingStatus? Pending = null);
 
 /// <summary>監視する接続先。出来事を記録し、今の状態を返す。</summary>
 internal abstract class Target(string id, History history, bool recordMessages, bool suppress) : IDisposable
@@ -71,6 +75,11 @@ internal abstract class Target(string id, History history, bool recordMessages, 
 
   // ID が登録電文の一部である場合もあるため、内容を伏せる設定では接続番号だけを使う。
   protected string? TerminalIdOf(Session? session) => RecordMessages ? session?.TerminalId : null;
+
+  protected PendingStatus? PendingOf(PendingFrame? frame, Framing framing)
+      => frame is null ? null : new(frame.Since, frame.ByteCount, !framing.CanSendText,
+          RecordMessages && !frame.Preview.IsEmpty ? Convert.ToHexString(frame.Preview.Span) : null,
+          RecordMessages && framing.CanSendText ? framing.ReceiveTerminators : null);
 
   protected void Record(TraceEventArgs e, SessionStatus? closedSession = null)
   {
@@ -181,6 +190,7 @@ internal sealed class ClientTarget : Target
       State = state,
       Since = snapshot.ConnectedAt ?? since,
       Problem = state == "failing" ? problem : null,
+      Pending = PendingOf(snapshot.Pending, _client.Framing),
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
       Queued = snapshot.QueuedOperations,
@@ -227,9 +237,17 @@ internal sealed class ServerTarget : Target
   private long _received;
   private long _connections;
 
+  private readonly Framing _framing;
+
   public ServerTarget(string id, DenbunServer server, History history, bool recordMessages)
-      : base(id, history, recordMessages, server.GetOptions().SuppressMessageContent)
+      : this(id, server, history, recordMessages, server.GetOptions())
   {
+  }
+
+  private ServerTarget(string id, DenbunServer server, History history, bool recordMessages, ServerOptions options)
+      : base(id, history, recordMessages, options.SuppressMessageContent)
+  {
+    _framing = options.Framing!;
     Server = server;
     server.Traced += OnTraced;
   }
@@ -299,7 +317,7 @@ internal sealed class ServerTarget : Target
     lock (traffic)
     {
       return new SessionStatus(session.Id, TerminalIdOf(session), session.RemoteEndPoint.ToString(),
-          session.ConnectedAt, traffic.Sent, traffic.Received, traffic.LastActivity);
+          session.ConnectedAt, traffic.Sent, traffic.Received, traffic.LastActivity, PendingOf(session.Pending, _framing));
     }
   }
 

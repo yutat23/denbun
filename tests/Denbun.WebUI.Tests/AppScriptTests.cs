@@ -7,6 +7,17 @@ namespace Denbun.Tests;
 /// <summary>監視画面の判定の処理を、app.js から取り出して試す。画面の部品には触れない関数だけを対象にする。</summary>
 public class AppScriptTests
 {
+  [Fact]
+  public void 未完成の電文は終端と制御文字を区別して表示する()
+  {
+    var engine = Load("CONTROLS", "CONTROL_NAMES", "pad", "named", "pendingText");
+    engine.Execute("""const p = pendingText({ hex: '500A', size: 2, terminators: ['\r'] });""");
+    Assert.Equal("<CR> 待ち", engine.Evaluate("p.waiting").AsString());
+    Assert.Equal("P<LF>", engine.Evaluate("p.text").AsString());
+    Assert.Equal("電文の続き待ち", engine.Evaluate("pendingText({custom:true}).waiting").AsString());
+    Assert.True(engine.Evaluate("pendingText({size:5}).text").IsUndefined());
+  }
+
   private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "app.js")));
 
   [Fact]

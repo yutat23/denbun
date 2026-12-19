@@ -86,6 +86,7 @@ internal sealed class Connection
   public const int MaxPendingRequests = 100;
 
   public long Number { get; set; }
+  public PendingFrame? Pending => _decoder.Pending;
 
   /// <param name="wire">つながったソケット。</param>
   /// <param name="options">設定。</param>
@@ -542,6 +543,7 @@ internal sealed class Connection
         }
       }
 
+      UpdatePending(0);
       // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。
       // Exchange 自体を持ち越すと、通知の続きが来るまで過去の応答を保持してしまう。
       (long? OperationId, bool CanComplete) pending = default;
@@ -580,6 +582,7 @@ internal sealed class Connection
           }
         }
 
+        UpdatePending(count);
         if (_decoder.Buffered <= count)
         {
           // 残りはすべて今回届いた分。さらに分割された場合も最初の読み取りを基準にする。
@@ -604,6 +607,10 @@ internal sealed class Connection
       // こちらから閉じた場合もここに来るが、その理由は既に記録されている
       Close(new CloseReason(DenbunFailure.ConnectionLost, "受信中に接続が切れました。", ex));
     }
+    finally
+    {
+      _decoder.ClearPending();
+    }
 
     // 応答がそろった後で例外になった場合。接続を閉じてから、操作を終わらせる
     ReleaseIfAnswered(exchange);
@@ -624,6 +631,14 @@ internal sealed class Connection
     }
 
     return await read.ConfigureAwait(false);
+  }
+
+  private void UpdatePending(int appended)
+  {
+    if (!_hideInitialFrames || _initialBytes == 0)
+    {
+      _decoder.UpdatePending(appended, _options.SuppressMessageContent);
+    }
   }
 
   /// <summary>初期化や登録と一緒に届いた電文を区別する。非公開の電文は記録せず null にする。</summary>

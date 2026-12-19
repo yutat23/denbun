@@ -58,6 +58,8 @@ internal sealed class RecordingFraming(Framing inner) : Framing
 
     public override bool SkipLeading() => inner.SkipLeading();
 
+    internal override ReadOnlySpan<byte> BufferedData => inner.BufferedData;
+
     public override int Buffered => inner.Buffered;
 
     public override byte[] TakeRemaining() => inner.TakeRemaining();

@@ -42,6 +42,9 @@ public sealed class ConnectionSnapshot
   /// <summary>現在の接続が確立した時刻。接続していなければ null。</summary>
   public DateTimeOffset? ConnectedAt { get; internal set; }
 
+  /// <summary>受信中でまだ切り出せていない電文。なければ null。</summary>
+  public PendingFrame? Pending { get; internal set; }
+
   /// <summary>最後に電文を受信した時刻。</summary>
   public DateTimeOffset? LastReceivedAt { get; internal set; }
 

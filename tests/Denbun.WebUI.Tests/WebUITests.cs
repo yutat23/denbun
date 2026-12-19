@@ -177,6 +177,57 @@ public class WebUITests
     Assert.Empty((await stream.ReadAsync()).Data.GetProperty("targets")[0].GetProperty("polls").EnumerateArray());
   }
 
+  [Theory]
+  [InlineData(true, false, false)]
+  [InlineData(true, true, true)]
+  [InlineData(false, false, true)]
+  public async Task 終端待ちを接続中に配信し完成したら消す(bool record, bool suppress, bool classify)
+  {
+    await using var site = await Site.StartAsync(o => o.RecordMessages = record);
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+      SuppressMessageContent = suppress,
+      Classify = classify ? _ => FrameKind.Request : null,
+    });
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text("OK")));
+    site.UI.Add(server);
+    await server.StartAsync();
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    await stream.ReadAsync();
+    await tcp.GetStream().WriteAsync("P\n"u8.ToArray());
+
+    async Task<JsonElement> WaitForSessionAsync(bool pending)
+    {
+      while (true)
+      {
+        var data = (await stream.ReadAsync()).Data;
+        if (data.TryGetProperty("targets", out var targets)
+            && targets[1].GetProperty("sessions") is var sessions && sessions.GetArrayLength() == 1
+            && sessions[0].TryGetProperty("pending", out _) == pending)
+        {
+          return sessions[0];
+        }
+      }
+    }
+
+    var frame = (await WaitForSessionAsync(true)).GetProperty("pending");
+    Assert.Equal(2, frame.GetProperty("size").GetInt32());
+    Assert.Equal(record && !suppress, frame.TryGetProperty("hex", out var hex));
+    Assert.Equal(record && !suppress, frame.TryGetProperty("terminators", out _));
+    if (record && !suppress)
+    {
+      Assert.Equal("500A", hex.GetString());
+    }
+
+    await tcp.GetStream().WriteAsync("\r"u8.ToArray());
+    Assert.Equal(1, (await WaitForSessionAsync(false)).GetProperty("received").GetInt32());
+  }
+
   [Fact]
   public async Task 電文を伏せる場合は不正な分類値も送信結果と履歴と接続状態に出さない()
   {

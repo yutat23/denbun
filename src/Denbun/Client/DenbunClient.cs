@@ -349,7 +349,11 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       => _requestHandler = handler ?? throw new ArgumentNullException(nameof(handler));
 
   /// <summary>接続状態と統計を取得する。</summary>
-  public ConnectionSnapshot GetSnapshot() => _monitor.GetSnapshot(_supervisor?.Queue.Count ?? 0, _notifications.Dropped);
+  public ConnectionSnapshot GetSnapshot()
+  {
+    var supervisor = _supervisor;
+    return _monitor.GetSnapshot(supervisor?.Queue.Count ?? 0, _notifications.Dropped, supervisor?.Current);
+  }
 
   /// <summary>停止して破棄する。実行中の通知などの処理は、キャンセルを伝えるだけで終了は待たない。</summary>
   public async ValueTask DisposeAsync() => await DisposeOnceAsync().ConfigureAwait(false);

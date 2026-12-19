@@ -169,6 +169,8 @@ internal sealed class DelimitedFraming : Framing
 
     public override int Buffered => _end - _start;
 
+    internal override ReadOnlySpan<byte> BufferedData => _buffer.AsSpan(_start, Buffered);
+
     public override byte[] TakeRemaining()
     {
       var remaining = _buffer.AsSpan(_start, _end - _start).ToArray();
