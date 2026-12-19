@@ -2,7 +2,11 @@
 
 denbun の接続状態と、サーバーにつないだ機器やアプリ（端末）ごとの通信履歴をブラウザで確認できます。機器の状態を繰り返し尋ねる定期照会（`Poll`）の結果も表示します。.NET 10 と ASP.NET Core ランタイムが必要です。ローカルで配布する場合は、`Denbun`、`Denbun.Emulator`、`Denbun.WebUI` を同じパッケージソースに置いてください。
 
-The Japanese web interface shows TCP connections, traffic for each connected device or application (terminal), and the results of repeated queries (polling). Requires .NET 10 and the ASP.NET Core runtime. For local installation, put `Denbun`, `Denbun.Emulator` and `Denbun.WebUI` in the same feed. Add `Denbun.WebUI` to the application and register the client before starting it. The example listens on localhost. The standalone page has no viewer authentication.
+The web interface shows TCP connections, traffic for each connected device or application (terminal), and the results of repeated queries (polling). Requires .NET 10 and the ASP.NET Core runtime. For local installation, put `Denbun`, `Denbun.Emulator` and `Denbun.WebUI` in the same feed. Add `Denbun.WebUI` to the application and register the client before starting it. The example listens on localhost. The standalone page has no viewer authentication.
+
+画面の言語は既定で「自動」です。ブラウザの言語が日本語なら日本語、それ以外は英語です。「日本語」「English」を選ぶと、ブラウザが保存を許可していれば、同じオリジンで次回もその言語を使います。denbun のログと例外メッセージは英語です。
+
+**Auto** uses Japanese for Japanese browsers and English otherwise. The browser remembers a manual choice of **日本語** or **English** for the same origin when local storage is available. denbun logs and exception messages are in English.
 
 ## 専用ポートで開く
 

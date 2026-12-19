@@ -1,0 +1,64 @@
+# Writing a device class
+
+English | [日本語・コード全文](device-guide.ja.md) | [Glossary](glossary.md) | [Settings](settings.md)
+
+A **device class** is an ordinary C# class you write to give the application methods such as `SwitchAsync(output: 1, input: 7)`. It knows how to encode a command and interpret the reply. A shared `DenbunClient` owns the TCP connection, queue and timeouts. No framework base class or registration is required.
+
+The examples use fictional devices. The links below lead to the complete, tested C# implementations. Start with [connecting and querying](../README.md#connecting-and-querying) if you only need one request.
+
+## 1. Give the application a device API
+
+Follow [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) and [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs). Keep the wire syntax in one place, validate inputs before sending and expose operations in terms of the device.
+
+```csharp
+var switcher = new Switcher(client);
+await switcher.SwitchAsync(output: 1, input: 7);
+int[] routing = await switcher.GetRoutingAsync();
+```
+
+The call translates to `PATCH 7 TO 1` followed by LF. A successful reply has just the terminator `:OK\n`. The query `ROUTES` returns the selected input for each output. To verify the final state, check `routing[0] == 7`. Run `dotnet run --project samples/Denbun.Sample` from the repository root to try the switcher with a local stub.
+
+## 2. Validate the response
+
+Define a typed request with `Request.Create(...).Parse(...)`. Check the terminator, body, number of fields, allowed ranges and any echoed ID **inside** `Parse`, before returning a value. Returning marks the operation successful in the trace. Throw `DeviceException` for a valid refusal such as `:ARGS\n`. Throw `FormatException` for a malformed reply.
+
+The switcher acknowledges every command, so await the switch before querying. Only use `SendAsync` when the device never replies. For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). Use `Until` when an error reply can precede the query response or when one request yields multiple frames.
+
+## 3. Read binary frames
+
+The [monitor protocol](../samples/Denbun.Sample.Monitor/MonitorProtocol.cs) uses a start byte, a one-byte device ID, two ASCII hex digits for the body length, the body, a check byte and CR. The check byte can itself equal CR. The `Framing.Custom` callback waits for four header bytes, then returns the body length plus six. A malformed header is a protocol error.
+
+Validate the check byte and the addressed device before using the payload. [MonitorDevice.cs](../samples/Denbun.Sample.Monitor/MonitorDevice.cs) also sets a 100 ms send interval. Run `dotnet run --project samples/Denbun.Sample.Monitor` to see how a damaged reply affects recovery.
+
+## 4. Log in after each connection
+
+Configure framing and classification before creating the client. In [Mixer.cs](../samples/Denbun.Guide/Mixer.cs), `LoginAsync` uses the initialization session to read the `PASSWORD:` prompt, fetch the credential, send it, and check `LOGIN OK` before accepting normal work. Pass the cancellation token through each step. A failed initialization ends that connection. Reconnection repeats the login.
+
+Keep credentials out of exceptions and names. In particular, the description passed to `DeviceException` can be logged. See [initialization and incoming messages](../README.md#logging-in-after-connecting).
+
+## 5. Maintain state
+
+The mixer accepts both volume query results and notifications. These callbacks can finish out of order. Save the receive sequence with each reading and compare it before replacing a newer value. Use the connection number to exclude readings from a previous connection. Synchronize shared state across callbacks.
+
+Use `LastVolume` for the last known reading. Use `TryGetVolume` with a maximum age when a decision needs current data. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
+
+## 6. Handle requests from the device
+
+`Mixer.Classify` treats messages beginning with `!` as notifications, `?` as requests, and the rest as replies. This lets the device ask a question even while the application is awaiting its own response. Route requests to the handler that returns a `Reply`. Keep callbacks short and propagate cancellation. See [replying to requests](../README.md#replying-to-requests-from-the-device).
+
+## 7. Register several devices
+
+[Examples.cs](../samples/Denbun.Guide/Examples.cs) shows direct construction, registration and use. Give each device a distinct name and its own client and state. [MixerRegistration.cs](../samples/Denbun.Guide/MixerRegistration.cs) resolves passwords through a service. [MonitorRegistration.cs](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs) routes each poll to the appropriate monitor. For host and port configuration, see [dependency injection](../README.md#dependency-injection-and-configuration).
+
+## 8. Recover from failures
+
+Use the exception type, `DenbunException.Reason` and `Delivery`. denbun's diagnostic text is in English. Applications may provide device-specific messages in any language.
+
+- For `NotSent`, decide whether the command is still relevant.
+- For `PossiblySent`, check the current state before retrying. The operation may have succeeded even if its reply was lost.
+- For `DeviceException`, handle the device's refusal. Verify the command and inputs.
+- If a queued operation must stay on the current connection, choose [a connection policy](../README.md#choosing-a-queue-timeout-and-connection-policy). A poll needs to run on future connections, so a request pinned to one connection cannot be registered with it.
+
+## 9. Test without hardware
+
+Start with a local `DenbunServer` that implements successful replies and refusals. Then test incomplete messages, invalid frames, a lost reply after changing state, and a reconnect. Assert both the operation's delivery state and the resulting device state. See the [sample tests](../tests/Denbun.Samples.Tests) and the [interactive switcher emulator](../samples/Denbun.Sample.Emulator/README.en.md).

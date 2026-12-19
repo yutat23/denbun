@@ -1,0 +1,149 @@
+# Denbun.WebUI
+
+English | [日本語](README.md)
+
+Monitor TCP connections and traffic in a browser. You can inspect requests, replies, elapsed times and failures together, switch between text and hex, and save a text report. The page uses only local assets. It requires .NET 10 and the ASP.NET Core runtime.
+
+For a local [installation](../../README.md#installation), put `Denbun`, `Denbun.Emulator` and `Denbun.WebUI` in the same package source. Add `Denbun.WebUI` to your application. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI` from the repository root and visit http://localhost:8080/.
+
+![A request times out and the client reconnects](../../docs/images/webui-en.png)
+
+## Display language
+
+Use the selector above the target list. Switching languages keeps your connection, draft, search and terminal selection.
+
+| Choice | Behavior |
+|---|---|
+| Auto (default) | Japanese when `navigator.language` is `ja` or starts with `ja-`, English otherwise |
+| English or 日本語 | Overrides the browser language |
+
+The page saves a manual choice as `denbun.language` in local storage for that browser and origin (scheme, host and port). **Auto** removes the saved choice. If storage is blocked, switching still works until you reload the page. Two browsers can monitor the same server in different languages.
+
+The setting applies to the interface, operation traces and text downloaded with **Save log** and **Save operation**. The sample's Japanese target and poll names come from the application. Names, terminal IDs, device messages and user descriptions retain their original text. Diagnostic details can include the original exception message.
+
+denbun writes its own logs and exception messages in English. Use the exception type, `DenbunException.Reason` and `Delivery` for program logic.
+
+## Host the page
+
+For a console app or service, use a dedicated port. The listener binds to loopback by default. Registered clients and servers appear automatically.
+
+```csharp
+builder.Services.AddDenbun(denbun => { /* ... */ });
+builder.Services.AddDenbunWebUI(options => options.Port = 8080);
+```
+
+Alternatively, call `builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"))` and set the port in configuration.
+
+```json
+{ "WebUI": { "Port": 8080, "Title": "Meeting room 1" } }
+```
+
+If the port is in use, the hosted service logs the `IOException` and lets the application start.
+
+### Use an existing ASP.NET Core application
+
+Omit the dedicated port. Protect the endpoint with the application's authorization policy. Mapping it alone leaves viewing unrestricted.
+
+```csharp
+builder.Services.AddDenbunWebUI();
+var app = builder.Build();
+app.MapDenbunWebUI("/denbun").RequireAuthorization();
+```
+
+### Create the monitor directly
+
+Call `Add` before starting the client or server so that you capture the first events. Keep `ui` alive while the monitor is in use.
+
+```csharp
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8080 }, loggerFactory);
+ui.Add(client);
+ui.Add(server);
+await ui.StartAsync();
+```
+
+Here `StartAsync` propagates an `IOException` if the port is busy. Handle it if device control should continue. In an application using dependency injection, you can also resolve `DenbunWebUI` and call `Add` for clients created outside `AddDenbun`.
+
+## Inspect a connection
+
+Select a target and open **Active settings** to inspect the [configured defaults](../../docs/settings.md#webuioptions). This read-only view shows connection settings, including reconnection, TCP keepalive, timeouts, polling on connect, terminal registration and connection limits where applicable. Per-request overrides and OS adjustments are outside its scope. The passphrase is always hidden.
+
+![Active settings](../../docs/images/webui-settings-en.png)
+
+- **Stopped · restart required** indicates that reconnection was disabled or retries ran out. After resolving the problem, call `client.Start()` in your application.
+- Consecutive connection failures with the same cause share one row. Distinct causes or hidden device explanations that cannot be compared stay separate.
+- For a partial message, check the byte count, elapsed time and terminator. For example, sending `ROUTES` followed by CR to the [sample switcher](../../samples/Denbun.Sample.Emulator/README.en.md) leaves `ROUTES<CR>` pending because the device expects LF. Set your TCP client to LF and reconnect to clear the partial message.
+- Previews contain up to 64 bytes and disappear on completion or disconnect. Brief waits may fall between updates, which occur about every half second. See also `client.GetSnapshot().Pending` and `session.Pending`.
+
+## Check polling
+
+Select `映像切替器` in the sample. The routing and temperature polls have delays of three and ten seconds respectively. Each delay starts after the previous result handler finishes. Send `PATCH 3 TO 1` and watch the next `ROUTES` response change. The switch reply contains only the terminator `:OK\n`. Expand the row to see it.
+
+- **OK** means the latest completed poll on this connection succeeded, including its result handler. Check **Last success** for the time the handler finished and the traffic log for the response time. A slow next handler can leave the previous status visible.
+- **Result handler failed** indicates an exception in `onResult` even if the device replied normally. A new connection shows **Awaiting first poll** until its own first result arrives.
+- Reconnection preserves the counts. Removing a registration removes its row. Restarting the application creates new registrations. Poll names remain visible even when recording is disabled. Keep secrets out of them.
+- The log combines consecutive successful polls with matching requests and replies. It compares the outgoing bytes and planned message count, and the reply bytes and terminators. Missing or truncated requests stay separate. Truncated replies can prevent comparison.
+
+## Inspect terminals
+
+A terminal is an application or device connected to a server. Select the server for the latest status, address, connection or disconnection time, last activity and message counts per terminal. Select a row to filter the history. Combine this with search or **Failures and disconnects only**.
+
+![Terminal B reconnects from session 2 to session 3](../../docs/images/webui-terminals-en.png)
+
+`ServerOptions.RegisterAsync` assigns a terminal ID. Registration traffic stays hidden. A reconnect gives the same terminal a new connection number. Choose **All connections** or a single session to update the totals and chart. **Save log** respects the filters. Without registration or with recording disabled, each connection appears separately, even from the same IP.
+
+Counts cover sends started and messages received by the server since monitoring began. Active sessions keep their totals as old events expire. Closed sessions count only while the disconnect record remains.
+
+## Trace an operation
+
+In the [three-tier sample](../../README.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select `制御サーバー` and terminal B, then click **Operation #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
+
+![A lost reply leaves the outcome unknown](../../docs/images/webui-trace-en.png)
+
+**Save operation** includes related traffic even from targets hidden by the filter. Here the input changed despite the missing reply. Check device state before resending. The poll after reconnection is a separate operation.
+
+Correlation IDs apply within one process. Only retained events appear in the trace or export. An operation can be incomplete if earlier events have expired. With recording off, you can still see connection numbers, outcomes and elapsed times.
+
+## Simulate faults
+
+Register a [device emulator](../Denbun.Emulator/README.md) before starting its server. If DI already registered the server, call `AddEmulator` on the resolved monitor to retain its history.
+
+```csharp
+await using var ui = new DenbunWebUI(
+    new WebUIOptions { Port = 8081, AllowEmulatorControl = true }, loggerFactory);
+ui.AddEmulator(device);
+await ui.StartAsync();
+```
+
+Select **Faults & disconnect**. With **Operations only** and **Next occurrence only**, you can drop one switch reply while polls continue. You can also disconnect a specific session. The rule and fault counts remain visible when controls are disabled. The device's `StateSummary` requires recording.
+
+## Retention and logging
+
+See [all settings and defaults](../../docs/settings.md#webuioptions). History lives in memory until the application exits. The default limit is 1,000 entries per target. A request, response and completion typically use three entries. Only the most recent 60 successful polls per target are retained.
+
+`RecordMessages = false` hides content, terminators, terminal IDs and device rejection details. Manual send logs then use lengths. For a specific target, `SuppressMessageContent = true` also hides content from the library's logs and takes precedence over recording. See [logging details](../../README.md#what-logs-and-the-monitoring-page-keep).
+
+For an audit trail, configure the host logger or pass a configured `ILoggerFactory` when creating the monitor directly. Enable `Denbun.DenbunWebUI` at Information to include successful manual sends, sender addresses, targets, results, fault changes and disconnections. Configure log storage and retention in the host.
+
+## Remote access
+
+- The dedicated port has no viewer authentication or encryption. Limit access to trusted viewers. For HTTPS and authentication, host the page in your ASP.NET Core app.
+- `AllowSend` and `AllowEmulatorControl` both default to `false`. Enabling either on a non-loopback dedicated listener requires `SendToken`. A passphrase authorizes actions, not viewing.
+- With `MapDenbunWebUI`, actions also require a configured passphrase or a user authenticated by the application.
+- Behind a reverse proxy, set `SendToken` even for a loopback listener. Authenticate viewers at the proxy, serve over HTTPS and forward the upstream `Host` as `localhost`.
+
+## Send messages
+
+Select a text client. Leave **Wait for response** checked unless the command never produces a reply, even on error. A late reply can be mistaken for the next response. The checkbox resets when you change targets or the application restarts. `Framing.Custom` targets have no text send control.
+
+Each line uses the original destination, connection number, passphrase and response setting. The page waits for one result before sending the next line. Reconnection stops the remaining sends. The page suspends sending when monitoring is interrupted, including after 45 seconds without an update or heartbeat.
+
+| Result | Meaning |
+|---|---|
+| Sent without waiting for a response | The write completed. |
+| Response received | Check the device reply yourself. A rejection can still count as a response and the next line will be sent. |
+| Could not send | The message was not sent. Remaining lines stop. |
+| Unknown outcome | The message may have reached the device. Check its state before sending again. Remaining lines stop. |
+
+**Copy to send box** is available for one complete, nonempty recorded text message without line breaks, including an unsent request. Binary, truncated and multi-message operations are excluded.
+
+Drafts stay in the open page per target. After an application restart the send box is cleared. **Restore draft** is available only if the target's kind, name and address uniquely identify it before and after the restart. Check the target before restoring. A later duplicate removes the recovery option.

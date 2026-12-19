@@ -4,6 +4,10 @@ TCP 機器の代役を作るための `Denbun` の追加パッケージです。
 
 Simulate a TCP device with `DenbunServer` on .NET 10 or .NET Standard 2.0. The emulator processes a command before applying a fault to the reply. In the example, send `P`, `ON` and `P` with a carriage return (CR) after each command. The first query returns `0`, the power command gets no reply, and the last query returns `1`. The device changed state even though the reply was lost.
 
+denbun のログと例外メッセージは英語です。監視画面は日英を切り替えられます。アプリで指定した機器名、電文、`StateSummary` はそのまま表示します。
+
+denbun writes logs and exception messages in English. The monitor supports English and Japanese. Device names, traffic and `StateSummary` retain the text you supply.
+
 ## 最初の機器
 
 この例では電源の状態を尋ねる照会（`P`）と、電源を入れる操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。

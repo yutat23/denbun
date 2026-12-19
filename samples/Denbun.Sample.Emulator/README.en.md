@@ -1,0 +1,57 @@
+# Video switcher emulator
+
+English | [日本語](README.md)
+
+This fictional eight-input, four-output device lets you test a lost reply after a switch. Its TCP server and monitor run locally. See the [protocol](../Denbun.Sample/SwitcherProtocol.cs), [device behavior](SwitcherEmulator.cs) and [startup](Program.cs).
+
+## Reproduce a lost reply
+
+Run this from the repository root, then open the [monitor](http://localhost:8081/#s0). Select **English** above the target list if needed. The sample supplies Japanese device names.
+
+```sh
+dotnet run --project samples/Denbun.Sample.Emulator
+```
+
+1. Select `映像切替器` (switcher). Check its current routing.
+2. Open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings**, then close the dialog.
+3. Select `試験用クライアント` (test client). Send `ROUTES`. This query leaves the fault armed.
+4. Keep **Wait for response** checked and send `PATCH 7 TO 1`. After two seconds the client reports **Unknown outcome** and reconnects.
+5. Once **Connected** appears, send `ROUTES`. The first value is now 7. The device changed state before dropping the reply. Stop the sample with Ctrl+C.
+
+The **Current** line shows the active rule. Changing the form alone has no effect. **Operations only** matches valid switches, while **All commands, including queries** also matches queries and error replies. With a probability below 100%, a one-time fault waits for a matching draw across all connections. **Restore normal replies** clears the rule. Delays already in progress continue.
+
+**Invalid reply** sends `INCOMPLETE` without a terminator. **Disconnect before reply** closes the requesting session after processing. To disconnect immediately, select the connection number and click **Disconnect**.
+
+## Use your own TCP client
+
+Stop the previous instance first. The arguments below specify the device port, monitor port and state file. Zero selects an available port. `--device-only` disables the built-in client and manual sends while keeping fault controls.
+
+```sh
+dotnet run --project samples/Denbun.Sample.Emulator -- 15403 8081 ./artifacts/switcher.json --device-only
+```
+
+Connect to `127.0.0.1:15403`. Use ASCII and end each command with one LF byte (`0x0A`). For example, send `ROUTES\n`. The built-in client appends LF for you. Use uppercase and one space between words.
+
+| Command | Response including LF | Meaning |
+|---|---|---|
+| `ROUTES` | `1,2,3,4:OK\n` | Initial routing |
+| `PATCH 7 TO 1` | `:OK\n` | Select input 7 for output 1 |
+| `ROUTES` | `7,2,3,4:OK\n` | Routing after the switch |
+| `PATCH 9 TO 1` | `:ARGS\n` | Invalid argument or format |
+| `Z` | `:CMD\n` | Unknown command |
+
+A reply containing only a terminator appears as **(empty message)**. Expand the row to inspect the terminator. **No response** means the client did not receive a complete reply in time.
+
+Changes are saved as JSON. A fixed device port defaults to `LocalApplicationData/Denbun.Sample.Emulator/routing-<port>.json`. With port zero, each launch uses a unique file. Pass the previous path as the third argument to restore it or use a new path for initial values. Unreadable files are left untouched. Fault settings and traffic history are lost on restart.
+
+## Add a control server and two terminals
+
+Keep the device-only server running on port 15403. Run each line in a separate terminal.
+
+```sh
+dotnet run --project samples/Denbun.Sample.Terminals -- controller 15201 15403
+dotnet run --project samples/Denbun.Sample.Terminals -- A 15201
+dotnet run --project samples/Denbun.Sample.Terminals -- B 15201
+```
+
+Enter `3` on A, or `2` if input 3 is already selected. Apply the one-time fault above on the device. Enter `8` on B and inspect the [operation trace](../../src/Denbun.WebUI/README.en.md#trace-an-operation) on the controller at http://localhost:8080/. Its status polls leave an operations-only fault armed. The controller checks the routing after reconnecting and reports the updated state to both terminals.

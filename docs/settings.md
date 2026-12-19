@@ -192,6 +192,8 @@ For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults 
 
 ## WebUIOptions
 
+Choose the [display language](../src/Denbun.WebUI/README.en.md#display-language) in the browser. **Auto** uses Japanese for Japanese browsers and English otherwise. There is no language option in `WebUIOptions`. denbun writes its logs and exception messages in English.
+
 | Setting | Default | Behavior and constraints |
 |---|---|---|
 | `Enabled` | `true` | Enable a registered Web UI. False disables both listening and recording. |
@@ -204,8 +206,8 @@ For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults 
 | `AllowEmulatorControl` | `false` | Allow fault injection and disconnection only for servers registered with `AddEmulator`. Independent of `AllowSend`. |
 | `SendToken` | `null` | Token for sending and emulator control. Configure access to the page separately. |
 
-Select a target and click `適用中の設定` to view its settings and the monitoring page's recording options. This view is read-only. It shows the configured defaults for the connection. Individual request overrides and values negotiated with the OS are outside its scope. The poll list shows current intervals and results.
+Select a target and click **Active settings** to view its settings and the monitoring page's recording options. This view is read-only. It shows the configured defaults for the connection. Individual request overrides and values negotiated with the OS are outside its scope. The poll list shows current intervals and results.
 
-![Settings for the switcher in the monitoring page](images/webui-settings.png)
+![Settings for the switcher in the monitoring page](images/webui-settings-en.png)
 
-Per target, `SuppressMessageContent = true` overrides both settings. Application code still receives the original messages, exceptions and `Traced` events. Control your own logging separately. `RecordMessages` and the library's `LogMessages` setting are independent. Poll names remain visible, so keep secrets out of them. History is lost on exit. At most 60 successful polls per target are retained. [Remote access and sending restrictions in Japanese](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)
+Per target, `SuppressMessageContent = true` overrides both settings. Application code still receives the original messages, exceptions and `Traced` events. Control your own logging separately. `RecordMessages` and the library's `LogMessages` setting are independent. Poll names remain visible, so keep secrets out of them. History is lost on exit. At most 60 successful polls per target are retained. [Remote access and sending restrictions](../src/Denbun.WebUI/README.en.md#remote-access)

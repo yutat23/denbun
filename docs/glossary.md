@@ -54,6 +54,8 @@ During normal operation, if you omit `Classify`, a notification arriving while t
 | Has a device that sends messages on its own gone quiet? | [`ReceiveIdleTimeout`](../README.md#monitoring-periodic-messages-from-a-device) measures time without receiving data. Even one byte restarts the timer |
 | Does the peer's TCP stack still respond during idle periods? | The OS checks with [TCP keepalive](settings.md#tcpkeepaliveoptions). TCP can respond even if the device application has stopped |
 
+**Polling** means that the application sends queries. The delay starts when the previous result handler finishes. A **periodic message** can originate at the device, for example a heartbeat it sends every 30 seconds.
+
 ## Failure reason and delivery state
 
 If the device returns a rejection defined by its protocol, throw `DeviceException` in `Parse`. Code awaiting `RequestAsync` can catch `DeviceException` directly. The connection stays open.

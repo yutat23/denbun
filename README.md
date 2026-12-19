@@ -14,7 +14,7 @@ A **terminator** marks the end of a message. For this switcher, denbun appends L
 - A **request** asks the device to perform an operation or answer a query. Its reply is the **response**. You can also send messages that expect no reply, handle notifications and requests from the device, and log in after connecting.
 - Transports other than TCP (UDP, serial and so on) and encrypted connections (such as TLS) are not supported.
 
-Exception messages, logs and XML documentation are in Japanese.
+denbun writes logs and exception messages in English. The [monitoring page](#monitoring-page-web-ui) supports English and Japanese. XML documentation comments are in Japanese.
 
 ## Supported frameworks
 
@@ -119,7 +119,7 @@ By default, the client treats the first message it receives while waiting for a 
 In the examples below, `client` is the client created here.
 `192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Trying it out](#trying-it-out).
 
-To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.md) as your device, open another terminal at the repository root and run the following command.
+To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) as your device, open another terminal at the repository root and run the following command.
 
 ```bash
 dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
@@ -206,7 +206,7 @@ int[] routing = await switcher.GetRoutingAsync(); // Queries the state after swi
 A request completes on its first response by default. If the device responds to switch commands as well as queries, as this one does, send the switch and the query as separate requests, and wait for each response in turn.
 
 On success, `SwitchAsync` returns the `Sequence` of the switch response in receive order. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also validates the number of outputs and input numbers in query responses.
-A guide to writing device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
+The [device class guide](./docs/device-guide.md) covers binary messages, login, state management, device requests and registering several devices.
 
 On a single connection, a duplicate `:OK\n` for an earlier switch can look like the reply to the next switch. `Sequence` records receive order. If the device echoes a request ID, check it inside `Parse`. If the final state matters, verify it with a query, for example by checking `routing[0] == 7` above.
 
@@ -236,7 +236,7 @@ catch (DenbunException ex)
 }
 ```
 
-`DenbunException.Reason` tells you why the operation failed. `Delivery` tells you whether the request might have reached the peer. For example, a request [restricted to the current connection](#choosing-a-queue-timeout-and-connection-policy) can fail with `ConnectionLost`. `Delivery` is `NotSent` if the request was still queued and `PossiblySent` if the client was waiting for a response.
+Use exception types and enum values for program logic. Message wording can change. `DenbunException.Reason` tells you why the operation failed. `Delivery` tells you whether the request might have reached the peer. For example, a request [restricted to the current connection](#choosing-a-queue-timeout-and-connection-policy) can fail with `ConnectionLost`. `Delivery` is `NotSent` if the request was still queued and `PossiblySent` if the client was waiting for a response.
 
 The table assumes the default connection settings.
 
@@ -294,7 +294,8 @@ The [settings reference](./docs/settings.md) lists all settings and defaults, in
 | What the device does, or what you want | Section |
 |---|---|
 | Some messages get no response | [Messages without a response](#messages-without-a-response) |
-| Check the state at regular intervals | [Polling](#polling) |
+| Check the device state repeatedly | [Polling](#polling) |
+| Detect silence from a device that sends a periodic heartbeat | [Receive idle timeout](#monitoring-periodic-messages-from-a-device) |
 | The device sends messages on its own | [Notifications from the device](#notifications-from-the-device) |
 | Messages start with their length, or are binary | [Length-prefixed and binary messages](#length-prefixed-and-binary-messages) |
 | The device misses messages sent back to back | [Send interval](#send-interval) |
@@ -306,7 +307,7 @@ The [settings reference](./docs/settings.md) lists all settings and defaults, in
 | Show whether the client is connected | [Connection state](#connection-state) |
 | Watch the traffic on a page | [Monitoring page (Web UI)](#monitoring-page-web-ui) |
 
-How to combine these in a device class is covered in the [device class guide](./docs/device-guide.ja.md) (in Japanese).
+How to combine these in a device class is covered in the [device class guide](./docs/device-guide.md).
 
 ### Messages without a response
 
@@ -353,12 +354,12 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 });
 ```
 
-By default the first poll runs on connection and subsequent polls run at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
+`every` is the delay after the previous response and its result handler finish. In this example, if it takes two seconds from sending through completion of `UpdateScreenAsync`, the next poll on that connection starts at least 32 seconds after the first. Ordinary requests take priority and can delay it further.
 
 Call `Poll` before or after starting the client. Dispose the returned registration to stop polling.
 
 - By default a poll runs immediately upon connection, reconnection or registration while connected. Set `ClientOptions.PollOnConnect = false` to wait one interval before the first query.
-- The interval starts when the previous run finishes processing its result. Polls pause while offline.
+- Polls pause while offline. A response timeout closes the connection. The client reconnects automatically by default.
 - To turn on the device before the first query, finish that operation before calling `Poll`.
 
 A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
@@ -393,9 +394,9 @@ client.ResumePoll(poll.Id);
 - `SuccessCount` and `LastSuccessAt` update after the result handler succeeds. A failure increments `FailureCount` and `ConsecutiveFailures`. The next success resets only the consecutive count. Statistics survive pauses and reconnects.
 - `LastFailureAt` and `LastFailure` identify the most recent failure. `Request` covers communication and parsing errors, `Rejected` indicates a device rejection, and `ResultHandler` indicates an exception in the result handler. For communication errors, see `LastFailureReason`.
 
-#### Monitoring periodic messages from a device
+### Monitoring periodic messages from a device
 
-Some devices are never queried and instead show they are alive by sending something at regular intervals, such as a keep-alive request. For these, set `ReceiveIdleTimeout`. If nothing is received for that long, the connection is replaced.
+A device may send its own heartbeat every 30 seconds. To close the connection after a period of silence, set `ReceiveIdleTimeout`. It is disabled by default. The example below allows 90 seconds without receiving any data. If other messages can arrive while the heartbeat is missing, track the last heartbeat in your application as well.
 
 ```csharp
 var options = new ClientOptions
@@ -662,7 +663,7 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 
 1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `PATCH 3 TO 1` to the switcher. Once the switcher replies with `:OK\n`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
 2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `ROUTES` and sends `!INPUT 8` to both terminals. It never retries the switch.
-3. Inspect the history before restarting the controller. Click the `操作 #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `この操作を保存` to export just this request and its related traffic. Restarting clears the history.
+3. Inspect the history before restarting the controller. Click the `Operation #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace-en.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `Save operation` to export just this request and its related traffic. Restarting clears the history.
 4. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
 5. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
 
@@ -722,7 +723,7 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
-Reading the configuration checks unknown keys, unreadable values and delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese) shows how to keep framing in the device class.
+Reading the configuration checks unknown keys, unreadable values and delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.md) shows how to keep framing in the device class.
 
 If the file omits `Framing` and you use `Framing.Custom`, save the result of `ClientOptions.FromConfiguration` in `options`, set `options.Framing`, then call `new DenbunClient(options)`. With DI, register the configured options using `AddClient` as shown in the [settings reference](./docs/settings.md#framing).
 
@@ -832,21 +833,25 @@ Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new com
 
 ### Device emulator
 
-[Denbun.Emulator](./src/Denbun.Emulator/README.md) supports `net10.0` and `netstandard2.0`. It can drop, delay or replace a reply, or close the connection after the device has processed a command. Run the [switcher sample](./samples/Denbun.Sample.Emulator/README.md) on .NET 10.
+[Denbun.Emulator](./src/Denbun.Emulator/README.md) supports `net10.0` and `netstandard2.0`. It can drop, delay or replace a reply, or close the connection after the device has processed a command. Run the [switcher sample](./samples/Denbun.Sample.Emulator/README.en.md) on .NET 10.
 
 ```sh
 dotnet run --project samples/Denbun.Sample.Emulator
 ```
 
-Open the [switcher](http://localhost:8081/#s0), choose 異常設定・切断 and apply the defaults with 設定を適用. Select 試験用クライアント and send `PATCH 7 TO 1`. The switch succeeds but the reply is lost. Wait for 試験用クライアント to show 接続中 again, then send `ROUTES` to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when 操作のみ is selected.
+Open the [switcher](http://localhost:8081/#s0), choose **Faults & disconnect** and select **Apply settings** with the defaults. Select `試験用クライアント` and send `PATCH 7 TO 1`. The switch succeeds but the reply is lost. Wait for `試験用クライアント` to show **Connected** again, then send `ROUTES` to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when **Operations only** is selected.
 
 ### Monitoring page (Web UI)
 
-Select a client or server and click [適用中の設定](./docs/images/webui-settings.png) to inspect its active settings.
+`Denbun.WebUI` is an optional package for viewing connections and traffic in a browser.
 
-`Denbun.WebUI` is a separate package that shows connection states and traffic in a browser. Skip it if you do not need a page. The page itself is in Japanese.
+The language selector defaults to **Auto**. The page uses Japanese if the browser language (`navigator.language`) is `ja` or starts with `ja-`. Otherwise it uses English. Select **English** or **日本語** to switch without reconnecting. Choose **Auto** to follow the browser again.
 
-![Monitoring page](./docs/images/webui.png)
+**Save log** and **Save operation** use the display language. Names supplied by the application and traffic on the wire stay in their original language. See [display language](./src/Denbun.WebUI/README.en.md#display-language) for details on storage and scope.
+
+![Monitoring page](./docs/images/webui-en.png)
+
+Select a client or server and click [Active settings](./docs/images/webui-settings-en.png) to inspect its configuration.
 
 Put all three packages from [Installation](#installation) in the same feed and run this in the application directory.
 
@@ -859,25 +864,27 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 ```
 
 Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
-By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
+By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI guide](./src/Denbun.WebUI/README.en.md) for hosting it inside an ASP.NET Core application and for the options.
 
-Select `映像切替器` in the [Web UI sample](./samples/Denbun.Sample.WebUI) to see [the last success and consecutive failures](./docs/images/webui-polls.png) for routing and temperature queries. Poll names are visible even with `RecordMessages = false`, so keep secrets out of names.
+Select `映像切替器` in the [Web UI sample](./samples/Denbun.Sample.WebUI) to see [the last success and consecutive failures](./docs/images/webui-en.png) for routing and temperature queries. Poll names are visible even with `RecordMessages = false`, so keep secrets out of names.
 
 In the [terminal sample](#operator-terminals-and-control-server), select `制御サーバー` to see each terminal’s status, address, connection or disconnection time, last activity and message counts. Select a terminal to filter the history.
 
-![Terminal B disconnecting and reconnecting](./docs/images/webui-terminals.png)
+![Terminal B disconnecting and reconnecting](./docs/images/webui-terminals-en.png)
 
-Here, B disconnected from session #2 and reconnected as #3. Use `すべての接続` to follow both sessions, or select just #2 to save the traffic before the disconnect. Without terminal registration or with `RecordMessages = false`, the page lists each session separately.
+Here, B disconnected from session #2 and reconnected as #3. Use `All connections` to follow both sessions, or select just #2 to save the traffic before the disconnect. Without terminal registration or with `RecordMessages = false`, the page lists each session separately.
 
 To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete. Handlers may be called from several threads at once. Operation results do not necessarily arrive in the order the operations were accepted (when the connection drops, failures of operations waiting to be sent can arrive before the failure of the operation being sent). Match the events of one operation by `OperationId`.
 
 Use `CorrelationId` to group several operations by the incoming server request. The request, communications started in its `Handle` callback in the same process, and the reply share this ID. With `Classify`, tracing starts for `FrameKind.Request` only. Without it, tracing starts for every message passed to `Handle`. The ID stays off the wire. Independent polls do not inherit it.
 
-`TraceKind.RequestFinished` reports elapsed time from receipt through completion. If the server can reply but the device outcome is uncertain, use `Reply.Text("UNKNOWN").WithOutcome(RequestOutcome.Unknown)`. Without an explicit outcome, the page labels a completed reply as `返信済み` (replied).
+`TraceKind.RequestFinished` reports elapsed time from receipt through completion. If the server can reply but the device outcome is uncertain, use `Reply.Text("UNKNOWN").WithOutcome(RequestOutcome.Unknown)`. Without an explicit outcome, the page labels a completed reply as `Replied`.
 
 With `SendInterval` set and `PrecededBy` in use, a single operation emits a `TraceKind.Sending` trace for each write, all with the same `OperationId`. The operation's result trace includes the number of messages it planned to send (`PlannedMessages`) and the number of messages written (`WrittenMessages`). If the connection drops partway through, this shows how many writes completed. It does not show whether the device received them; use `Delivery` to decide whether to resend.
 
 ### What logs and the monitoring page keep
+
+denbun writes its own logs, exception messages and trace diagnostics in English regardless of the OS or display language. Device replies, user messages passed to `DeviceException`, OS errors and third-party exceptions retain their original wording. When a request times out waiting for a response, `DenbunException.ResponseTimeout` and `TraceEventArgs.ResponseTimeout` report the timeout applied to that operation.
 
 Set `ClientOptions.SuppressMessageContent` or `ServerOptions.SuppressMessageContent` to `true` for sensitive connections. This withholds exception objects and payloads from library logs and applies `RecordMessages = false` to that target in the monitoring page, regardless of log level. Application exceptions, `Traced` and your own logs are unaffected. The table describes the default (`false`).
 
@@ -909,7 +916,7 @@ The application controls log destinations, levels and retention. Supply a logger
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host, configuration file, device stub, a device class, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
 - [Denbun.Sample.Terminals](#operator-terminals-and-control-server) demonstrates two-way requests, broadcasts and reconnection with two terminals and a control server. [Add the video switcher](#terminals-control-server-and-video-switcher) to simulate a lost reply.
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): Binary messages with a length and a BCC, adding the settings a device needs to a connection read from the configuration file, registering two devices of the same model, and keeping the device state. Run it without a device using `dotnet run --project samples/Denbun.Sample.Monitor`.
-- [Denbun.Guide](./samples/Denbun.Guide): The code shown in the device class guide (in Japanese): a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
+- [Denbun.Guide](./samples/Denbun.Guide): Examples from the [device class guide](./docs/device-guide.md), including a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
 - [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): A switcher with persistent routing, fault controls and per-connection disconnection from the monitoring page.
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): A .NET Framework 4.8 console application.

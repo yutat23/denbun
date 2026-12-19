@@ -1,5 +1,7 @@
 # 映像切替器エミュレータ
 
+[English](README.en.md) | 日本語
+
 サンプル専用の電文仕様を使う架空の映像切替器（8 入力 4 出力）です。TCP で電文を受け取って応答します。切替後の状態を覚えているので、応答が途切れても照会して結果を確認できます。同じ PC で試せます。電文の読み取りは [SwitcherProtocol.cs](../Denbun.Sample/SwitcherProtocol.cs)、機器の処理は [SwitcherEmulator.cs](SwitcherEmulator.cs)、待ち受けと監視画面は [Program.cs](Program.cs) にあります。
 
 ## まずブラウザだけで試す

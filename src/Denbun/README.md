@@ -34,4 +34,8 @@ Console.WriteLine(frame.Terminator.Replace("\n", @"\n")); // ":OK\n"
 - Once sending starts, denbun never retries the command automatically. If `DenbunException.Delivery` is `PossiblySent`, check device state before repeating the command.
 - Use `Poll` for periodic queries. `Denbun.WebUI` adds a monitoring page and `Denbun.Emulator` simulates devices and faults.
 
+denbun のログと例外メッセージは英語です。エラーの判定には `DenbunException.Reason` と `Delivery` を使用します。機器やアプリ側のメッセージは原文のままです。
+
+denbun writes its own logs and exception messages in English. Use `DenbunException.Reason` and `Delivery` to handle errors. Device and application messages keep their original wording.
+
 The source distribution includes English and Japanese guides, a settings reference and runnable samples under `samples/`.

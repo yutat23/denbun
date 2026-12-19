@@ -4,7 +4,7 @@
 
 ## 何を変えたいか
 
-機器に繰り返し問い合わせるのが **定期照会（`Poll`）**、OS が TCP 接続の生存を確かめるのが **TCP KeepAlive** です。機器が自発的に送る電文を監視する場合は `ReceiveIdleTimeout` を使います。[3 つの使い分け](glossary.ja.md#定期照会と生存確認)
+機器に繰り返し問い合わせるのが **定期照会（`Poll`）**、OS が TCP 接続の生存を確かめるのが **TCP KeepAlive** です。定周期電文を送る機器との通信が途絶えたことを検知するには `ReceiveIdleTimeout` を使います。[3 つの使い分け](glossary.ja.md#定期照会と生存確認)
 
 | 目的 | 指定する値 |
 |---|---|
@@ -191,6 +191,8 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 **電文形式をコードで決める場合**は、`ClientOptions.FromConfiguration` で接続先を読み、`options.Framing` を設定してから `new DenbunClient(options)` に渡します。DI を使う場合は設定済みの `options` を `AddClient` に渡します。`AddFromConfiguration` は登録時に `Framing` を検証するため、設定ファイルで省略すると、後から `ConfigureOptions` で補う前に例外になります。[モニターの設定読み込み](../samples/Denbun.Sample.Monitor/Program.cs)と[登録処理](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs)を参照してください。
 
 ## WebUIOptions
+
+[表示言語](../src/Denbun.WebUI/README.md#表示言語)はブラウザで選びます。既定の「自動」では日本語のブラウザで日本語、それ以外で英語になります。`WebUIOptions` に言語の設定項目はありません。ログと例外の文言は英語です。
 
 | 項目 | 既定値 | 動作と条件 |
 |---|---|---|
