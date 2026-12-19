@@ -1,0 +1,89 @@
+# denbun glossary
+
+[日本語](glossary.ja.md) · [Basic concepts](../README.md#basic-concepts) · [Settings](settings.md)
+
+[Device class](#device-class-and-client) · [Messages](#messages-and-terminators) · [Requests](#requests-and-responses) · [Notifications](#classifying-incoming-messages) · [Polling](#polling-and-connection-health) · [Failures](#failure-reason-and-delivery-state) · [Terminals](#terminals-and-sessions) · [Trace identifiers](#trace-identifiers) · [Simulated devices](#simulated-devices)
+
+## Device class and client
+
+Here is how the parts work together to route input 7 to output 1 on a video switcher.
+
+| Part | What it does in this example |
+|---|---|
+| Application | Passes the user's choices to `await switcher.SwitchAsync(1, 7)` |
+| Device class (`Switcher`) | Builds `X1=7`, recognizes `#` alone as success and `!` as rejection |
+| Client (`DenbunClient`) | Manages the TCP connection, sends and receives messages according to your settings, and waits for a reply |
+
+A device class is a C# class you write for a device model. No special base class or registration is required. You can also [query a device directly](../README.md#connecting-and-querying). When several screens or applications need the same operations, [putting them in a device class](../README.md#putting-a-device-in-a-class) lets you maintain the message format in one place.
+
+## Messages and terminators
+
+A **message** is one unit of data as defined by the device protocol. TCP can deliver part of a message or several messages in a single read. `Framing` specifies how to split the byte stream into messages.
+
+- A **terminator** marks the end of a message. In `P\r`, the `\r` is CR (carriage return, one byte with the value `0x0D`).
+- A **frame** (`Frame`) is one received message. Splitting `1;2;3;4#` at `#` gives you `1;2;3;4` in `Text` and `#` in `Terminator`.
+- For [length-prefixed messages](../README.md#length-prefixed-and-binary-messages), use `Framing.Custom` to determine the total length. In this case `Payload` includes the entire message, including any header and checksum, and `Terminator` is an empty string.
+
+## Requests and responses
+
+A **request** asks the peer to perform an operation or provide information. A **query** asks for the current state. The reply is the **response**.
+
+1. Define `GetRouting` as a `Request<int[]>`. It specifies the query `P` and how to convert the response to an array of input numbers. You can reuse this definition.
+2. Call `await client.RequestAsync(GetRouting)` to send the query. Each call asks the device for its current state.
+3. Before the call returns the `int[]`, the function you supplied to `Parse` receives a `Response`. Its `Frames` collection contains this request's response messages in arrival order. `response.Last` is the last `Frame` in that collection.
+
+By default, one response message completes the request. For a multi-message response, use [`Until`](../README.md#messages-without-a-response) to specify when it is complete. Passing a string directly, as in `RequestAsync("P")`, gives you a single `Frame`.
+
+## Classifying incoming messages
+
+If the device sends messages on its own, use `Classify` to tell the client what each message means.
+
+| Message | Example | Handling |
+|---|---|---|
+| Response | The switcher answers a query with a list of input numbers | `FrameKind.Response`. Pass it to the waiting request |
+| [Notification](../README.md#notifications-from-the-device) | Someone presses a button on the switcher and it reports the change | `FrameKind.Notification`. Handle it in `OnNotification` without replying |
+| [Request from the device](../README.md#replying-to-requests-from-the-device) | The device sends a health check and expects a reply | `FrameKind.Request`. Handle it and reply in `OnRequest` |
+
+During normal operation, if you omit `Classify`, a notification arriving while the client is waiting for a response counts as a response. If the device echoes a request ID, check it against the expected ID in `Parse`.
+
+## Polling and connection health
+
+| What you want to check | How to check it |
+|---|---|
+| Does the device answer queries and report its current state? | [Polling (`Poll`)](../README.md#polling) repeats the same request |
+| Has a device that sends messages on its own gone quiet? | [`ReceiveIdleTimeout`](../README.md#monitoring-periodic-messages-from-a-device) measures time without receiving data. Even one byte restarts the timer |
+| Does the peer's TCP stack still respond during idle periods? | The OS checks with [TCP keepalive](settings.md#tcpkeepaliveoptions). TCP can respond even if the device application has stopped |
+
+## Failure reason and delivery state
+
+If the device returns a rejection defined by its protocol, throw `DeviceException` in `Parse` to tell the caller. If communication fails with `DenbunException`, check both `Reason` (why it failed) and `Delivery` (whether the request might have reached the peer).
+
+For example, when a connection is lost (`ConnectionLost`), what to do next depends on when the operation failed.
+
+- **`NotSent`**. No message from this operation was sent. You can retry if the operation is still needed.
+- **`PossiblySent`**. The device may have carried out the operation and only the response was lost. Query the state after reconnecting to avoid performing the same operation twice.
+
+[Handling failures](../README.md#when-something-fails)
+
+## Terminals and sessions
+
+A **terminal** is an application or device that connects to the [server](../README.md#server) (`DenbunServer`). A **session** (`Session`) represents one connection the server has accepted.
+
+When terminal A disconnects and reconnects, it gets a new `Session.Id` on the server. Registering again with the same terminal ID (`Session.TerminalId`) lets the server identify it as terminal A. Without registration, the terminal ID is `null`.
+
+## Trace identifiers
+
+A **trace** records events such as connections, messages and operation results. denbun assigns these identifiers locally. The device protocol may have a separate request ID.
+
+| Question | Identifier |
+|---|---|
+| Which connection received the message? | Compare `Frame.ConnectionNumber` with the connection number on the same client or with the server's `Session.Id`. Frames read directly during client initialization have number 0 |
+| Which arrived later, a query response or a notification? | Compare `Frame.Sequence` on the same client or session. Later frames have larger numbers. Gaps are possible |
+| Which send, response and result belong to the same operation? | `OperationId` identifies an operation. Each execution of a poll gets its own ID |
+| Which terminal request triggered a device operation? | `CorrelationId` uses the incoming request's `Sequence` to link related work within the server process |
+
+[Monitoring page](../README.md#monitoring-page-web-ui)
+
+## Simulated devices
+
+A simulated device is a program that stands in for real hardware. A [stub](../README.md#server) can return a fixed reply to a query. The [bundled switcher emulator](../README.md#device-emulator) also lets you change the state and see what happens when a command takes effect but the reply is lost.

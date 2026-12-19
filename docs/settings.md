@@ -1,8 +1,10 @@
 # denbun settings reference
 
-[日本語](settings.ja.md) · [Usage](../README.md) · [Client](#clientoptions) · [Server](#serveroptions) · [TCP KeepAlive](#tcpkeepaliveoptions) · [Monitoring page](#webuioptions)
+[日本語](settings.ja.md) · [Usage](../README.md) · [Glossary](glossary.md) · [Client](#clientoptions) · [Server](#serveroptions) · [TCP KeepAlive](#tcpkeepaliveoptions) · [Monitoring page](#webuioptions)
 
 ## Common tasks
+
+**Polling (`Poll`)** repeatedly queries the device. **TCP keepalive** lets the OS check the TCP connection. Use `ReceiveIdleTimeout` to monitor incoming data from a device that sends messages on its own. [Choosing a health check](glossary.md#polling-and-connection-health)
 
 | Goal | Set |
 |---|---|

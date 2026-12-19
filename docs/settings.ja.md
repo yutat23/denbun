@@ -1,8 +1,10 @@
 # denbun 設定リファレンス
 
-[English](settings.md) · [使い方](../README.ja.md) · [クライアント](#clientoptions) · [サーバー](#serveroptions) · [TCP KeepAlive](#tcpkeepaliveoptions) · [監視画面](#webuioptions)
+[English](settings.md) · [使い方](../README.ja.md) · [用語集](glossary.ja.md) · [クライアント](#clientoptions) · [サーバー](#serveroptions) · [TCP KeepAlive](#tcpkeepaliveoptions) · [監視画面](#webuioptions)
 
 ## 何を変えたいか
+
+機器に繰り返し問い合わせるのが **定期照会（`Poll`）**、OS が TCP 接続の生存を確かめるのが **TCP KeepAlive** です。機器が自発的に送る電文を監視する場合は `ReceiveIdleTimeout` を使います。[3 つの使い分け](glossary.ja.md#定期照会と生存確認)
 
 | 目的 | 指定する値 |
 |---|---|
