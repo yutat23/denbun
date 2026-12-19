@@ -2,7 +2,7 @@
 
 Exchange messages with a device or another application over TCP. Use one `DenbunClient` per device and reuse it across requests. `DenbunServer` accepts connections from terminals. The library targets .NET 10 and .NET Standard 2.0.
 
-機器制御やアプリ間通信で TCP 接続を維持しながら電文をやり取りするライブラリです。機器ごとに `DenbunClient` を 1 つ作り、複数の要求で使い回します。例の接続先と、電文の終わりを示す文字列（終端）は機器の仕様に合わせてください。送信後に結果が分からない場合は、操作を繰り返す前に機器の状態を照会します。ソース一式に日本語の使い方（`README.ja.md`）と用語集（`docs/glossary.ja.md`）、設定一覧、サンプルが含まれています。
+機器制御やアプリ間通信で TCP 接続を維持しながら電文を送受信するライブラリです。機器ごとに `DenbunClient` を 1 つ作成し、複数の要求で同じインスタンスを再利用します。例の接続先と、電文の終わりを示す文字列（終端）は機器の仕様に合わせてください。送信後に結果が不明な場合は、操作を繰り返す前に機器の状態を照会します。ソース一式に日本語の使い方（`README.ja.md`）と用語集（`docs/glossary.ja.md`）、設定一覧、サンプルが含まれています。
 
 ## Query a device
 
@@ -19,7 +19,7 @@ await using var client = new DenbunClient(new ClientOptions
     // Append LF when sending. Each reply ends with a status code followed by LF.
     Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
 });
-client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
+client.Start(); // Starts connecting and returns immediately. By default, the client reconnects after a disconnect.
 
 Frame frame = await client.RequestAsync("ROUTES");
 Console.WriteLine(frame.Text);       // "1,2,3,4" (without the terminator)

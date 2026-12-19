@@ -94,7 +94,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `QueueTimeout` | `00:00:10` | From admission to start of sending, including connection waits. Reconnecting never extends it. |
 | `ResponseTimeout` | `00:00:05` | From start of sending to complete response, or write deadline for one-way sends. |
 | `SendInterval` | `00:00:00` | Minimum gap from the later of the last write completion and the response. Zero disables it. |
-| `MaxQueuedOperations` | `1000` | Maximum ordinary operations waiting to send, at least 1. Polls use a separate queue. |
+| `MaxQueuedOperations` | `1000` | Maximum ordinary operations waiting to send, at least 1. This limit excludes polls. |
 | `MaxResponseFrames` | `1000` | Maximum response frames per request, at least 1. |
 | `Classify` | `null` | Code only. Identify responses, notifications, requests and ignored frames. Otherwise all frames arriving while awaiting a response count toward it. |
 | `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
@@ -131,13 +131,14 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 
 These failures all have delivery state `NotSent`. Before checking a terminal ID or waiting for a lock, call `GetSnapshot()` on the same client, check that it is connected and save its `ConnectionCount`. For an operation based on a received frame, use its `Frame.ConnectionNumber`. With `CurrentOnly`, a reconnection during the check would allow submission on the new connection.
 
-- For one-way sends use `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` or `SendRawAsync(data, policy, token)`. The monitoring page pins every line to the original connection with `ForConnection(number)` and stops if it changes. No policy resends an operation once started. Polls and server requests always stay on their original connection.
+- Use `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` or `SendRawAsync(data, policy, token)` only for commands that receive no reply, even on error. Completion confirms the write. It does not guarantee that the device received or executed the command. See [Choosing a send method](../README.md#choosing-a-send-method).
+- The monitoring page uses `ForConnection(number)` for every line and stops sending the remaining lines if the connection changes. No policy automatically retries an operation once sending starts. Polls and server requests stay on their original connection.
 
 #### Polling
 
 - Register polls in code with an optional name, a request, an interval, a result handler and an optional error handler. Multiple registrations are supported. `PollOnConnect` controls the first run for all polls on a client. Each subsequent interval runs from the previous completion. Polls pause while offline and ordinary operations take priority.
 - A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
-- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. A resumed poll runs immediately when connected. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
+- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. When connected, a resumed poll skips the interval after any active query and its result handler finish. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
 
 ## ServerOptions
 
@@ -159,7 +160,7 @@ These failures all have delivery state `NotSent`. Before checking a terminal ID 
 | `ResponseTimeout` | `00:00:05` | Deadline from the start of a server request to its complete response. |
 | `MaxQueuedOperations` | `1000` | Maximum queued requests per connection, at least 1. |
 | `MaxResponseFrames` | `1000` | Maximum response frames per server request, at least 1. |
-| `DisconnectGracePeriod` | `00:00:05` | With no `Classify`, time to finish handling received frames after the peer disconnects. |
+| `DisconnectGracePeriod` | `00:00:05` | With `Classify` omitted, the time allowed to handle received frames after the peer disconnects. On expiry, denbun signals cancellation without forcibly terminating the handler. |
 | `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
 | `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
 
@@ -210,4 +211,6 @@ Select a target and click **Active settings** to view its settings and the monit
 
 ![Settings for the switcher in the monitoring page](images/webui-settings-en.png)
 
-Per target, `SuppressMessageContent = true` overrides both settings. Application code still receives the original messages, exceptions and `Traced` events. Control your own logging separately. `RecordMessages` and the library's `LogMessages` setting are independent. Poll names remain visible, so keep secrets out of them. History is lost on exit. At most 60 successful polls per target are retained. [Remote access and sending restrictions](../src/Denbun.WebUI/README.en.md#remote-access)
+`RecordMessages` controls what the monitoring page records and logs for manual sends. The library uses `LogMessages` to set the log level for message content (Information for `true`, Debug for `false`). Setting `SuppressMessageContent = true` for a target hides its message content in both places regardless of those settings. Application code still receives the original messages, exceptions and `Traced` events. Configure application logging separately.
+
+Poll names remain visible, so keep secrets out of them. The page retains up to 60 successful polls per target. History is lost when the application exits. [Remote access and sending restrictions](../src/Denbun.WebUI/README.en.md#remote-access)

@@ -68,7 +68,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 設定の読み込み時に、未知の項目や変換できない値を検出します。`Framing` を指定した場合は、`Send` の有無や `MaxFrameBytes` の範囲もこの時点で検証します。ホスト名やポートなど、接続先に必要な値はクライアントの作成時や DI への登録時に検証します。
 
-ファイルを編集しても、起動中の接続には反映されません。設定を読み直してインスタンスを作り直してください。`client.GetOptions()` と `server.GetOptions()` は作成時に確定した設定の写しを返します。
+ファイルを編集しても、起動中の接続には反映されません。設定を再読み込みし、インスタンスを再作成してください。`client.GetOptions()` と `server.GetOptions()` は作成時に確定した設定のコピーを返します。
 
 ## ClientOptions
 
@@ -86,15 +86,15 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `ReconnectStrategy` | `ExponentialBackoff` | 待ち時間を延ばす方式。一定にするには `Fixed`。 |
 | `ReconnectInitialDelay` | `00:00:01` | 最初の待ち時間。固定間隔では毎回この時間。 |
 | `ReconnectMaxDelay` | `00:00:30` | 指数バックオフの上限。初期間隔以上にする。固定間隔では使わない。 |
-| `FailIfNotConnected` | `false` | 接続待ちや初期化中の新規送信・要求を即時失敗にする。 |
-| `FailPendingOnDisconnect` | `false` | 確立した接続が切れたとき、既に送信待ちの通常操作を失敗させる。 |
+| `FailIfNotConnected` | `false` | 未接続時（初期化中を含む）の新規送信・要求を直ちに拒否する。 |
+| `FailPendingOnDisconnect` | `false` | 切断時に送信待ちの通常操作を失敗として終了する。 |
 | `PollOnConnect` | `true` | 接続・再接続・接続中の登録直後に初回の Poll を実行する。 |
 | `ReceiveIdleTimeout` | `null` | 無受信で接続を閉じるまでの時間。省略で無効。 |
 | `TcpKeepAlive` | `true` | TCP の生存確認。詳細は下の表。C# では既定で設定オブジェクトを生成する。 |
 | `QueueTimeout` | `00:00:10` | 通常操作の受付から送信開始まで。接続待ちを含み、再接続でも延長しない。 |
 | `ResponseTimeout` | `00:00:05` | 送信開始から応答がそろうまで。片道送信では書き込み期限。 |
 | `SendInterval` | `00:00:00` | 前回の書き込み完了と応答受信の遅い方から次の書き込みまで。0 は間隔なし。 |
-| `MaxQueuedOperations` | `1000` | 送信待ちの通常操作数。1 以上。Poll は別の列。 |
+| `MaxQueuedOperations` | `1000` | 送信待ちの通常操作数の上限。1 以上。定期照会（`Poll`）はこの上限に含めない。 |
 | `MaxResponseFrames` | `1000` | 1 要求に対する応答の最大電文数。1 以上。 |
 | `Classify` | `null` | コードのみ。応答・通知・要求・無視を分類。省略すると応答待ち中の受信は応答扱い。 |
 | `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
@@ -103,8 +103,8 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 ### 再接続と停止
 
 - `Start()` は初回接続を開始してすぐ戻ります。DI の `DenbunBuilder.StartWithHost` は既定で `true`。コードで `false` にすると、クライアントはアプリが `Start()` を呼ぶまで接続しません。どちらもホストの停止時には止まります。
-- 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切れた場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
-- `Start()` 直後の初回接続はどちらの方式でもすぐに試します。`Fixed` では、安定した接続が切れた場合も、送信待ちの操作がある場合も、再接続のたびに `ReconnectInitialDelay` だけ待ちます。
+- 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切断された場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
+- `Start()` 直後の初回接続はどちらの方式でもすぐに試します。`Fixed` では、安定した接続が切断された場合も、送信待ちの操作がある場合も、再接続のたびに `ReconnectInitialDelay` だけ待ちます。
 - 上の例では初回の失敗後、最大 3 回、合計最大 4 回接続を試します。接続の試行時間もかかります。初期化に失敗した場合も 1 回に数えます。初期化まで成功したら上限のカウントをリセットし、次の切断後には最大 3 回試します。`AutoReconnect = false` は回数の指定より優先します。
 - 再試行しない場合や上限に達した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。 `GetSnapshot().StoppedByReconnectPolicy` は、この設定で自動停止したときに `true` になり、再開時に解除されます。
 
@@ -112,11 +112,11 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 | タイミング | 既定 | 変更した場合 |
 |---|---|---|
-| 初回の接続待ち、初期化中、再接続待ちに新しい要求が来た | `QueueTimeout` まで待つ | `FailIfNotConnected = true` なら直ちに `NotConnected` / `NotSent` |
-| 接続中に受け付け、送信の順番を待っている間に切れた | 残りの待ち時間で次の接続を待つ | `FailPendingOnDisconnect = true` なら `ConnectionLost` / `NotSent` |
+| 初回の接続待ち、初期化中、再接続待ちに新しい要求を受け付けた | `QueueTimeout` まで待つ | `FailIfNotConnected = true` なら直ちに `NotConnected` / `NotSent` |
+| 接続中に受け付けた要求が送信待ちの間に切断された | 残りの待ち時間で次の接続を待つ | `FailPendingOnDisconnect = true` なら `ConnectionLost` / `NotSent` |
 | 送信を開始した後に応答が途絶えた | 届いた可能性があるので自動再送しない | どちらの設定でも変わらない |
 
-送信を開始した要求を自動で送り直すことはありません。応答の期限を過ぎたら、遅れて届いた応答を次の要求の応答と取り違えないように接続を閉じます。機器の状態を照会してから、再操作が必要か判断してください。
+送信を開始した要求は自動再送しません。応答がタイムアウトした場合は、遅れて届いた応答を次の要求の応答と取り違えないように接続を閉じます。機器の状態を照会してから、再操作が必要か判断してください。
 
 ### 要求ごとの上書きと Poll
 
@@ -125,19 +125,20 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 | 目的 | 接続条件 | 送信を開始できなかった場合 |
 |---|---|---|
-| 手動切替を受付時の接続に限定する | `ConnectionPolicy.CurrentOnly` | 受付時に未接続なら `NotConnected`。送信待ちの間に切れたら `ConnectionLost` |
-| 状態を確認した接続でだけ操作する | `ConnectionPolicy.ForConnection(number)` | 未接続または番号が異なれば `NotConnected`。送信待ちの間に切れたら `ConnectionLost` |
+| 手動切替を受付時の接続に限定する | `ConnectionPolicy.CurrentOnly` | 受付時に未接続なら `NotConnected`。送信待ち中に切断された場合は `ConnectionLost` |
+| 状態を確認した接続でだけ操作する | `ConnectionPolicy.ForConnection(number)` | 未接続または番号が異なれば `NotConnected`。送信待ち中に切断された場合は `ConnectionLost` |
 | 復旧後も有効な照会を送る | `ConnectionPolicy.WaitForConnection` | 期限内で接続を待つ。期限切れ時に未接続なら `NotConnected`、接続中なら `QueueTimeout` |
 
-いずれも送信前の失敗は `NotSent` です。端末 ID の確認などを挟む場合は、その前に同じクライアントの `GetSnapshot()` で接続中か確かめ、`ConnectionCount` を控えます。受信電文を基に操作する場合は、その `Frame.ConnectionNumber` を使えます。`CurrentOnly` では、確認中に再接続しても新しい接続で受け付けます。
+いずれも送信前の失敗は `NotSent` です。端末 ID の確認などを挟む場合は、その前に同じクライアントの `GetSnapshot()` で接続中であることを確認し、`ConnectionCount` を記録します。受信電文を基に操作する場合は、その `Frame.ConnectionNumber` を使えます。`CurrentOnly` では、確認中に再接続しても新しい接続で受け付けます。
 
-- 応答不要なら `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` または `SendRawAsync(data, policy, token)` を使います。監視画面は送信開始時の接続番号を `ForConnection(number)` で全行に指定します。接続が変わったら残りを送りません。送信開始済みの操作はどの設定でも再送しません。Poll とサーバーの要求はその接続だけで動きます。
+- 正常時・異常時ともに機器が応答を返さない電文には `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` または `SendRawAsync(data, policy, token)` を使います。正常終了は書き込みの完了を示します。機器での受信や実行は保証されません。[応答の有無に応じた送信方法](../README.ja.md#応答の有無に応じた送信方法)も参照してください。
+- 監視画面は送信開始時の接続番号を `ForConnection(number)` で全行に指定し、接続が変わると残りの行の送信を中止します。どの接続条件でも、送信を開始した操作は自動再送しません。定期照会とサーバーからの要求は、次の接続に引き継ぎません。
 
 #### 定期照会（Poll）
 
 - 定期照会には要求、間隔、結果を受け取る処理を指定します。表示名と失敗時の処理は省略できます。複数登録でき、初回の動作は接続先単位の `PollOnConnect` で選びます。以後は前回の処理完了から各間隔を数えます。切断中は実行しません。通常の操作が優先されます。
 - 切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
-- Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。再開時は接続中ならすぐ照会します。登録の戻り値を `Dispose` すると解除します。[コード例](../README.ja.md#定期照会の一覧と個別操作)
+- Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。接続中に再開すると、実行中の照会と結果処理が完了次第、間隔を待たずに次の照会を開始します。登録の戻り値を `Dispose` すると解除します。[コード例](../README.ja.md#定期照会の一覧と個別操作)
 
 ## ServerOptions
 
@@ -159,7 +160,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `ResponseTimeout` | `00:00:05` | サーバーからの要求を送信し始めてから応答がそろうまで。 |
 | `MaxQueuedOperations` | `1000` | 接続ごとに送信待ちにできる要求数。1 以上。 |
 | `MaxResponseFrames` | `1000` | サーバーからの 1 要求に対する応答電文数の上限。1 以上。 |
-| `DisconnectGracePeriod` | `00:00:05` | `Classify` 省略時、相手が切断した後に受信済みの電文を処理できる時間。 |
+| `DisconnectGracePeriod` | `00:00:05` | `Classify` 省略時、相手の切断後に受信済みの電文を処理する猶予時間。経過後は実行中の処理にキャンセルを通知する。処理は強制終了しない。 |
 | `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
 | `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
 
@@ -210,4 +211,6 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 
 ![監視画面の切替器に適用中の設定](images/webui-settings.png)
 
-接続先の `SuppressMessageContent = true` はどちらの設定にも優先します。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。`RecordMessages` と本体の `LogMessages` は独立しています。Poll の表示名は常に見えるので機密情報を含めないでください。履歴は終了時に消えます。成功した定期照会は接続先ごとに直近 60 回まで残ります。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)
+`RecordMessages` は監視画面の記録と手動送信のログに適用されます。本体の `LogMessages` は送受信電文のログレベルを指定します（`true` で Information、`false` で Debug）。接続先ごとに `SuppressMessageContent = true` を指定すると、両方の設定に優先して、その接続先の電文内容を非表示にします。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。
+
+定期照会の表示名は常に表示されるため、機密情報を含めないでください。成功した定期照会の履歴は接続先ごとに直近 60 回まで保持します。アプリの終了時に履歴は消去されます。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

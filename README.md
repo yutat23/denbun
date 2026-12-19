@@ -4,13 +4,13 @@ English | [日本語](./README.ja.md) | [Settings, defaults and example](./docs/
 
 A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
 
-## What it is for
+## Common uses
 
-Use denbun with video switchers, power controllers and measuring instruments. The examples use a fictional video switcher with a protocol designed for these samples. Asking which inputs are selected is a **query**. Send `ROUTES` followed by LF (line feed, `\n` in C#). The initial reply is `1,2,3,4:OK\n`.
+Use denbun with video switchers, power controllers and measuring instruments. The examples use a fictional video switcher with a protocol designed for these samples. A **query** requests the current state of a device. In this example, it retrieves the input assigned to each output. Send `ROUTES` followed by LF (line feed, `\n` in C#). The initial reply is `1,2,3,4:OK\n`.
 A **terminator** marks the end of a message. For this switcher, denbun appends LF when sending and splits incoming messages at `:OK\n`, `:CMD\n` or `:ARGS\n`. It also manages reconnections and timeouts.
 
 - You can run `DenbunClient` on an operator terminal and `DenbunServer` on a control server. You can also write a stub that responds in place of a device.
-- Messages can end with a delimiter, carry their length, or be binary.
+- denbun supports delimiters and length fields to identify message boundaries. It also supports binary messages.
 - A **request** asks the device to perform an operation or answer a query. Its reply is the **response**. You can also send messages that expect no reply, handle notifications and requests from the device, and log in after connecting.
 - Transports other than TCP (UDP, serial and so on) and encrypted connections (such as TLS) are not supported.
 
@@ -25,7 +25,7 @@ denbun writes logs and exception messages in English. The [monitoring page](#mon
 
 The monitoring page, `Denbun.WebUI`, supports `net10.0` only.
 
-## Trying it out
+## Running the sample
 
 Run this from the repository root with the .NET 10 SDK. No device is required.
 
@@ -56,7 +56,7 @@ The command lists the input first, so `PATCH 7 TO 1` routes input 7 to output 1.
 
 Create the device class with `new Switcher(client)`. You don't need to inherit from a denbun base class or register the class with denbun. If you use [dependency injection (DI)](#dependency-injection-and-configuration), you can register it with your application's DI container.
 
-You can [query a device directly](#connecting-and-querying) with `DenbunClient` first, then [write a device class](#putting-a-device-in-a-class) when you want to reuse an operation.
+You can [query a device directly](#connecting-and-querying) with `DenbunClient` first, then [write a device class](#writing-a-device-class) when you want to reuse an operation.
 
 ## Installation
 
@@ -103,7 +103,7 @@ await using var client = new DenbunClient(new ClientOptions
     // Append LF when sending. Each reply ends with a status code followed by LF.
     Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
 });
-client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
+client.Start(); // Starts connecting and returns immediately. By default, the client reconnects after a disconnect.
 
 Frame frame = await client.RequestAsync("ROUTES");
 Console.WriteLine(frame.Text);       // "1,2,3,4" (without the terminator)
@@ -117,7 +117,7 @@ All members can be called from multiple threads at once. Requests are sent one a
 By default, the client treats the first message it receives while waiting for a response as that response. If the device sends [notifications](#notifications-from-the-device) on its own, distinguish them with `Classify`. If the device echoes a request ID, check it in `Parse`, introduced in the next section.
 
 In the examples below, `client` is the client created here.
-`192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Trying it out](#trying-it-out).
+`192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Running the sample](#running-the-sample).
 
 To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) as your device, open another terminal at the repository root and run the following command.
 
@@ -133,7 +133,7 @@ A `Request` defines what to send and how to read the response. In `Request<int[]
 
 The `Response` passed to `Parse` holds the response messages for this request in the order they arrived. `response.Last` is the last `Frame` in that group. This query has just one, so `response.Last.Text` gives you the same body as `frame.Text` above.
 
-Keep a `Request` whose message is fixed in a `static readonly` field of a class (the examples leave out the class declaration). Create requests whose message depends on arguments inside a method, as in the [device class example](#putting-a-device-in-a-class) below.
+Keep a `Request` whose message is fixed in a `static readonly` field of a class (the examples leave out the class declaration). Create requests whose message depends on arguments inside a method, as in the [device class example](#writing-a-device-class) below.
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
@@ -146,19 +146,19 @@ static readonly Request<int[]> GetRouting = Request
     });
 ```
 
-Check in `Parse` that the response has the expected form. What happens next depends on the exception it throws.
+Validate the response against the device specification in `Parse`. The exception type determines what the caller receives and whether the connection stays open.
 
-| Outcome of `Parse` | What the caller gets | Connection |
+| Outcome of `Parse` | Return value or exception | Connection |
 |---|---|---|
 | Returned a value | The value | Kept |
 | Threw `DeviceException` | The same exception | Kept |
-| Threw anything else, e.g. `int.Parse` failed | `DenbunException` (`ProtocolViolation`) | Replaced |
+| Threw anything else, e.g. `int.Parse` failed | `DenbunException` (`ProtocolViolation`) | Closed. Reconnection depends on the client settings |
 
-Use `DeviceException` only for responses that the specification defines as errors or rejections. An unexpected response may belong to another request, so the connection is replaced instead of carrying the mismatch over to the next one.
-Always check the response inside `Parse`. As soon as `Parse` returns a value, denbun records the operation as successful and moves on to the next one. If `Parse` only extracts the body and you check it after `RequestAsync` returns, the communication trace and the monitoring page still show a rejected operation as successful. The connection is not replaced on an unexpected response, and denbun does not wrap exceptions thrown after `RequestAsync` returns in a `DenbunException`, so they slip past the `catch` blocks that handle communication failures. Put checks shared by several requests in a function that you call from `Parse`.
+Throw `DeviceException` only for errors or rejections defined by the device protocol. An unexpected response may belong to another request. In that case, throw a different exception such as `FormatException` so denbun closes the connection.
+As soon as `Parse` returns a value, denbun records the operation as successful and moves on. If the application detects a rejection or an invalid response after `RequestAsync` completes, the trace and monitoring page still show success. denbun leaves the connection open and does not wrap exceptions from that application code in `DenbunException`. To share validation across requests, call a common function from `Parse`.
 `Parse` runs inside the communication loop. If the caller cancels after the message is sent, `Parse` still runs when the response arrives. Limit `Parse` to checking the response and converting it to a value so it does not hold up the communication, and save state after you receive the result.
 
-### Putting a device in a class
+### Writing a device class
 
 Now you can write the [device class](#basic-concepts). `Switcher` takes the `DenbunClient` your application created and uses it for the switcher's operations.
 The example below adds a switch command to the same query as `GetRouting` above. Put the class in its own file.
@@ -210,7 +210,7 @@ The [device class guide](./docs/device-guide.md) covers binary messages, login, 
 
 On a single connection, a duplicate `:OK\n` for an earlier switch can look like the reply to the next switch. `Sequence` records receive order. If the device echoes a request ID, check it inside `Parse`. If the final state matters, verify it with a query, for example by checking `routing[0] == 7` above.
 
-### When something fails
+### Communication errors and retries
 
 To handle failures, wrap the earlier `SwitchAsync` call like this.
 
@@ -240,14 +240,14 @@ Use exception types and enum values for program logic. Message wording can chang
 
 The table assumes the default connection settings.
 
-| What happened | What the caller gets | Connection |
+| Condition | Exception | Connection |
 |---|---|---|
 | Sending could not start in time | `DenbunException` (`NotConnected` / `QueueTimeout`). Nothing is sent | Unchanged |
-| The response was not complete in time | `DenbunException` (`ResponseTimeout`) | Replaced |
-| Disconnected while waiting | `DenbunException` (`ConnectionLost`) | Reconnected |
+| The response was not complete in time | `DenbunException` (`ResponseTimeout`) | Client closes the connection and attempts to reconnect |
+| Disconnected while waiting | `DenbunException` (`ConnectionLost`) | Client attempts to reconnect |
 | The caller canceled | `DenbunCanceledException` (an `OperationCanceledException`) | Not closed by the cancellation |
 | The device rejected the request | The `DeviceException` thrown in `Parse` | Kept |
-| The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Replaced |
+| The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Client closes the connection and attempts to reconnect |
 
 - **Once sending starts, denbun never automatically resends the command.** The device may have executed it. If the outcome of a switch is unknown, query the state with the same client.
 - A response timeout closes the connection so a late reply cannot be mistaken for the next response.
@@ -260,7 +260,7 @@ By default, queued requests can survive a brief disconnect so users do not have 
 
 | Goal | Per-request setting |
 |---|---|
-| Allow reconnection if sending starts within two seconds | `WithQueueTimeout(TimeSpan.FromSeconds(2))` and `ConnectionPolicy.WaitForConnection` |
+| Allow up to two seconds for sending to start, including any wait for reconnection | `WithQueueTimeout(TimeSpan.FromSeconds(2))` and `ConnectionPolicy.WaitForConnection` |
 | Limit a manual switch to the connection active at submission | `ConnectionPolicy.CurrentOnly` |
 | Switch only on the connection that supplied the displayed state | `ConnectionPolicy.ForConnection(number)` |
 | Let a query wait for recovery within its deadline | `ConnectionPolicy.WaitForConnection` |
@@ -289,17 +289,17 @@ Clients reconnect automatically by default. Choose the behavior for each client.
 
 The [settings reference](./docs/settings.md) lists all settings and defaults, including TCP KeepAlive timing, retry limits and behavior while offline.
 
-## Writing for how the device behaves
+## Adapting to device behavior
 
-| What the device does, or what you want | Section |
+| Protocol or application requirement | Section |
 |---|---|
-| Some messages get no response | [Messages without a response](#messages-without-a-response) |
+| Choose a send method based on the device protocol | [Choosing a send method](#choosing-a-send-method) |
 | Check the device state repeatedly | [Polling](#polling) |
 | Detect silence from a device that sends a periodic heartbeat | [Receive idle timeout](#monitoring-periodic-messages-from-a-device) |
-| The device sends messages on its own | [Notifications from the device](#notifications-from-the-device) |
+| Receive unsolicited notifications | [Notifications from the device](#notifications-from-the-device) |
 | Messages start with their length, or are binary | [Length-prefixed and binary messages](#length-prefixed-and-binary-messages) |
-| The device misses messages sent back to back | [Send interval](#send-interval) |
-| The device asks questions and expects replies | [Replying to requests from the device](#replying-to-requests-from-the-device) |
+| Enforce the minimum interval between sends | [Send interval](#send-interval) |
+| Respond to requests initiated by the device | [Replying to requests from the device](#replying-to-requests-from-the-device) |
 | The device needs a login after connecting | [Logging in after connecting](#logging-in-after-connecting) |
 | Handle requests from operator terminals or write a device stub | [Server](#server) |
 | Put the endpoint in a configuration file (one device, no DI) | [Connecting to one device from a configuration file](#connecting-to-one-device-from-a-configuration-file-without-di) |
@@ -309,16 +309,16 @@ The [settings reference](./docs/settings.md) lists all settings and defaults, in
 
 How to combine these in a device class is covered in the [device class guide](./docs/device-guide.md).
 
-### Messages without a response
+### Choosing a send method
 
 The bundled switcher replies with `:OK\n` when `PATCH 7 TO 1` succeeds, so use `RequestAsync` with it. All but the first row describe other models that accept the same command but stay silent on success.
 
-| Device behavior | How to write it |
+| Device behavior | Send method |
 |---|---|
 | Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
-| Never responds | `SendAsync("PATCH 7 TO 1")`. Completes when the write finishes |
+| No response on success or failure | `SendAsync("PATCH 7 TO 1")` completes when the write finishes. This does not guarantee receipt or execution by the device |
 | Does not respond, but its state can be queried | `GetRouting.PrecededBy("PATCH 7 TO 1")`. Check the result with the query response |
-| Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
+| Responds only on error | Add `Until` to `PrecededBy` and wait for the query response before evaluating the result |
 
 #### Receiving multiple response messages
 
@@ -339,7 +339,7 @@ In this example, `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"
 `response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
 
 You can also send several messages first: `PrecededBy("PATCH 7 TO 1", "PATCH 5 TO 2")`. No other request gets in between.
-If you pass a message that is always answered to `PrecededBy`, that answer completes the request and the real response is left over.
+If the device always acknowledges a command, send it as a separate request and wait for the response. With `PrecededBy`, a reply to the command that arrives after transmission of the query begins can be mistaken for the query response.
 
 Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
 
@@ -408,7 +408,7 @@ var options = new ClientOptions
 
 - The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it.
 - A request waiting for a reply fails with `PossiblySent`. Depending on the [connection policy](#choosing-a-queue-timeout-and-connection-policy), queued requests wait for the next connection or fail with `NotSent`.
-- The idle time counts from the last receive, not from sending, so it is independent of the response timeout. For example, with `ReceiveIdleTimeout` at 90 seconds and `ResponseTimeout` at 5 seconds, a request sent 89 seconds after the last receive sees the connection replaced after about 1 second and fails with `ConnectionLost` / `PossiblySent`.
+- The idle time counts from the last receive, not from sending, so it is independent of the response timeout. For example, with `ReceiveIdleTimeout` at 90 seconds and `ResponseTimeout` at 5 seconds, if you send a request 89 seconds after the last received byte and no more data arrives, denbun closes the connection about a second later. The request fails with `ConnectionLost` / `PossiblySent`.
 
 ### Notifications from the device
 
@@ -429,7 +429,7 @@ client.Start();
 
 Always set `Classify` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
 Messages classified as `Notification` go only to `OnNotification`, not to `response.Frames`. Meaningless messages, such as empty lines, can be dropped with `FrameKind.Ignore`.
-`Classify` is called for every message received. If it throws, the message is not used and the connection is replaced.
+denbun calls `Classify` for each received message. If it throws, denbun discards the message and closes the connection. Reconnection depends on the client settings.
 
 If the handler falls behind and 1000 notifications are waiting, new notifications are dropped. `client.GetSnapshot().DroppedNotifications` returns the total number dropped. A warning is logged on the first drop and then at most once every 30 seconds: the next drop at least 30 seconds after the previous warning logs the number dropped since then and the total.
 
@@ -445,7 +445,7 @@ var framing = Framing.Custom(data => data.Length < 4 ? null : data[3] + 5);
 var framing = Framing.Custom(data => data.IndexOf((byte)0x03) is > 0 and var end ? end + 3 : null);
 ```
 
-denbun handles splitting, joining, buffering and the size limit. Throw if the length is invalid; the connection is replaced.
+denbun handles splitting, joining, buffering and the size limit. Throw an exception if the length is invalid. denbun closes the connection and follows the configured reconnection policy.
 Each message, including its header and checksum, is in `frame.Payload`. `frame.Terminator` is an empty string.
 
 To send, pass the bytes you have built. They are sent as they are, without a terminator.
@@ -459,7 +459,7 @@ await client.SendRawAsync(data, cancellationToken);
 ```
 
 Use `PrecededByRaw` for messages sent first, and `Reply.Raw(byte[])` for server replies. Sending a string with `Framing.Custom` throws `ArgumentException`.
-Checksums are best verified in `Classify`, which sees every message. Throwing there replaces the connection.
+To verify the checksum of every incoming message, validate it in `Classify`. If validation throws an exception, denbun closes the connection and follows the configured reconnection policy.
 
 ### Send interval
 
@@ -497,8 +497,8 @@ client.Start();
 ```
 
 - The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
-- Replies do not wait in the queue, even while a request is waiting for its response. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, both sides wait forever.
-- Requests are handled one at a time, in order of arrival on each connection. If 100 are waiting, the connection is replaced. Return `Reply.None` to send nothing.
+- Replies bypass the ordinary request queue, so the client can reply while waiting for a response. The configured send interval still applies. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, both sides wait forever.
+- Requests are handled one at a time, in order of arrival on each connection. If another request arrives while 100 are waiting, denbun closes the connection and follows the configured reconnection policy. Return `Reply.None` to send nothing.
 - Requests that arrived before the connection was lost are still passed to the handler. In that case the token is already canceled and the reply is discarded. Decide from the request whether to only record it or to carry on with the work. If the work must not run after a disconnect, call `token.ThrowIfCancellationRequested()` first.
 - After a reconnect, handlers for the old and the new connection can run at the same time, and a received request can start being handled after the client has stopped. The handler is the one set when the request was received, so if you stop and set `OnRequest` again, requests from the old connection still go to the old handler.
 - A device that did not get the reply may send the same request again, and the handler is then called twice. To avoid duplicates, use a number the device puts in the request.
@@ -839,7 +839,7 @@ Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new com
 dotnet run --project samples/Denbun.Sample.Emulator
 ```
 
-Open the [switcher](http://localhost:8081/#s0), choose **Faults & disconnect** and select **Apply settings** with the defaults. Close the dialog. Select `試験用クライアント` and send `PATCH 7 TO 1`. The switch succeeds but the reply is lost. Wait for `試験用クライアント` to show **Connected** again, then send `ROUTES` to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when **Operations only** is selected.
+Open the [switcher](http://localhost:8081/#s0). From `試験用クライアント`, send `ROUTES` and check the first value (the input assigned to output 1). Under **Faults & disconnect**, select **No reply**, **Operations only** and **Next occurrence only**. Select **Apply settings** and close the dialog. Send `PATCH 7 TO 1`, or `PATCH 3 TO 1` if the first value was already 7. The switcher applies the change without replying, so the client reports an unknown outcome. After reconnection, send `ROUTES` and check that the first value matches the selected input.
 
 ### Monitoring page (Web UI)
 

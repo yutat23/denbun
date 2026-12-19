@@ -14,7 +14,7 @@ Here is how the parts work together to route input 7 to output 1 on a fictional 
 | Device class (`Switcher`) | Builds `PATCH 7 TO 1`, recognizes `:OK\n` alone as success and either `:CMD\n` or `:ARGS\n` as rejection |
 | Client (`DenbunClient`) | Manages the TCP connection, sends and receives messages according to your settings, and waits for a reply |
 
-A device class is a C# class you write for a device model. You can instantiate it directly without a denbun base class or registration with denbun. Registering it with your application's dependency injection container is optional. You can also [query a device directly](../README.md#connecting-and-querying). When several screens or applications need the same operations, [putting them in a device class](../README.md#putting-a-device-in-a-class) lets you maintain the message format in one place.
+A device class is a C# class you write for a device model. You can instantiate it directly without a denbun base class or registration with denbun. Registering it with your application's dependency injection container is optional. You can also [query a device directly](../README.md#connecting-and-querying). When several screens or applications need the same operations, [defining them in a device class](../README.md#writing-a-device-class) lets you maintain the message format in one place.
 
 ## Messages and terminators
 
@@ -26,7 +26,7 @@ A **message** is one unit of data as defined by the device protocol. TCP can del
 
 ## Requests and responses
 
-A **request** asks the peer to perform an operation or provide information. A **query** asks for the current state. The reply is the **response**.
+A **request** is a message asking the peer to perform an operation or provide information. A **query** requests the current state. A **response** is the message the peer sends in reply to a request.
 
 1. Define `GetRouting` as a `Request<int[]>`. It specifies the query `ROUTES` and how to convert the response to an array of input numbers. You can reuse this definition.
 2. Call `await client.RequestAsync(GetRouting)` to send the query. Each call asks the device for its current state.
@@ -67,7 +67,7 @@ For example, when a connection is lost (`ConnectionLost`), what to do next depen
 - **`NotSent`**. No message from this operation was sent. You can retry if the operation is still needed.
 - **`PossiblySent`**. The device may have carried out the operation and only the response was lost. Query the state after reconnecting to avoid performing the same operation twice.
 
-[Handling failures](../README.md#when-something-fails)
+[Handling failures](../README.md#communication-errors-and-retries)
 
 ## Terminals and sessions
 
