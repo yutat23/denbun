@@ -839,7 +839,7 @@ Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new com
 dotnet run --project samples/Denbun.Sample.Emulator
 ```
 
-Open the [switcher](http://localhost:8081/#s0), choose **Faults & disconnect** and select **Apply settings** with the defaults. Select `試験用クライアント` and send `PATCH 7 TO 1`. The switch succeeds but the reply is lost. Wait for `試験用クライアント` to show **Connected** again, then send `ROUTES` to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when **Operations only** is selected.
+Open the [switcher](http://localhost:8081/#s0), choose **Faults & disconnect** and select **Apply settings** with the defaults. Close the dialog. Select `試験用クライアント` and send `PATCH 7 TO 1`. The switch succeeds but the reply is lost. Wait for `試験用クライアント` to show **Connected** again, then send `ROUTES` to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when **Operations only** is selected.
 
 ### Monitoring page (Web UI)
 

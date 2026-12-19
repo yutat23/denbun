@@ -38,7 +38,9 @@ Keep credentials out of exceptions and names. In particular, the description pas
 
 ## 5. Maintain state
 
-The mixer accepts both volume query results and notifications. These callbacks can finish out of order. Save the receive sequence with each reading and compare it before replacing a newer value. Use the connection number to exclude readings from a previous connection. Synchronize shared state across callbacks.
+The mixer accepts both volume query results and notifications. These callbacks can finish out of order. Save the receive sequence with each reading and compare it before replacing a newer value. The mixer records the `Sequence` of the latest `LOGIN OK` frame. Only readings received after that frame can represent the current connection. Synchronize shared state across callbacks.
+
+For devices without login, compare `Frame.ConnectionNumber` with the connected client's `GetSnapshot().ConnectionCount`. Also check that the state is `Connected` because the count survives a disconnect. See `FirstInput` in [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) for a query that captures both numbers.
 
 Use `LastVolume` for the last known reading. Use `TryGetVolume` with a maximum age when a decision needs current data. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
 

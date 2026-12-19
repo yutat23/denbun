@@ -75,3 +75,27 @@ await ui.StartAsync();
 ```
 
 画面は既定でこの PC だけから開けます。`AllowEmulatorControl` の既定は false です。通常のサーバーを `ui.Add(server)` しただけでは異常を設定できません。`RecordMessages = false` の場合は状態の要約も画面に送りません。
+
+## Fault settings
+
+Call `device.Configure(new EmulatorRule(...))` to replace the rule shared by all connections to that device. It survives a reconnect. Call `device.Reset()` to restore normal replies.
+
+| Option | Default | Behavior |
+|---|---|---|
+| `Fault` | `None` | `Silence` drops the reply and keeps the session open. `Delay` waits before replying. `InvalidReply` supplies a custom response. `Disconnect` closes the requesting session before replying. |
+| `Once` | `false` | Clear the rule after the first fault actually applied across all sessions. |
+| `ProbabilityPercent` | `100` | Draw per eligible reply, from 1 to 100%. A miss leaves a one-time rule armed. |
+| `DelayMilliseconds` | `0` | Set to 1–600000 for `Delay` and zero otherwise. |
+| `OperationsOnly` | `false` | Limit faults to requests for which `isOperation` returns true. |
+
+Create the emulator before starting its server. It registers a `Handle` callback, which a later call to `Handle` would replace. Your application starts and disposes the server.
+
+Use `Reply.Text` for an invalid reply with a terminator or `Reply.Raw` for exact bytes. Provide `invalidReply` to enable this fault. No fault is applied to `Reply.None` or exceptions. A rule change while a command is being processed leaves that command's original reply intact. A delay already in progress continues and holds up later requests on the same session.
+
+`device.Status` exposes the current rule, total faults and most recent fault. `device.Disconnect(sessionId)` immediately closes one session without incrementing that count. Synchronize state changes, persistence and display updates across concurrent handlers. Put only safe information in `StateSummary`.
+
+## Persistence and monitoring
+
+The `EmulatorStateFile<int[]>` example above saves routing, excluding faults and counters. Give each device its own file. Use a reference type supported by `DataContractJsonSerializer`. `Load()` returns null for a missing file and throws on read or conversion failures. Validate the restored values in your device code. `Save` writes a temporary file in the same directory before replacing the destination.
+
+On .NET 10, add `Denbun.WebUI` and call `ui.AddEmulator(device)` before server startup, as shown above. Set `AllowEmulatorControl = true` to allow fault changes and disconnects. The default is false. Registering a server with `Add` alone does not provide these controls. The default listener is local. Setting `RecordMessages = false` also hides the state summary. Dispose the monitor when finished.

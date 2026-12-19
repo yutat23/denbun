@@ -18,6 +18,8 @@ dotnet run --project samples/Denbun.Sample.Emulator
 4. Keep **Wait for response** checked and send `PATCH 7 TO 1`. After two seconds the client reports **Unknown outcome** and reconnects.
 5. Once **Connected** appears, send `ROUTES`. The first value is now 7. The device changed state before dropping the reply. Stop the sample with Ctrl+C.
 
+![Set a one-time fault on switch commands](../../docs/images/webui-emulator-en.png)
+
 The **Current** line shows the active rule. Changing the form alone has no effect. **Operations only** matches valid switches, while **All commands, including queries** also matches queries and error replies. With a probability below 100%, a one-time fault waits for a matching draw across all connections. **Restore normal replies** clears the rule. Delays already in progress continue.
 
 **Invalid reply** sends `INCOMPLETE` without a terminator. **Disconnect before reply** closes the requesting session after processing. To disconnect immediately, select the connection number and click **Disconnect**.
@@ -40,7 +42,7 @@ Connect to `127.0.0.1:15403`. Use ASCII and end each command with one LF byte (`
 | `PATCH 9 TO 1` | `:ARGS\n` | Invalid argument or format |
 | `Z` | `:CMD\n` | Unknown command |
 
-A reply containing only a terminator appears as **(empty message)**. Expand the row to inspect the terminator. **No response** means the client did not receive a complete reply in time.
+A reply containing only a terminator appears as **(empty message)**. Expand the row to inspect the terminator. **Timed out** means the client did not receive a complete reply in time.
 
 Changes are saved as JSON. A fixed device port defaults to `LocalApplicationData/Denbun.Sample.Emulator/routing-<port>.json`. With port zero, each launch uses a unique file. Pass the previous path as the third argument to restore it or use a new path for initial values. Unreadable files are left untouched. Fault settings and traffic history are lost on restart.
 
@@ -55,3 +57,5 @@ dotnet run --project samples/Denbun.Sample.Terminals -- B 15201
 ```
 
 Enter `3` on A, or `2` if input 3 is already selected. Apply the one-time fault above on the device. Enter `8` on B and inspect the [operation trace](../../src/Denbun.WebUI/README.en.md#trace-an-operation) on the controller at http://localhost:8080/. Its status polls leave an operations-only fault armed. The controller checks the routing after reconnecting and reports the updated state to both terminals.
+
+Enter `9` on A to see the switcher reject an out-of-range input and keep input 8 selected. If a queued poll expires while waiting for the switch reply, the controller can log `switcher: Poll failed`. Verify that both terminals update after reconnection. Enter `quit` on each terminal and the controller, then stop the switcher with Ctrl+C.

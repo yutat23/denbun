@@ -29,3 +29,11 @@ Console.ReadLine();
 - 履歴はメモリ上にあり、アプリの終了時に消えます。必要な記録は画面から保存してください。
 - 既定では電文の内容と端末 ID も記録します。画面で伏せるには `RecordMessages = false`、機器ごとに本体ログでも伏せるには接続先の `SuppressMessageContent = true` を使います。
 - 定期照会の「正常」は直近の照会と結果処理の成功を示します。値が更新されているかは最終成功時刻と通信履歴で確認してください。
+
+## Hosting and recording
+
+Open http://localhost:8080/ on the host. Calling `StartAsync()` directly throws `IOException` if the port is busy. The dedicated listener is local by default. Manual sending and emulator controls are both off.
+
+- History is held in memory. Save any records you need before shutting down the application.
+- The monitor records messages and terminal IDs by default. Use `RecordMessages = false` to hide them. To hide message content in both the monitor and library logs for one target, set `SuppressMessageContent = true` on that target.
+- **OK** means the most recent completed poll and its result handler succeeded. Check **Last success** and the traffic log to see whether values are still being refreshed.
