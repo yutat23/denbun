@@ -5,18 +5,15 @@ namespace Denbun.Tests.Faults;
 /// </summary>
 public class TimeoutFaultTests
 {
-  private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(300);
+  private static readonly TimeSpan FaultTimeout = TimeSpan.FromMilliseconds(300);
 
-  private static FaultSession Start(Action<ClientOptions>? configure = null) => new(options =>
-  {
-    options.ResponseTimeout = Timeout;
-    configure?.Invoke(options);
-  });
+  // 送信待ちの操作や復旧後の照会には、試験共通の応答期限を使う。
+  private static Request<bool> WithFaultTimeout(Request<bool> request) => request.WithResponseTimeout(FaultTimeout);
 
   [Fact]
   public async Task 故障がなければ_設定_照会_拒否が同じ接続で期待どおりに終わる()
   {
-    await using var session = Start();
+    await using var session = new FaultSession();
 
     var set = await session.SetAsync(10);
     var get = await session.GetAsync();
@@ -43,18 +40,17 @@ public class TimeoutFaultTests
   public async Task 無応答は_実行したかによらず結果が分からないと報告し_送り直さず_照会で確かめられる(
       FaultKind kind, int executed, int value, bool idleFirst, DenbunFailure reason)
   {
-    await using var session = Start(options =>
+    await using var session = new FaultSession(options =>
     {
       if (idleFirst)
       {
         options.ReceiveIdleTimeout = TimeSpan.FromSeconds(1);
-        options.ResponseTimeout = TimeSpan.FromSeconds(5);
       }
     });
     var number = session.Next();
     session.Device.Inject(number, new Fault(kind));
 
-    var outcome = await session.SetAsync(10, number);
+    var outcome = await session.SetAsync(10, number, shape: idleFirst ? null : WithFaultTimeout);
     var check = await session.GetAsync();
 
     Assert.Equal((OutcomeKind.Failed, reason, DeliveryState.PossiblySent), (outcome.Kind, outcome.Reason, outcome.Delivery));
@@ -70,16 +66,17 @@ public class TimeoutFaultTests
   [Fact]
   public async Task 期限内に遅れて届いた応答は_成功し_接続を保つ()
   {
-    await using var session = Start();
+    await using var session = new FaultSession();
     var number = session.Next();
-    session.Device.Inject(number, new Fault(FaultKind.Delay, Timeout / 3));
+    var delay = TimeSpan.FromMilliseconds(100);
+    session.Device.Inject(number, new Fault(FaultKind.Delay, delay));
 
     var outcome = await session.SetAsync(10, number);
     var next = await session.GetAsync();
 
     Assert.Equal(OutcomeKind.Succeeded, outcome.Kind);
     session.AssertFaulted(number, FaultKind.Delay);
-    session.AssertDelayed(number, Timeout / 3);
+    session.AssertDelayed(number, delay);
     session.AssertCounts(number, received: 1, executed: 1);
     Assert.Equal((OutcomeKind.Succeeded, 10), (next.Kind, next.Value));
     session.AssertCounts(next.Number, received: 1, executed: 1);
@@ -93,11 +90,11 @@ public class TimeoutFaultTests
   [InlineData(true)]
   public async Task 期限を過ぎて届いた応答は_並んでいた次の操作の応答にならない(bool failPending)
   {
-    await using var session = Start(options => options.FailPendingOnDisconnect = failPending);
+    await using var session = new FaultSession(options => options.FailPendingOnDisconnect = failPending);
     var late = session.Next();
-    session.Device.Inject(late, new Fault(FaultKind.Delay, Timeout * 2));
+    session.Device.Inject(late, new Fault(FaultKind.Delay, FaultTimeout * 2));
 
-    var first = session.SetAsync(10, late);
+    var first = session.SetAsync(10, late, shape: WithFaultTimeout);
     await Wait.UntilAsync(() => session.Device.Of(DeviceEventKind.Executed, late).Count == 1, "A の実行");
     var second = session.SetAsync(20);
     var a = await first;
@@ -110,7 +107,7 @@ public class TimeoutFaultTests
 
     // 遅れた応答を古い接続に書こうとし、その接続が閉じた後に回数を数える。閉じる前に数えると、古い接続に誤って送られた B を見落とす
     await session.AssertWriteAttemptedAsync(late);
-    session.AssertDelayed(late, Timeout * 2);
+    session.AssertDelayed(late, FaultTimeout * 2);
     await session.AssertReconnectedAsync(late, check.Number);
     session.AssertCounts(late, received: 1, executed: 1);
     session.AssertCounts(check.Number, received: 1, executed: 1);
@@ -132,14 +129,14 @@ public class TimeoutFaultTests
   [Fact]
   public async Task 少しずつ届き続ける応答は_受信のたびに期限を延ばさず_期限切れにする()
   {
-    await using var session = Start();
+    await using var session = new FaultSession();
     var number = session.Next();
 
     // 「OK 1」と CR の 5 バイトを、期限の 1/3 ずつ空けて書く。期限の時点で途中まで届いていて、最後の CR は期限を過ぎてから書く
     Assert.Equal(1, number);
-    session.Device.Inject(number, new Fault(FaultKind.Trickle, Timeout / 3));
+    session.Device.Inject(number, new Fault(FaultKind.Trickle, FaultTimeout / 3));
 
-    var outcome = await session.SetAsync(10, number);
+    var outcome = await session.SetAsync(10, number, shape: WithFaultTimeout);
     Assert.True(session.Device.Of(DeviceEventKind.PartSent, number).Count >= 2, "応答を少しずつ書いていない");
     var check = await session.GetAsync();
 
