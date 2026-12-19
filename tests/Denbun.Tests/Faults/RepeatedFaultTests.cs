@@ -1,0 +1,276 @@
+using System.Globalization;
+using System.Text;
+
+namespace Denbun.Tests.Faults;
+
+/// <summary>
+/// docs/fault-tests.ja.md の「繰り返しの試験」。1 台の模擬機器と 1 つのクライアントを最後まで使い、故障を順に起こす。
+/// 前の故障の影響を受けずに、各故障の結果と復旧が、故障を 1 つずつ試したときと同じになることを確かめる。
+/// </summary>
+public class RepeatedFaultTests
+{
+  /// <summary>
+  /// 決まった順の場面。8-2 と 8-3 で 1 つずつ確かめた故障を、同じクライアントで続けて起こす。
+  /// 最後の場面は、切断の間に次の設定を並べておき、その扱いを <see cref="ClientOptions.FailPendingOnDisconnect"/> で変える。
+  /// </summary>
+  private static readonly Scene[] FixedOrder =
+  [
+    Scene.Normal(10),
+    Scene.Failed(20, FaultKind.SilentBeforeExecute, DenbunFailure.ResponseTimeout, executed: 0),
+    Scene.Failed(30, FaultKind.SilentAfterExecute, DenbunFailure.ResponseTimeout, executed: 1),
+    Scene.Failed(40, FaultKind.DisconnectAfterExecute, DenbunFailure.ConnectionLost, executed: 1),
+    Scene.Failed(50, FaultKind.WrongNumber, DenbunFailure.ProtocolViolation, executed: 1),
+    Scene.Rejected(60, FaultKind.RejectBeforeExecute),
+    Scene.Normal(70),
+    Scene.Failed(80, FaultKind.DisconnectAfterExecute, DenbunFailure.ConnectionLost, executed: 1) with { Queued = 90 },
+  ];
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 同じ接続先で故障を順に起こしても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool failPending)
+  {
+    await using var session = new FaultSession(options =>
+    {
+      options.ResponseTimeout = SceneRunner.Timeout;
+      options.FailPendingOnDisconnect = failPending;
+    });
+
+    await new SceneRunner(session, failPending).RunAsync(FixedOrder);
+  }
+}
+
+/// <summary>次の照会を、故障の場面と同じ接続で送るか、新しい接続で送るか。</summary>
+internal enum NextLink
+{
+  Same,
+  New,
+}
+
+/// <summary>
+/// 繰り返しの試験の 1 場面。値を設定する操作に故障を 1 つ指定し、期待する結果と、模擬機器が実行する回数を決める。
+/// 場面の後には必ず照会し、今の値を確かめる。場面どうしは独立していて、順序を入れ替えられる。
+/// </summary>
+/// <param name="Queued">指定すると、故障を起こす前に、この値を設定する操作を後ろに並べる。切断の故障と組み合わせる。</param>
+internal sealed record Scene(
+    string Name,
+    int Value,
+    FaultKind? Fault,
+    OutcomeKind Kind,
+    DenbunFailure? Reason,
+    DeliveryState? Delivery,
+    int Executed,
+    NextLink Next,
+    int? Queued = null)
+{
+  public static Scene Normal(int value)
+      => new("正常", value, null, OutcomeKind.Succeeded, null, null, 1, NextLink.Same);
+
+  /// <summary>送った後に失敗する故障。結果は分からず、denbun は接続を替える。</summary>
+  public static Scene Failed(int value, FaultKind fault, DenbunFailure reason, int executed)
+      => new(fault.ToString(), value, fault, OutcomeKind.Failed, reason, DeliveryState.PossiblySent, executed, NextLink.New);
+
+  /// <summary>機器が拒否する故障。接続は替えない。</summary>
+  public static Scene Rejected(int value, FaultKind fault)
+      => new(fault.ToString(), value, fault, OutcomeKind.Rejected, null, null, 0, NextLink.Same);
+}
+
+/// <summary>
+/// 場面を順に実行し、場面ごとに結果、回数、接続、今の値を確かめる。今の値の期待値は、模擬機器の今の値ではなく、
+/// 実行の記録(<see cref="DeviceEventKind.Executed"/> の <c>SET</c>)から求める。模擬機器が状態を失う誤りも見つけるため。
+/// 失敗したときは、その場面で記録された模擬機器の出来事とトレースを、例外の文に入れる。
+/// </summary>
+internal sealed class SceneRunner(FaultSession session, bool failPending)
+{
+  /// <summary>通常の応答期限。クライアントの設定に使う。</summary>
+  public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
+
+  /// <summary>無応答を期待する操作だけに使う、短い応答期限。</summary>
+  private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(300);
+
+  /// <summary>場面を順に実行し、最後に全体を確かめる。</summary>
+  public async Task RunAsync(IReadOnlyList<Scene> scenes)
+  {
+    for (var i = 0; i < scenes.Count; i++)
+    {
+      var events = session.Device.Events.Count;
+      var traces = session.Traces.Count;
+      var number = session.Next();
+      try
+      {
+        await RunAsync(scenes[i], number);
+      }
+      catch (Exception ex)
+      {
+        throw new Xunit.Sdk.XunitException(Report($"場面 {i + 1}({scenes[i].Name}、値 {scenes[i].Value})、電文番号 {number}", scenes[i], events, traces, ex));
+      }
+    }
+
+    try
+    {
+      await session.AssertAllRecordedAsync();
+      AssertNotResent();
+    }
+    catch (Exception ex)
+    {
+      throw new Xunit.Sdk.XunitException(Report("全体の確認", null, 0, 0, ex));
+    }
+  }
+
+  private async Task RunAsync(Scene scene, int number)
+  {
+    var hold = scene.Queued is null ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    if (scene.Fault is { } kind)
+    {
+      session.Device.Inject(number, new Fault(kind, Hold: hold?.Task));
+    }
+
+    var first = session.SetAsync(scene.Value, number, shape: scene.Reason == DenbunFailure.ResponseTimeout ? r => r.WithResponseTimeout(Short) : null);
+    Task<Outcome>? queued = null;
+    if (hold is not null)
+    {
+      // 故障を起こす前に、次の設定を後ろに並べる
+      await Wait.UntilAsync(() => session.Device.Of(DeviceEventKind.Faulted, number).Count == 1, $"{number} の受信");
+      queued = session.SetAsync(scene.Queued!.Value);
+      hold.SetResult();
+    }
+
+    var outcome = await first;
+    Assert.Equal((scene.Kind, scene.Reason, scene.Delivery), (outcome.Kind, outcome.Reason, outcome.Delivery));
+
+    var waiting = queued is null ? null : await queued;
+    var check = await session.GetAsync();
+    if (scene.Next == NextLink.New)
+    {
+      await session.AssertReconnectedAsync(number, check.Number);
+    }
+    else
+    {
+      session.AssertSameConnection(number, check.Number);
+    }
+
+    if (waiting is not null)
+    {
+      if (failPending)
+      {
+        Assert.Equal((OutcomeKind.Failed, DenbunFailure.ConnectionLost, DeliveryState.NotSent), (waiting.Kind, waiting.Reason, waiting.Delivery));
+        session.AssertCounts(waiting.Number, received: 0, executed: 0);
+      }
+      else
+      {
+        Assert.Equal(OutcomeKind.Succeeded, waiting.Kind);
+        await session.AssertReconnectedAsync(number, waiting.Number);
+        session.AssertSameConnection(waiting.Number, check.Number);
+        AssertCarried(waiting.Number, $"SET {waiting.Number} {scene.Queued}", $"SET {scene.Queued}");
+      }
+    }
+
+    // 回数と故障の跡は、古い接続が閉じた後に確かめる
+    if (scene.Fault is { } fault)
+    {
+      AssertFaultOccurred(fault, number);
+    }
+
+    AssertCarried(number, $"SET {number} {scene.Value}", scene.Executed == 1 ? $"SET {scene.Value}" : null);
+    AssertCarried(check.Number, $"GET {check.Number}", "GET");
+
+    // 予定した値、実行した値、照会した値を、別々に照合する
+    Assert.Equal((OutcomeKind.Succeeded, ExpectedValue()), (check.Kind, check.Value));
+  }
+
+  /// <summary>
+  /// 2 と 3。模擬機器は <paramref name="number"/> を 1 回だけ、予定どおりの内容で受信し、<paramref name="executed"/> を指定したときだけ
+  /// その内容で実行した。値を取り違えて実行すると、照会の値と実行の記録は一致したままなので、ここで予定と比べる。
+  /// </summary>
+  private void AssertCarried(int number, string received, string? executed)
+  {
+    Assert.Equal([received], session.Device.Of(DeviceEventKind.Received, number).Select(e => e.Text));
+    Assert.Equal(executed is null ? [] : [executed], session.Device.Of(DeviceEventKind.Executed, number).Select(e => e.Text));
+  }
+
+  /// <summary>1. 指定した故障を取り出しただけでなく、その故障の処理を実際に行った。同じ結果になる別の故障と取り違えないため。</summary>
+  private void AssertFaultOccurred(FaultKind kind, int number)
+  {
+    session.AssertFaulted(number, kind);
+    switch (kind)
+    {
+      case FaultKind.SilentBeforeExecute:
+      case FaultKind.SilentAfterExecute:
+        session.AssertNotAnswered(number);
+        break;
+      case FaultKind.DisconnectAfterExecute:
+        session.AssertDropped(number);
+        session.AssertNotAnswered(number);
+        break;
+      case FaultKind.WrongNumber:
+        Assert.Equal([Written($"OK {number + 100}")], Writings(number));
+        break;
+      case FaultKind.RejectBeforeExecute:
+        Assert.Single(session.Device.Of(DeviceEventKind.Rejected, number));
+        Assert.Equal([Written($"NG {number}")], Writings(number));
+        break;
+      default:
+        throw new ArgumentOutOfRangeException(nameof(kind), kind, "確かめ方が決まっていない故障です。");
+    }
+  }
+
+  private IEnumerable<string> Writings(int number) => session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text);
+
+  /// <summary>模擬機器が書く電文のバイト列。</summary>
+  private string Written(string payload) => session.LengthFramed ? LengthFrame.Encode(payload) : payload + "\r";
+
+  /// <summary>2 と 7。どの電文も、受信は 1 回まで。</summary>
+  private void AssertNotResent()
+  {
+    var resent = session.Device.Events
+        .Where(e => e.Kind == DeviceEventKind.Received && e.Number is not null)
+        .GroupBy(e => e.Number)
+        .Where(g => g.Count() > 1)
+        .Select(g => g.Key)
+        .ToList();
+    Assert.True(resent.Count == 0, $"2 回以上受信した電文番号: {string.Join(", ", resent)}");
+  }
+
+  /// <summary>実行の記録から求めた今の値。最後に実行した <c>SET</c> の値で、まだなければ初めの値 0。</summary>
+  private int ExpectedValue()
+  {
+    var last = session.Device.Events.LastOrDefault(e => e.Kind == DeviceEventKind.Executed && e.Text.StartsWith("SET ", StringComparison.Ordinal));
+    return last is null ? 0 : int.Parse(last.Text["SET ".Length..], CultureInfo.InvariantCulture);
+  }
+
+  /// <summary>失敗した場面と、その場面の間(<paramref name="events"/> と <paramref name="traces"/> の件数から後)に記録された模擬機器の出来事とトレース。</summary>
+  private string Report(string where, Scene? scene, int events, int traces, Exception ex)
+  {
+    var report = new StringBuilder();
+    report.AppendLine(CultureInfo.InvariantCulture, $"{where}で失敗しました。FailPendingOnDisconnect={failPending}");
+    if (scene is not null)
+    {
+      report.AppendLine(CultureInfo.InvariantCulture, $"期待: {scene}");
+    }
+
+    // 実行の記録そのものが壊れていても、元の例外と記録は出す
+    try
+    {
+      report.AppendLine(CultureInfo.InvariantCulture, $"実行の記録から求めた今の値: {ExpectedValue()}");
+    }
+    catch (FormatException)
+    {
+      report.AppendLine("実行の記録から今の値を求められません。");
+    }
+
+    report.AppendLine(ex.ToString());
+    report.AppendLine("模擬機器の出来事:");
+    foreach (var e in session.Device.Events.Skip(events))
+    {
+      report.AppendLine(CultureInfo.InvariantCulture, $"  {e.At.TotalMilliseconds,8:0.0} 接続 {e.Connection} {e.Kind} {e.Number} {e.Text}");
+    }
+
+    report.AppendLine("トレース:");
+    foreach (var t in session.Traces.Skip(traces))
+    {
+      report.AppendLine(CultureInfo.InvariantCulture, $"  {t.Kind} 操作 {t.OperationId} {t.Reason} {t.Delivery} {string.Join(" | ", t.Messages)} {t.Frame?.Text}");
+    }
+
+    return report.ToString();
+  }
+}
