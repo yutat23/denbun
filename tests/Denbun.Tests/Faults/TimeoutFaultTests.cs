@@ -37,18 +37,27 @@ public class TimeoutFaultTests
   }
 
   [Theory]
-  [InlineData(FaultKind.SilentBeforeExecute, 0, 0)]
-  [InlineData(FaultKind.SilentAfterExecute, 1, 10)]
-  public async Task 無応答は_実行したかによらず結果が分からないと報告し_送り直さず_照会で確かめられる(FaultKind kind, int executed, int value)
+  [InlineData(FaultKind.SilentBeforeExecute, 0, 0, false, DenbunFailure.ResponseTimeout)]
+  [InlineData(FaultKind.SilentAfterExecute, 1, 10, false, DenbunFailure.ResponseTimeout)]
+  [InlineData(FaultKind.SilentAfterExecute, 1, 10, true, DenbunFailure.ConnectionLost)]
+  public async Task 無応答は_実行したかによらず結果が分からないと報告し_送り直さず_照会で確かめられる(
+      FaultKind kind, int executed, int value, bool idleFirst, DenbunFailure reason)
   {
-    await using var session = Start();
+    await using var session = Start(options =>
+    {
+      if (idleFirst)
+      {
+        options.ReceiveIdleTimeout = TimeSpan.FromSeconds(1);
+        options.ResponseTimeout = TimeSpan.FromSeconds(5);
+      }
+    });
     var number = session.Next();
     session.Device.Inject(number, new Fault(kind));
 
     var outcome = await session.SetAsync(10, number);
     var check = await session.GetAsync();
 
-    Assert.Equal((OutcomeKind.Failed, DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (outcome.Kind, outcome.Reason, outcome.Delivery));
+    Assert.Equal((OutcomeKind.Failed, reason, DeliveryState.PossiblySent), (outcome.Kind, outcome.Reason, outcome.Delivery));
     session.AssertFaulted(number, kind);
     session.AssertNotAnswered(number);
     Assert.Equal((OutcomeKind.Succeeded, value), (check.Kind, check.Value));

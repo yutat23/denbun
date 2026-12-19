@@ -9,7 +9,8 @@
 | 接続を 1 回だけ試して失敗や切断で停止 | `AutoReconnect = false` |
 | 初回に加えて 5 秒間隔で最大 3 回再試行 | `ReconnectStrategy = ReconnectStrategy.Fixed`、`ReconnectInitialDelay = TimeSpan.FromSeconds(5)`、`MaxReconnectAttempts = 3` |
 | 未接続のときに受けた新しい指示を後から実行させない | `FailIfNotConnected = true` |
-| 切断前に受け付け、まだ送信していない指示も破棄 | さらに `FailPendingOnDisconnect = true` |
+| 切断時に送信待ちの指示を破棄 | `FailPendingOnDisconnect = true` |
+| 手動切替だけを今の接続に限定し、照会は復旧まで待たせる | [要求ごとに接続条件を選ぶ](#要求ごとの上書きと-poll) |
 | 接続直後に照会せず、最初の 1 回も登録間隔を待つ | `PollOnConnect = false` |
 | TCP の生存確認を無効化 | JSON で `"TcpKeepAlive": false`、C# で `TcpKeepAlive = null` |
 
@@ -63,7 +64,9 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 `AddFromConfiguration` は `Clients` のキーを名前として使います。各クライアントの中に `Name` を書くとエラーです。単独で読み込む場合は `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:Switcher"))` を使います。サーバーの `Handle` の登録と開始・停止はアプリで行います。[3 階層サンプル](../samples/Denbun.Sample.Terminals/Program.cs)の `ServerLifetime` が一例です。
 
-不明な設定名や読めない値は読み込み時に、必須項目の不足や範囲外の値はインスタンス作成時に検出します。ファイルを編集しても起動中の接続には反映されません。設定を読み直して作成し直します。`client.GetOptions()` と `server.GetOptions()` は作成時に確定した設定の写しを返します。
+設定の読み込み時に、未知の項目や変換できない値を検出します。`Framing` を指定した場合は、`Send` の有無や `MaxFrameBytes` の範囲もこの時点で検証します。ホスト名やポートなど、接続先に必要な値はクライアントの作成時や DI への登録時に検証します。
+
+ファイルを編集しても、起動中の接続には反映されません。設定を読み直してインスタンスを作り直してください。`client.GetOptions()` と `server.GetOptions()` は作成時に確定した設定の写しを返します。
 
 ## ClientOptions
 
@@ -99,7 +102,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 - `Start()` は初回接続を開始してすぐ戻ります。DI の `DenbunBuilder.StartWithHost` は既定で `true`。コードで `false` にすると、クライアントはアプリが `Start()` を呼ぶまで接続しません。どちらもホストの停止時には止まります。
 - 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切れた場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
-- `Fixed` では、安定後の切断でも、操作が待っていても、毎回 `ReconnectInitialDelay` を待ちます。最初の 1 回はどちらの方式でもすぐに試します。
+- `Start()` 直後の初回接続はどちらの方式でもすぐに試します。`Fixed` では、安定した接続が切れた場合も、送信待ちの操作がある場合も、再接続のたびに `ReconnectInitialDelay` だけ待ちます。
 - 上の例では初回の失敗後、最大 3 回、合計最大 4 回接続を試します。接続の試行時間もかかります。初期化に失敗した場合も 1 回に数えます。初期化まで成功したら上限のカウントをリセットし、次の切断後には最大 3 回試します。`AutoReconnect = false` は回数の指定より優先します。
 - 再試行しない場合や上限に達した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。
 
@@ -111,15 +114,26 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | 接続中に受け付け、送信の順番を待っている間に切れた | 残りの待ち時間で次の接続を待つ | `FailPendingOnDisconnect = true` なら `ConnectionLost` / `NotSent` |
 | 送信を開始した後に応答が途絶えた | 届いた可能性があるので自動再送しない | どちらの設定でも変わらない |
 
-再接続は同じ要求を再送しません。応答期限を過ぎた接続は、遅い応答の取り違えを防ぐために必ず閉じます。アプリから機器の状態を照会してから再操作を判断してください。
+送信を開始した要求を自動で送り直すことはありません。応答の期限を過ぎたら、遅れて届いた応答を次の要求の応答と取り違えないように接続を閉じます。機器の状態を照会してから、再操作が必要か判断してください。
 
 ### 要求ごとの上書きと Poll
 
 - コードで `Request.WithQueueTimeout` と `WithResponseTimeout` を指定すると、その要求だけ接続先の期限に優先します。`Until` は応答の終了条件、`Parse` は応答の解釈、`PrecededBy` は直前に送る電文を指定します。同じ接続・同じ方向で応答を待つ要求は 1 件ずつです。
-- 同じクライアントで操作と照会を使い分けるには、操作に `Request.Create("ON").WithConnectionPolicy(ConnectionPolicy.CurrentOnly)` を指定します。未接続なら直ちに `NotConnected`、送信待ちに切れたら `ConnectionLost` になり、どちらも `NotSent` です。照会を期限内で次の接続まで待たせるには `ConnectionPolicy.WaitForConnection` を指定します。指定しなければ `FailIfNotConnected` と `FailPendingOnDisconnect` の設定に従います。
-- 端末 ID の確認などを挟むときは、その前に同じクライアントの `GetSnapshot()` で接続中か確かめ、`ConnectionCount` を控えます。`ConnectionPolicy.ForConnection(number)` はその接続だけに送ります。`CurrentOnly` は要求をクライアントに渡した時点の接続を使うため、確認中の再接続を区別できません。通知を基に操作するなら、その通知の `Frame.ConnectionNumber` を使えます。
+- `Request.WithConnectionPolicy` を指定すると、その要求では `FailIfNotConnected` と `FailPendingOnDisconnect` よりも指定した接続条件を優先します。
+
+| 目的 | 接続条件 | 送信を開始できなかった場合 |
+|---|---|---|
+| 手動切替を受付時の接続に限定する | `ConnectionPolicy.CurrentOnly` | 受付時に未接続なら `NotConnected`。送信待ちの間に切れたら `ConnectionLost` |
+| 状態を確認した接続でだけ操作する | `ConnectionPolicy.ForConnection(number)` | 未接続または番号が異なれば `NotConnected`。送信待ちの間に切れたら `ConnectionLost` |
+| 復旧後も有効な照会を送る | `ConnectionPolicy.WaitForConnection` | 期限内で接続を待つ。期限切れ時に未接続なら `NotConnected`、接続中なら `QueueTimeout` |
+
+いずれも送信前の失敗は `NotSent` です。端末 ID の確認などを挟む場合は、その前に同じクライアントの `GetSnapshot()` で接続中か確かめ、`ConnectionCount` を控えます。受信電文を基に操作する場合は、その `Frame.ConnectionNumber` を使えます。`CurrentOnly` では、確認中に再接続しても新しい接続で受け付けます。
+
 - 応答不要なら `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` または `SendRawAsync(data, policy, token)` を使います。監視画面は送信開始時の接続番号を `ForConnection(number)` で全行に指定します。接続が変わったら残りを送りません。送信開始済みの操作はどの設定でも再送しません。Poll とサーバーの要求はその接続だけで動きます。
-- Poll はコードで名前、要求、間隔、結果処理、任意の失敗処理を登録します。複数登録できます。初回の動作は接続先単位の `PollOnConnect` で選び、以後は前回の処理完了から各間隔を数えます。切断中は実行しません。通常の操作が優先されます。
+
+#### 定期照会（Poll）
+
+- 定期照会には要求、間隔、結果を受け取る処理を指定します。表示名と失敗時の処理は省略できます。複数登録でき、初回の動作は接続先単位の `PollOnConnect` で選びます。以後は前回の処理完了から各間隔を数えます。切断中は実行しません。通常の操作が優先されます。
 - 切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
 - Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。再開時は接続中ならすぐ照会します。登録の戻り値を `Dispose` すると解除します。[コード例](../README.ja.md#定期照会の一覧と個別操作)
 
@@ -131,7 +145,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `Address` | `0.0.0.0` | 待ち受け IP アドレス。既定では全 IPv4 インターフェイス。 |
 | `Port` | `0` | 0 で空きポートを選ぶ。開始後に `server.Port` で確認。 |
 | `Framing` | `null` | 電文の形式。作成時に必須。 |
-| `Classify` | `null` | コードのみ。指定すると `Session.RequestAsync` が使える。省略時は全電文が `Handle` に届く。 |
+| `Classify` | `null` | コードのみ。指定すると `Session.RequestAsync` が使える。対応する要求のない応答は原則切断。省略時は全電文が `Handle` に届く。[分類時の扱い](../README.ja.md#操作端末と制御サーバー) |
 | `RegisterAsync` | `null` | コードのみ。最初の電文で端末を登録する。拒否・同一 ID の重複は新しい接続を閉じる。 |
 | `RegistrationTimeout` | `00:00:10` | 最初の電文待ち、登録処理、返信を含む期限。 |
 | `MaxConnections` | `null` | 同時接続数。省略で無制限。1 以上を指定。登録中も数え、超えた新規接続を閉じる。 |
@@ -171,6 +185,8 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 | `MaxFrameBytes` | `65536` | 1 以上。終端を除いた本文の最大バイト数。 |
 
 バイナリや長さフィールドには C# で `Framing.Custom` を使います。文字コードは既定で ASCII、最大サイズはヘッダーなどを含む電文全体です。`Classify` や `InitializeAsync` もコードで指定します。
+
+**電文形式をコードで決める場合**は、`ClientOptions.FromConfiguration` で接続先を読み、`options.Framing` を設定してから `AddClient` に渡します。`AddFromConfiguration` は登録時に `Framing` を検証するため、設定ファイルで省略すると、後から `ConfigureOptions` で補う前に例外になります。[モニターの設定読み込み](../samples/Denbun.Sample.Monitor/Program.cs)と[登録処理](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs)を参照してください。
 
 ## WebUIOptions
 

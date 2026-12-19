@@ -46,7 +46,9 @@
 | 応答が期限内に遅れて届く | 1 | 成功 | — | そのまま | — |
 | 操作 A の応答が期限を過ぎて届き、次の操作 B が並んでいる | 1 | A は `DenbunException`(`ResponseTimeout`)。B は `FailPendingOnDisconnect` が false なら新しい接続で成功、true なら `ConnectionLost` / `NotSent` | A は `PossiblySent` | 作り直す。遅れた応答は B の応答にならない | 照会すると値が変わっている |
 | 応答が少しずつ届き続け、最後のバイトは期限を過ぎてから届く | 1 | `DenbunException`(`ResponseTimeout`)。受信のたびに期限を延ばさない | `PossiblySent` | 作り直す | — |
-| `ReceiveIdleTimeout` が応答の期限より先に来る | 1 | `DenbunException`(`ConnectionLost`) | `PossiblySent` | 作り直す | — |
+| 実行後に応答せず、`ReceiveIdleTimeout` が応答の期限より先に来る | 1 | `DenbunException`(`ConnectionLost`) | `PossiblySent` | 作り直す | 照会すると値が変わっている |
+
+[無応答の試験](../tests/Denbun.Tests/Faults/TimeoutFaultTests.cs)では、模擬機器の受信回数と実行回数を調べ、再接続後の照会で状態を確かめる。`PossiblySent` だけでは実行回数は分からない。
 
 ### 期限の境界
 

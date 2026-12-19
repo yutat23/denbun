@@ -70,6 +70,7 @@ public sealed class ClientOptions
   /// <summary>
   /// 未接続のときに新しく受けた送信と要求を、接続を待たず NotConnected / NotSent で失敗させる。
   /// 初期化中も未接続。接続中に受け付けた操作の扱いは <see cref="FailPendingOnDisconnect"/> で指定する。
+  /// 要求に <see cref="ConnectionPolicy"/> を明示した場合は、その指定を優先する。
   /// </summary>
   public bool FailIfNotConnected { get; set; }
 
@@ -101,14 +102,16 @@ public sealed class ClientOptions
   /// 通常の操作はこの処理が終わるのを待つので、期限が切れるまで進まない。送受信には <see cref="InitializationSession"/> を使う。
   /// </para>
   /// <para>
-  /// 例外を投げるか、<see cref="InitializationTimeout"/> を過ぎると、接続を作り直す。続けて失敗すると、待ち時間を延ばしていく。
+  /// 例外や <see cref="InitializationTimeout"/> の期限切れで接続を閉じる。再試行する場合、
+  /// 既定では失敗が続くと上限まで間隔を延ばし、固定間隔では毎回 <see cref="ReconnectInitialDelay"/> を待つ。
   /// 誤った認証情報を送り続けて機器に締め出されないよう、操作が待っていても、この待ち時間は短縮しない。
   /// </para>
   /// <para>
   /// ここでの送受信の内容は、ログ、トレース、監視画面のどこにも残らない。失敗の記録には、何番目の処理で止まったかと例外の型だけを残す。
   /// メッセージまで残すのは <see cref="DeviceException"/> だけ。
-  /// 登録成功の直後から通常の要求や通知が届く場合は、最後の応答を確認して
-  /// <see cref="InitializationSession.CompleteHandshake"/> を呼ぶと、未読分から通常どおり処理し記録する。
+  /// ログインや登録の完了と同時に通常の要求や通知が届く場合は、最後の応答を確認してから
+  /// <see cref="InitializationSession.CompleteHandshake"/> を呼ぶ。初期化が成功すると、未読分から通常どおり処理し記録する。
+  /// 未読部分に認証情報が残らない場合だけ使うこと。
   /// </para>
   /// </remarks>
   public Func<InitializationSession, CancellationToken, Task>? InitializeAsync { get; set; }
@@ -127,7 +130,8 @@ public sealed class ClientOptions
   /// </para>
   /// <para>
   /// この時間が過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
-  /// まだ送っていない操作は、<see cref="QueueTimeout"/> まで次の接続を待つ(<see cref="FailPendingOnDisconnect"/> が true なら、<see cref="DeliveryState.NotSent"/> で失敗する)。
+  /// 送信待ちの操作は既定では <see cref="QueueTimeout"/> まで次の接続を待つ。
+  /// 要求の接続条件や <see cref="FailPendingOnDisconnect"/> で持ち越さない場合は <see cref="DeliveryState.NotSent"/> で失敗する。
   /// </para>
   /// <para>こちらから照会できる機器では、<c>DenbunClient.Poll</c> を使う。応答が届かなければ、それで接続を作り直す。</para>
   /// </remarks>
@@ -150,6 +154,7 @@ public sealed class ClientOptions
   /// <para>
   /// true にすると、切断した時点で送信を待っていた操作は、<see cref="DenbunFailure.ConnectionLost"/>、<see cref="DeliveryState.NotSent"/> で失敗する。
   /// つながり直した後に、古い指示で機器が動くと困る場合に使う(カメラの移動など)。
+  /// 要求に <see cref="ConnectionPolicy"/> を明示した場合は、その指定を優先する。
   /// </para>
   /// <para>
   /// 切断後や初回接続前に新しく受け付ける操作の扱いは <see cref="FailIfNotConnected"/> で設定する。

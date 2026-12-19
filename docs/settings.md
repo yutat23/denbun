@@ -9,7 +9,8 @@
 | Try connecting once and stop on failure or disconnection | `AutoReconnect = false` |
 | Retry up to three times, five seconds apart | `ReconnectStrategy = ReconnectStrategy.Fixed`, `ReconnectInitialDelay = TimeSpan.FromSeconds(5)`, `MaxReconnectAttempts = 3` |
 | Reject new commands while offline | `FailIfNotConnected = true` |
-| Also discard commands queued before a disconnect | Add `FailPendingOnDisconnect = true` |
+| Discard commands queued at disconnect | `FailPendingOnDisconnect = true` |
+| Restrict manual switches to the current connection but let queries wait for recovery | [Choose a policy per request](#per-request-overrides-and-polling) |
 | Wait one interval before polling after each connection | `PollOnConnect = false` |
 | Disable TCP probes | `"TcpKeepAlive": false` in JSON, `TcpKeepAlive = null` in C# |
 
@@ -63,7 +64,9 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 `AddFromConfiguration` uses each key under `Clients` as the name. A `Name` inside a client section is an error. To load just one client, use `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:Switcher"))`. The application registers a handler and starts and stops the server. See `ServerLifetime` in the [three-tier sample](../samples/Denbun.Sample.Terminals/Program.cs).
 
-Unknown option names and unreadable values fail at load time. Required fields and ranges are checked at construction. To apply file changes, reload the options and create a new instance. `client.GetOptions()` and `server.GetOptions()` return copies of the settings captured at construction.
+Reading the configuration checks unknown keys and unreadable values. When a `Framing` section is supplied, this step also checks for a missing `Send` and validates the range of `MaxFrameBytes`. Creating a client or registering it with DI validates the endpoint, including its host and port.
+
+To apply file changes, reload the options and create a new instance. `client.GetOptions()` and `server.GetOptions()` return copies of the settings captured at construction.
 
 ## ClientOptions
 
@@ -99,7 +102,7 @@ Unknown option names and unreadable values fail at load time. Required fields an
 
 - `Start()` begins connecting and returns immediately. With DI, `DenbunBuilder.StartWithHost` defaults to `true`. Set it to `false` in code to call `Start()` yourself. In both cases the host stops the clients on shutdown.
 - The default delay after consecutive failures is 1, 2, 4, 8, 16, then 30 seconds. A stable connection can reconnect immediately after a disconnect. Pending operations shorten a backoff to the initial delay, except after initialization failures. See the [detailed rules in Japanese](design.md#失敗時の契約).
-- `Fixed` always waits `ReconnectInitialDelay` between attempts, even after a stable connection or when operations are queued. Both strategies try the first connection immediately.
+- Both strategies try the initial connection immediately after `Start()`. With `Fixed`, every reconnect waits `ReconnectInitialDelay`, even after a stable connection or when operations are queued.
 - The example allows three retries after the first attempt, up to four attempts in total. Each attempt takes additional time. Initialization failure counts as an unsuccessful attempt. Successful initialization resets the retry count, so the next disconnect allows three retries again. `AutoReconnect = false` takes precedence over the limit.
 - When retries are disabled or exhausted, the client enters `Stopped`. Pending `WaitForConnectionAsync` calls and remaining queued operations fail with `Stopped` / `NotSent`. Check `GetSnapshot().LastError` and call `Start()` again on the same client when ready. Registered polls resume. Sending while stopped does not start the client.
 
@@ -116,9 +119,20 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 ### Per-request overrides and polling
 
 - In code, `Request.WithQueueTimeout` and `WithResponseTimeout` override the defaults for one request. `Until` defines when a response is complete, `Parse` interprets it and `PrecededBy` adds earlier messages. Only one request per direction on a connection can await a response at a time.
-- Use `Request.Create("ON").WithConnectionPolicy(ConnectionPolicy.CurrentOnly)` for controls. They fail immediately with `NotConnected` when offline or `ConnectionLost` if disconnected while queued, both with `NotSent`. Use `ConnectionPolicy.WaitForConnection` for queries that can wait for a connection within their deadline. Omitting the policy keeps `FailIfNotConnected` and `FailPendingOnDisconnect` in effect.
-- If you need to check a terminal ID or wait for a lock first, take a snapshot of the target client before that step. Check that it is connected and pass its `ConnectionCount` to `ConnectionPolicy.ForConnection(number)`. `CurrentOnly` uses the connection at submission time, which may already have changed. For a command triggered by a notification from the same client, use the notification's `Frame.ConnectionNumber`.
+- `Request.WithConnectionPolicy` overrides both `FailIfNotConnected` and `FailPendingOnDisconnect` for that request.
+
+| Goal | Connection policy | Failure before sending |
+|---|---|---|
+| Limit a manual switch to the connection at submission | `ConnectionPolicy.CurrentOnly` | `NotConnected` if offline at submission. `ConnectionLost` if disconnected while queued. |
+| Use the connection on which you checked the state | `ConnectionPolicy.ForConnection(number)` | `NotConnected` if offline or the number differs. `ConnectionLost` if disconnected while queued. |
+| Let a query wait for recovery | `ConnectionPolicy.WaitForConnection` | Wait up to the queue deadline. On expiry, `NotConnected` if offline or `QueueTimeout` if connected. |
+
+These failures all have delivery state `NotSent`. Before checking a terminal ID or waiting for a lock, call `GetSnapshot()` on the same client, check that it is connected and save its `ConnectionCount`. For an operation based on a received frame, use its `Frame.ConnectionNumber`. With `CurrentOnly`, a reconnection during the check would allow submission on the new connection.
+
 - For one-way sends use `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` or `SendRawAsync(data, policy, token)`. The monitoring page pins every line to the original connection with `ForConnection(number)` and stops if it changes. No policy resends an operation once started. Polls and server requests always stay on their original connection.
+
+#### Polling
+
 - Register polls in code with an optional name, a request, an interval, a result handler and an optional error handler. Multiple registrations are supported. `PollOnConnect` controls the first run for all polls on a client. Each subsequent interval runs from the previous completion. Polls pause while offline and ordinary operations take priority.
 - A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
 - A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. A resumed poll runs immediately when connected. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
@@ -131,7 +145,7 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 | `Address` | `0.0.0.0` | Listen address. Defaults to all IPv4 interfaces. |
 | `Port` | `0` | 0 selects a free port. Read `server.Port` after startup. |
 | `Framing` | `null` | Required framing at construction. |
-| `Classify` | `null` | Code only. Enables `Session.RequestAsync`. Otherwise all frames go to `Handle`. |
+| `Classify` | `null` | Code only. Enables `Session.RequestAsync`. An unmatched response normally closes the connection. Without classification, all frames go to `Handle`. [Server dispatch](../README.md#operator-terminals-and-control-server) |
 | `RegisterAsync` | `null` | Code only. Register a terminal from its first frame. Refusal or duplicate ID closes the new session. |
 | `RegistrationTimeout` | `00:00:10` | Covers the first frame, registration and reply. |
 | `MaxConnections` | `null` | Concurrent connections including registrations. Omit for unlimited, otherwise at least 1. Excess new sessions are closed. |
@@ -171,6 +185,8 @@ TCP KeepAlive lets the OS check an idle connection. Use `Poll` to check whether 
 | `MaxFrameBytes` | `65536` | Maximum payload bytes excluding the terminator, at least 1. |
 
 For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults to ASCII and counts the entire frame including headers. Supply `Classify` and `InitializeAsync` in code as well.
+
+**To define framing in code**, load the endpoint with `ClientOptions.FromConfiguration`, set `options.Framing`, then call `AddClient`. `AddFromConfiguration` validates `Framing` during registration. Omitting it in the file causes registration to fail before `ConfigureOptions` can run. See how the monitor sample [loads settings](../samples/Denbun.Sample.Monitor/Program.cs) and [registers the device](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs).
 
 ## WebUIOptions
 

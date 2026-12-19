@@ -6,7 +6,11 @@ public enum DenbunFailure
   /// <summary>開始していない、または停止した。</summary>
   Stopped,
 
-  /// <summary>期限内に接続できなかったか、<see cref="ClientOptions.FailIfNotConnected"/> により未接続時の送信を断った。</summary>
+  /// <summary>
+  /// 送信待ちの期限までに接続できなかったか、受付時に必要な接続がなかった。
+  /// <see cref="ClientOptions.FailIfNotConnected"/> や <see cref="ConnectionPolicy.CurrentOnly"/> による未接続時の拒否、
+  /// <see cref="ConnectionPolicy.ForConnection"/> で指定した番号と現在の接続番号が異なる場合も含む。
+  /// </summary>
   NotConnected,
 
   /// <summary>接続していたが、期限内に送信を始められなかった。先に並んだ操作、送信の間隔、機器の要求への返信などを待っていた。</summary>
@@ -18,7 +22,10 @@ public enum DenbunFailure
   /// <summary>期限内に応答がそろわなかった。接続を閉じる。</summary>
   ResponseTimeout,
 
-  /// <summary>送信を待っている間、または操作の途中で接続が切れた。送信を待っている間の切断でこの失敗になるのは、<see cref="ClientOptions.FailPendingOnDisconnect"/> が true の場合。</summary>
+  /// <summary>
+  /// 操作の途中で接続が切れた。または、次の接続に持ち越せない操作が送信を待っている間に切れた。
+  /// 持ち越すかどうかは要求の接続条件、指定がなければ <see cref="ClientOptions.FailPendingOnDisconnect"/> で決まる。
+  /// </summary>
   ConnectionLost,
 
   /// <summary>受信データを正しく解釈できなかった。接続を閉じる。</summary>
