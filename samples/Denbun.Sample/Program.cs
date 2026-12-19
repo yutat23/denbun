@@ -35,14 +35,14 @@ finally
 static async Task RunAsync(Switcher switcher, SwitcherStub stub)
 {
   Console.WriteLine("--- 1. 切り替えて、状態を確かめる");
-  await switcher.SwitchAsync(output: 1, input: 9);
+  await switcher.SwitchAsync(output: 1, input: 7);
   var routing = await switcher.GetRoutingAsync();
   Console.WriteLine($"切替後: {string.Join(", ", routing)}");
 
   Console.WriteLine("--- 2. 機器が拒否する。接続はそのまま使える");
   try
   {
-    await switcher.SwitchAsync(output: 99, input: 1);
+    await switcher.SwitchAsync(output: 1, input: 9);
   }
   catch (DeviceException ex)
   {

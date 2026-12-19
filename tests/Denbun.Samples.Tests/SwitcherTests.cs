@@ -18,12 +18,13 @@ public sealed class SwitcherTests
       using var client = Started(stub.Port);
       var switcher = new Switcher(client);
 
-      await switcher.SwitchAsync(output: 1, input: 9);
-      Assert.Equal(new[] { 9, 2, 3, 4 }, await switcher.GetRoutingAsync());
+      await switcher.SwitchAsync(output: 1, input: 7);
+      Assert.Equal(new[] { 7, 2, 3, 4 }, await switcher.GetRoutingAsync());
 
+      await Assert.ThrowsAsync<DeviceException>(() => switcher.SwitchAsync(output: 1, input: 9));
       await Assert.ThrowsAsync<DeviceException>(() => switcher.SwitchAsync(output: 99, input: 1));
       await Assert.ThrowsAsync<DeviceException>(() => switcher.SwitchAsync(output: 1, input: 0));
-      Assert.Equal(new[] { 9, 2, 3, 4 }, await switcher.GetRoutingAsync());
+      Assert.Equal(new[] { 7, 2, 3, 4 }, await switcher.GetRoutingAsync());
     }
     finally
     {

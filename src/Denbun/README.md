@@ -6,7 +6,7 @@ Exchange framed TCP messages with a device or another application. Use one `Denb
 
 ## Query a device
 
-Replace the example address, port, encoding and terminators with those from the device manual. This example sends `P` followed by CR and expects `1;2;3#`.
+Replace the example address, port, encoding and terminators with those from the device manual. This example sends `P` followed by CR and expects `1;2;3;4#`.
 
 ```csharp
 using System.Text;
@@ -22,7 +22,7 @@ await using var client = new DenbunClient(new ClientOptions
 client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
 
 Frame frame = await client.RequestAsync("P");
-Console.WriteLine(frame.Text);       // "1;2;3" (without the terminator)
+Console.WriteLine(frame.Text);       // "1;2;3;4" (without the terminator)
 Console.WriteLine(frame.Terminator); // "#"
 ```
 

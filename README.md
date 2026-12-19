@@ -6,7 +6,7 @@ A .NET library for exchanging short messages over persistent TCP connections bet
 
 ## What it is for
 
-It is made for devices such as video switchers, power controllers and measuring instruments, where you send `P` + CR and get back something like `1;2;3#`.
+It is made for devices such as video switchers, power controllers and measuring instruments, where you send `P` + CR and get back something like `1;2;3;4#`.
 It takes care of terminators, matching responses to requests, reconnection and timeouts.
 
 - You can run `DenbunClient` on an operator terminal and `DenbunServer` on a control server. You can also write a stub that responds in place of a device.
@@ -67,7 +67,7 @@ For an existing application, add the absolute path of `artifacts/packages` as a 
 
 ### Connecting and querying
 
-Replace `Program.cs` in `FirstDevice` with this code, set the address, port and terminators for your device, then run `dotnet run`. A reply of `1;2;3#` to `P` prints the body and terminator on separate lines.
+Replace `Program.cs` in `FirstDevice` with this code, set the address, port and terminators for your device, then run `dotnet run`. A reply of `1;2;3;4#` to `P` prints the body and terminator on separate lines.
 
 ```csharp
 using System.Text;
@@ -83,7 +83,7 @@ await using var client = new DenbunClient(new ClientOptions
 client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
 
 Frame frame = await client.RequestAsync("P");
-Console.WriteLine(frame.Text);       // "1;2;3" (without the terminator)
+Console.WriteLine(frame.Text);       // "1;2;3;4" (without the terminator)
 Console.WriteLine(frame.Terminator); // "#"
 ```
 
@@ -91,6 +91,14 @@ Create one client per device and reuse it. The connection stays open; it is not 
 All members can be called from multiple threads at once. Requests are sent one at a time, in order.
 In the examples below, `client` is the client created here.
 `192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Trying it out](#trying-it-out).
+
+To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.md) as your device, open another terminal at the repository root and run the following command.
+
+```bash
+dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
+```
+
+Set `Host` and `Port` to the device address and port printed at startup. The web page uses a separate port. Initially `P` returns `1;2;3;4#`. The switcher accepts inputs 1 through 8, so `X1=7` returns `#` and `X1=9` returns `!` (rejected).
 
 ### Defining requests
 
@@ -161,7 +169,7 @@ sealed class Switcher(DenbunClient client)
 ```csharp
 // Program.cs. client is the one created in the first example
 var switcher = new Switcher(client);
-await switcher.SwitchAsync(output: 1, input: 9); // Checks the response to the switch
+await switcher.SwitchAsync(output: 1, input: 7); // Checks the response to the switch
 int[] routing = await switcher.GetRoutingAsync(); // Queries the state after switching
 ```
 
@@ -170,6 +178,8 @@ A request completes on its first response by default. If the device responds to 
 On success, `SwitchAsync` returns the `Sequence` of the switch response in receive order. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also validates the number of outputs and input numbers in query responses.
 A guide to writing device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
 
+On a single connection, a duplicate `#` for an earlier switch can look like the reply to the next switch. `Sequence` records receive order. If the device echoes a request ID, check it inside `Parse`. If the final state matters, verify it with a query, for example by checking `routing[0] == 7` above.
+
 ### When something fails
 
 To handle failures, wrap the earlier `SwitchAsync` call like this.
@@ -177,7 +187,7 @@ To handle failures, wrap the earlier `SwitchAsync` call like this.
 ```csharp
 try
 {
-    await switcher.SwitchAsync(output: 1, input: 9);
+    await switcher.SwitchAsync(output: 1, input: 7);
 }
 catch (DeviceException ex)
 {
@@ -270,8 +280,8 @@ Choose according to how the device behaves.
 | Device behavior | How to write it |
 |---|---|
 | Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
-| Never responds | `SendAsync("X1=9")`. Completes when the write finishes |
-| Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=9")`. Check the result with the query response |
+| Never responds | `SendAsync("X1=7")`. Completes when the write finishes |
+| Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=7")`. Check the result with the query response |
 | Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
 
 ```csharp
@@ -286,7 +296,7 @@ static readonly Request<int[]> GetRouting = Request
 
 `response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
 
-You can also send several messages first: `PrecededBy("X1=9", "X2=5")`. No other request gets in between.
+You can also send several messages first: `PrecededBy("X1=7", "X2=5")`. No other request gets in between.
 If you pass a message that is always answered to `PrecededBy`, that answer completes the request and the real response is left over.
 
 Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
@@ -336,7 +346,7 @@ client.ResumePoll(poll.Id);
 ```
 
 - The DI overload also accepts a display name as the first argument. Unnamed polls appear as `Poll #1`, for example. Names may repeat. Each `Id` is unique within the client. Disposing the registration removes it from the list. Operations on that ID then return `false`.
-- Pausing allows a queued or active query to finish. Resuming queries immediately if connected. Changing the interval while waiting counts the new interval from completion of the previous run.
+- Pausing allows a queued or active query to finish. When connected, resuming starts the next query as soon as any active query and its result handler finish, skipping the usual interval. Changing the interval while waiting counts the new interval from completion of the previous run.
 - `SuccessCount` and `LastSuccessAt` update after the result handler succeeds. A failure increments `FailureCount` and `ConsecutiveFailures`. The next success resets only the consecutive count. Statistics survive pauses and reconnects.
 - `LastFailureAt` and `LastFailure` identify the most recent failure. `Request` covers communication and parsing errors, `Rejected` indicates a device rejection, and `ResultHandler` indicates an exception in the result handler. For communication errors, see `LastFailureReason`.
 
@@ -492,21 +502,29 @@ When a terminal requests a change with `client.RequestAsync`, the control server
 Here is a stub that answers queries in place of a device.
 
 ```csharp
+using System.Text;
+using Denbun;
+
 await using var server = new DenbunServer(new ServerOptions
 {
+    Address = System.Net.IPAddress.Loopback,
     Port = 5000,
     Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
 });
 server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
 {
-    "P" => Reply.Text("1;2;3"),
+    "P" => Reply.Text("1;2;3;4"),
     "Q" => Reply.None,            // No response
     _ => Reply.Text("", "!"),     // Reply with a different terminator
 }));
 await server.StartAsync();
+Console.WriteLine($"127.0.0.1:{server.Port}");
+Console.ReadLine();
 ```
 
-`Reply.Text` adds the terminator. To return a string that already includes it, such as `"1;2;3#"`, or a broken response without one, use `Reply.Raw`.
+The local stub listens until you press Enter. Use `Reply.None` for no reply and `Reply.Text("")` for a terminator alone. `Reply.Raw("")` rejects an empty string.
+
+`Reply.Text` adds the terminator. To return a string that already includes it, such as `"1;2;3;4#"`, or a broken response without one, use `Reply.Raw`.
 
 To return several lines, send all but the last with `session.SendAsync`.
 
@@ -577,6 +595,7 @@ foreach (var failure in result.Failures)
 - Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction.
 - An unmatched response closes the server connection with `ProtocolViolation`. The server discards an extra partial response if it knows the frame began during a previous operation. A response timeout also closes the connection. Queued requests never carry over to another connection.
 - `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
+- `session.RequestAsync` checks `ConnectionPolicy.ForConnection(number)` against `Session.Id` on the same server. A mismatch returns `NotConnected` / `NotSent`. This protects a request for an earlier connection when you look up a terminal by ID again.
 - `ServerOptions.MaxQueuedSends` limits one-way sends waiting per session (default 1,000). Overflow returns `QueueFull` / `NotSent` for the affected session. Broadcasts list it in `result.Failures`. Read `session.QueuedSends` for the current depth.
 
 #### Terminals, control server and video switcher
@@ -712,8 +731,11 @@ using var host = builder.Build();
 await host.StartAsync(); // Clients start here as well
 try
 {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher");
+    await client.WaitForConnectionAsync(timeout.Token);
     var switcher = host.Services.GetRequiredService<Switcher>();
-    await switcher.SwitchAsync(output: 1, input: 9);
+    await switcher.SwitchAsync(output: 1, input: 7);
 }
 finally
 {

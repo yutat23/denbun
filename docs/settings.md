@@ -24,7 +24,7 @@ Replace the host and port in this `appsettings.json` example with those of your 
 {
   "Denbun": {
     "Clients": {
-      "Switcher": {
+      "switcher": {
         "Host": "192.0.2.10",
         "Port": 5000,
         "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
@@ -62,7 +62,7 @@ builder.Services.AddSingleton(_ => new DenbunServer(
 builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 ```
 
-`AddFromConfiguration` uses each key under `Clients` as the name. A `Name` inside a client section is an error. To load just one client, use `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:Switcher"))`. The application registers a handler and starts and stops the server. See `ServerLifetime` in the [three-tier sample](../samples/Denbun.Sample.Terminals/Program.cs).
+`AddFromConfiguration` uses each key under `Clients` as the name. A `Name` inside a client section is an error. To load just one client, use `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:switcher"))`. The application registers a handler and starts and stops the server. See `ServerLifetime` in the [three-tier sample](../samples/Denbun.Sample.Terminals/Program.cs).
 
 Reading the configuration checks unknown keys and unreadable values. When a `Framing` section is supplied, this step also checks for a missing `Send` and validates the range of `MaxFrameBytes`. Creating a client or registering it with DI validates the endpoint, including its host and port.
 
@@ -104,7 +104,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 - The default delay after consecutive failures is 1, 2, 4, 8, 16, then 30 seconds. A stable connection can reconnect immediately after a disconnect. Pending operations shorten a backoff to the initial delay, except after initialization failures. See the [detailed rules in Japanese](design.md#失敗時の契約).
 - Both strategies try the initial connection immediately after `Start()`. With `Fixed`, every reconnect waits `ReconnectInitialDelay`, even after a stable connection or when operations are queued.
 - The example allows three retries after the first attempt, up to four attempts in total. Each attempt takes additional time. Initialization failure counts as an unsuccessful attempt. Successful initialization resets the retry count, so the next disconnect allows three retries again. `AutoReconnect = false` takes precedence over the limit.
-- When retries are disabled or exhausted, the client enters `Stopped`. Pending `WaitForConnectionAsync` calls and remaining queued operations fail with `Stopped` / `NotSent`. Check `GetSnapshot().LastError` and call `Start()` again on the same client when ready. Registered polls resume. Sending while stopped does not start the client.
+- When retries are disabled or exhausted, the client enters `Stopped`. Pending `WaitForConnectionAsync` calls and remaining queued operations fail with `Stopped` / `NotSent`. Check `GetSnapshot().LastError` and call `Start()` again on the same client when ready. Registered polls resume. Sending while stopped does not start the client. `GetSnapshot().StoppedByReconnectPolicy` is true after this automatic stop and clears on restart.
 
 ### When does a request enter the queue?
 

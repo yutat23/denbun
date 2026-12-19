@@ -24,7 +24,7 @@
 {
   "Denbun": {
     "Clients": {
-      "Switcher": {
+      "switcher": {
         "Host": "192.0.2.10",
         "Port": 5000,
         "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
@@ -62,7 +62,7 @@ builder.Services.AddSingleton(_ => new DenbunServer(
 builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 ```
 
-`AddFromConfiguration` は `Clients` のキーを名前として使います。各クライアントの中に `Name` を書くとエラーです。単独で読み込む場合は `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:Switcher"))` を使います。サーバーの `Handle` の登録と開始・停止はアプリで行います。[3 階層サンプル](../samples/Denbun.Sample.Terminals/Program.cs)の `ServerLifetime` が一例です。
+`AddFromConfiguration` は `Clients` のキーを名前として使います。各クライアントの中に `Name` を書くとエラーです。単独で読み込む場合は `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:switcher"))` を使います。サーバーの `Handle` の登録と開始・停止はアプリで行います。[3 階層サンプル](../samples/Denbun.Sample.Terminals/Program.cs)の `ServerLifetime` が一例です。
 
 設定の読み込み時に、未知の項目や変換できない値を検出します。`Framing` を指定した場合は、`Send` の有無や `MaxFrameBytes` の範囲もこの時点で検証します。ホスト名やポートなど、接続先に必要な値はクライアントの作成時や DI への登録時に検証します。
 
@@ -104,7 +104,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 - 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切れた場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
 - `Start()` 直後の初回接続はどちらの方式でもすぐに試します。`Fixed` では、安定した接続が切れた場合も、送信待ちの操作がある場合も、再接続のたびに `ReconnectInitialDelay` だけ待ちます。
 - 上の例では初回の失敗後、最大 3 回、合計最大 4 回接続を試します。接続の試行時間もかかります。初期化に失敗した場合も 1 回に数えます。初期化まで成功したら上限のカウントをリセットし、次の切断後には最大 3 回試します。`AutoReconnect = false` は回数の指定より優先します。
-- 再試行しない場合や上限に達した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。
+- 再試行しない場合や上限に達した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。 `GetSnapshot().StoppedByReconnectPolicy` は、この設定で自動停止したときに `true` になり、再開時に解除されます。
 
 ### 指示をいつ受け付けるか
 

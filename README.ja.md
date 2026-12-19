@@ -6,7 +6,7 @@
 
 ## 向いている用途
 
-映像切替器、電源制御器、計測器など、`P` + CR を送ると `1;2;3#` が返るような機器に向いています。
+映像切替器、電源制御器、計測器など、`P` + CR を送ると `1;2;3;4#` が返るような機器に向いています。
 送信時に終端を付け、受信時に終端で電文を区切ります。要求と応答の対応付け、再接続、タイムアウトの管理も行います。
 
 - 操作端末に `DenbunClient`、制御サーバーに `DenbunServer` を使えます。機器の代わりに応答するスタブも書けます。
@@ -65,7 +65,7 @@ dotnet add package Denbun --version 0.2.0
 
 ### つないで照会する
 
-`FirstDevice` の `Program.cs` を次のコードに置き換え、機器の IP アドレス、ポート、終端を指定して `dotnet run` を実行します。`P` に対して `1;2;3#` が返る機器なら、本文と終端が別々の行に表示されます。
+`FirstDevice` の `Program.cs` を次のコードに置き換え、機器の IP アドレス、ポート、終端を指定して `dotnet run` を実行します。`P` に対して `1;2;3;4#` が返る機器なら、本文と終端が別々の行に表示されます。
 
 ```csharp
 using System.Text;
@@ -81,7 +81,7 @@ await using var client = new DenbunClient(new ClientOptions
 client.Start(); // 接続を始め、切れてもつなぎ直し続ける。接続の完了は待たない
 
 Frame frame = await client.RequestAsync("P");
-Console.WriteLine(frame.Text);       // "1;2;3"(終端は含まない)
+Console.WriteLine(frame.Text);       // "1;2;3;4"(終端は含まない)
 Console.WriteLine(frame.Terminator); // "#"
 ```
 
@@ -89,6 +89,14 @@ Console.WriteLine(frame.Terminator); // "#"
 すべてのメンバーは複数のスレッドから同時に呼べます。要求は 1 件ずつ順に送られます。
 以下の例の `client` は、ここで作ったクライアントです。
 `192.0.2.10:5000` は例の接続先です。機器が手元にない場合は、[動かしてみる](#動かしてみる)のサンプルで試せます。
+
+実機の代わりに[付属のエミュレータ](./samples/Denbun.Sample.Emulator/README.md)を使うには、別のコンソールでリポジトリのルートから次を実行します。
+
+```bash
+dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
+```
+
+起動時に表示された機器のアドレスとポートを `Host` と `Port` に設定します。画面用のポートとは別です。初期状態で `P` の応答は `1;2;3;4#` です。入力は 1～8 なので、`X1=7` は成功して `#`、`X1=9` は拒否されて `!` が返ります。
 
 ### 要求を定義する
 
@@ -159,7 +167,7 @@ sealed class Switcher(DenbunClient client)
 ```csharp
 // Program.cs。client は最初の例で作ったもの
 var switcher = new Switcher(client);
-await switcher.SwitchAsync(output: 1, input: 9); // 切替の応答を確かめる
+await switcher.SwitchAsync(output: 1, input: 7); // 切替の応答を確かめる
 int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会する
 ```
 
@@ -168,6 +176,8 @@ int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会
 `SwitchAsync` が正常に完了すると、切替の応答を受信した順序を表す `Sequence` が返ります。[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) では、状態照会時に出力の数や入力番号も検査します。
 バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで含めた書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)で順に説明しています。
 
+同じ接続で機器が前の操作の `#` を重複して返すと、次の切替への応答と区別できません。`Sequence` は受信順を表すため、機器の要求番号との照合には使えません。機器が要求番号を返す場合は `Parse` で照合します。最終状態が重要な場合は、上の例なら `routing[0] == 7` まで確認します。
+
 ### 失敗したとき
 
 失敗に備えるには、先ほどの `SwitchAsync` の呼び出しを次のように囲みます。
@@ -175,7 +185,7 @@ int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会
 ```csharp
 try
 {
-    await switcher.SwitchAsync(output: 1, input: 9);
+    await switcher.SwitchAsync(output: 1, input: 7);
 }
 catch (DeviceException ex)
 {
@@ -270,8 +280,8 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 | 機器の動き | 書き方 |
 |---|---|
 | 必ず応答する | `RequestAsync`。`PrecededBy` や `SendAsync` は使わない |
-| 何があっても応答しない | `SendAsync("X1=9")`。書き込みが終わると完了する |
-| 応答しないが、状態を照会できる | `GetRouting.PrecededBy("X1=9")`。照会の応答で結果を確かめる |
+| 何があっても応答しない | `SendAsync("X1=7")`。書き込みが終わると完了する |
+| 応答しないが、状態を照会できる | `GetRouting.PrecededBy("X1=7")`。照会の応答で結果を確かめる |
 | 異常のときだけ応答する | `PrecededBy` に `Until` を加え、照会の応答まで受け取ってから判定する |
 
 ```csharp
@@ -286,7 +296,7 @@ static readonly Request<int[]> GetRouting = Request
 
 `response.Frames` には、条件を満たした最後の電文も含めて、届いた順にすべて入ります。複数行の応答も同じように `Until` で受け取ります。
 
-`PrecededBy("X1=9", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
+`PrecededBy("X1=7", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
 必ず応答が返る電文を `PrecededBy` に渡すと、その応答で要求が終わり、本来の応答が残ります。
 
 異常のときに応答が返ることがある電文を `SendAsync` で送らないでください。遅れて届いた応答が、次の要求の応答に見えるおそれがあります。
@@ -336,7 +346,7 @@ client.ResumePoll(poll.Id);
 ```
 
 - 表示名は DI の `Poll` でも先頭に指定できます。省略すると `Poll #1` のように表示します。名前が同じでも、登録番号 `Id` はクライアント内で重複しません。登録を解除すると一覧から消え、その番号への操作は `false` を返します。
-- 一時停止しても、順番待ちや実行中の照会は最後まで処理します。再開すると接続中ならすぐ照会します。待機中に間隔を変えると、前回の処理完了から新しい間隔を数えます。
+- 一時停止しても、順番待ちや実行中の照会は最後まで処理します。接続中に再開すると、実行中の照会と結果処理が終わり次第、間隔を待たずに次の照会を行います。待機中に間隔を変えると、前回の処理完了から新しい間隔を数えます。
 - `SuccessCount` と `LastSuccessAt` は結果の処理まで成功すると更新します。失敗すると `FailureCount` と `ConsecutiveFailures` が増え、次に成功すると連続失敗だけが 0 に戻ります。再接続や一時停止で統計は消えません。
 - `LastFailureAt` と `LastFailure` は直近の失敗の時刻と種類です。`Request` は通信や応答の解釈の失敗、`Rejected` は機器の拒否、`ResultHandler` は結果の処理で起きた例外です。通信エラーの理由は `LastFailureReason` に残ります。
 
@@ -492,21 +502,29 @@ var options = new ClientOptions
 次は機器の代わりに照会に応えるスタブの例です。
 
 ```csharp
+using System.Text;
+using Denbun;
+
 await using var server = new DenbunServer(new ServerOptions
 {
+    Address = System.Net.IPAddress.Loopback,
     Port = 5000,
     Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
 });
 server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
 {
-    "P" => Reply.Text("1;2;3"),
+    "P" => Reply.Text("1;2;3;4"),
     "Q" => Reply.None,            // 応答しない
     _ => Reply.Text("", "!"),     // 終端だけを変えて返す
 }));
 await server.StartAsync();
+Console.WriteLine($"127.0.0.1:{server.Port}");
+Console.ReadLine();
 ```
 
-`Reply.Text` は終端を自動で付けます。`"1;2;3#"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
+このスタブはローカルで Enter を押すまで待ち受けます。無応答は `Reply.None`、終端だけの返信は `Reply.Text("")` を使います。`Reply.Raw("")` は空なので指定できません。
+
+`Reply.Text` は終端を自動で付けます。`"1;2;3;4#"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
 
 複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。
 
@@ -577,6 +595,7 @@ foreach (var failure in result.Failures)
 - サーバーの `Classify` を省くと、すべての電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知は `Handle` に、応答は待っている要求に直接届きます。同時に応答を待てるのは接続ごとに各方向 1 件です。
 - 対応する要求のない応答を受信すると、サーバーは `ProtocolViolation` で切断します。前の操作中に届き始めたと分かる余分な分割応答は破棄します。応答の期限切れでも切断し、未送信の要求も次の接続に引き継ぎません。
 - `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。
+- `session.RequestAsync` に渡す要求に `ConnectionPolicy.ForConnection(number)` を指定すると、同じサーバーの `Session.Id` と照合します。番号が違えば `NotConnected` / `NotSent` で失敗します。端末 ID で接続を取得し直した後、以前の接続に対する操作を防ぐために使います。
 - `ServerOptions.MaxQueuedSends` は端末ごとの片道送信待ちの上限です（既定 1,000 件）。超過した端末への送信は `QueueFull` / `NotSent` になり、一斉送信ではその端末が `result.Failures` に入ります。現在の待ち件数は `session.QueuedSends` で確認できます。
 
 #### 3階層で切替器を操作する
@@ -712,8 +731,11 @@ using var host = builder.Build();
 await host.StartAsync(); // クライアントもここで開始する
 try
 {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher");
+    await client.WaitForConnectionAsync(timeout.Token);
     var switcher = host.Services.GetRequiredService<Switcher>();
-    await switcher.SwitchAsync(output: 1, input: 9);
+    await switcher.SwitchAsync(output: 1, input: 7);
 }
 finally
 {

@@ -120,8 +120,44 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program)));
 
-    Assert.Equal(["1;2;3", "#"], Lines(output));
+    Assert.Equal(["1;2;3;4", "#"], Lines(output));
     Assert.Equal(["P"], stub.Received);
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task 最初の自作アプリで付属のエミュレータを操作できる(string readme)
+  {
+    var folder = Directory.CreateTempSubdirectory("denbun-readme-");
+    try
+    {
+      await using var server = new DenbunServer(new ServerOptions
+      {
+        Address = IPAddress.Loopback,
+        Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+      });
+      _ = new Sample.SwitcherEmulator(server, Path.Combine(folder.FullName, "device.json"));
+      await server.StartAsync();
+      var program = Connect(First(readme), server.Port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
+          + """
+
+          Console.WriteLine(string.Join(",", routing));
+          try
+          {
+              await switcher.SwitchAsync(1, 9);
+          }
+          catch (DeviceException)
+          {
+              Console.WriteLine("rejected");
+          }
+          """;
+      var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
+      Assert.Equal(["1;2;3;4", "#", "7,2,3,4", "rejected"], Lines(output));
+    }
+    finally
+    {
+      folder.Delete(true);
+    }
   }
 
   [Theory]
@@ -135,9 +171,9 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
-    Assert.Equal(["1;2;3", "#", "9,2,3"], Lines(output));
-    Assert.Equal(["P", "X1=9", "P"], stub.Received);
-    Assert.Equal(9, stub.Routing[0]);
+    Assert.Equal(["1;2;3;4", "#", "7,2,3,4"], Lines(output));
+    Assert.Equal(["P", "X1=7", "P"], stub.Received);
+    Assert.Equal(7, stub.Routing[0]);
   }
 
   [Theory]
@@ -168,7 +204,7 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
-    Assert.Equal(["1;2;3", "#", "NotConnected / NotSent"], Lines(output));
+    Assert.Equal(["1;2;3;4", "#", "NotConnected / NotSent"], Lines(output));
     Assert.Equal(["P", "X1=3"], stub.Received);
 
     // README と付属サンプルのどちらの Switcher にも、この接続条件の例を適用できる。
@@ -221,7 +257,7 @@ public sealed class ReadmeTests
     }
 
     // どの失敗でも、送り直さない
-    Assert.Equal(mode == Mode.Stopped ? Array.Empty<string>() : ["X1=9"], stub.Received);
+    Assert.Equal(mode == Mode.Stopped ? Array.Empty<string>() : ["X1=7"], stub.Received);
   }
 
   [Theory]
@@ -235,7 +271,7 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
-    Assert.Equal(["1;2;3", "#", "updated: 1,2,3"], Lines(output));
+    Assert.Equal(["1;2;3;4", "#", "updated: 1,2,3,4"], Lines(output));
   }
 
   [Theory]
@@ -263,7 +299,7 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
-    Assert.Equal(["1;2;3", "#", "Routing 00:00:30 0", "10", "updated: 1,2,3"], Lines(output));
+    Assert.Equal(["1;2;3;4", "#", "Routing 00:00:30 0", "10", "updated: 1,2,3,4"], Lines(output));
   }
 
   [Theory]
@@ -286,7 +322,7 @@ public sealed class ReadmeTests
 
       var output = await RunAsync(Compile(("Program.cs", program)));
 
-      Assert.Equal(["1;2;3"], Lines(output));
+      Assert.Equal(["1;2;3;4"], Lines(output));
       Assert.Equal(["P"], stub.Received);
     }
     finally
@@ -321,7 +357,7 @@ public sealed class ReadmeTests
 
       await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))), "--contentRoot", folder.FullName);
 
-      Assert.Equal(["X1=9"], stub.Received);
+      Assert.Equal(["X1=7"], stub.Received);
     }
     finally
     {
@@ -419,11 +455,13 @@ public sealed class ReadmeTests
   }
 
   /// <summary>例の接続先を、スタブの接続先に置き換える。ホストとポートが 1 か所ずつあることを確かめる。</summary>
-  private static string Connect(string code, Stub stub)
+  private static string Connect(string code, Stub stub) => Connect(code, stub.Port);
+
+  private static string Connect(string code, int port)
   {
     Assert.Single(Regex.Matches(code, Regex.Escape("\"192.0.2.10\"")));
     Assert.Single(Regex.Matches(code, "Port\"?(:| =) 5000(?![0-9])"));
-    return Regex.Replace(code.Replace("\"192.0.2.10\"", "\"127.0.0.1\""), "(Port\"?(:| =) )5000(?![0-9])", $"${{1}}{stub.Port}");
+    return Regex.Replace(code.Replace("\"192.0.2.10\"", "\"127.0.0.1\""), "(Port\"?(:| =) )5000(?![0-9])", $"${{1}}{port}");
   }
 
   private static string[] Lines(string output)
@@ -508,7 +546,7 @@ public sealed class ReadmeTests
       _server.Handle((_, frame, _) => Task.FromResult(Respond(frame.Text)));
     }
 
-    public int[] Routing { get; } = [1, 2, 3];
+    public int[] Routing { get; } = [1, 2, 3, 4];
 
     public int Port { get; private set; }
 

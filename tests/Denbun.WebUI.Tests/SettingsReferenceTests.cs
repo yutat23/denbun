@@ -55,7 +55,7 @@ public class SettingsReferenceTests
     services.AddSingleton(_ => new DenbunServer(ServerOptions.FromConfiguration(config.GetSection("TerminalServer"))));
     services.AddDenbunWebUI(config.GetSection("WebUI"));
     await using var provider = services.BuildServiceProvider();
-    var client = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("Switcher").GetOptions();
+    var client = provider.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher").GetOptions();
     Assert.True(client.AutoReconnect);
     Assert.Equal(ReconnectStrategy.Fixed, client.ReconnectStrategy);
     Assert.Equal(3, client.MaxReconnectAttempts);

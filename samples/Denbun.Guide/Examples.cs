@@ -34,7 +34,7 @@ public static class Examples
     var switcher = new Switcher(client);
     client.Start();
 
-    await switcher.SwitchAsync(output: 1, input: 9);
+    await switcher.SwitchAsync(output: 1, input: 7);
     int[] routing = await switcher.GetRoutingAsync();
     return routing;
   }
