@@ -20,6 +20,74 @@ public class WebUITests
   [Theory]
   [InlineData(true)]
   [InlineData(false)]
+  public async Task 適用中の設定を初回と接続先追加時に送り_合言葉と初期化内容は送らない(bool record)
+  {
+    await using var site = await Site.StartAsync(o =>
+    {
+      o.RecordMessages = record;
+      o.SendToken = "PRIVATE-TOKEN";
+      o.AllowSend = true;
+    });
+    var options = CreateOptions(site.DevicePort);
+    options.Framing = Framing.Delimited(Encoding.ASCII, "SENSITIVE");
+    options.InitializeAsync = (session, token) => session.SendAsync("PRIVATE-LOGIN", token);
+    options.ReconnectStrategy = ReconnectStrategy.Fixed;
+    options.MaxReconnectAttempts = 2;
+    options.FailIfNotConnected = true;
+    options.PollOnConnect = false;
+    await using var client = new DenbunClient(options);
+    options.ReconnectStrategy = ReconnectStrategy.ExponentialBackoff;
+    client.GetOptions().TcpKeepAlive!.Time = TimeSpan.FromSeconds(99);
+    site.UI.Add(client);
+
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var data = (await stream.ReadAsync()).Data;
+    Assert.DoesNotContain("PRIVATE", data.GetRawText());
+    Assert.Equal(record, data.GetRawText().Contains("SENSITIVE"));
+    Assert.Contains("合言葉あり", Values(data.GetProperty("webSettings"))["画面からの送信設定"]);
+    var values = Settings(data, "c1");
+    Assert.Equal("固定間隔", values["方式"]);
+    Assert.Equal("2 回", values["再試行の上限"]);
+    Assert.False(values.ContainsKey("最大待ち時間"));
+    Assert.Equal("30秒", values["最初の確認まで"]);
+    Assert.Equal("即時失敗", values["未接続時の新規要求"]);
+    Assert.Equal("照会間隔を待つ", values["接続後の初回 Poll"]);
+    Assert.Equal("500 ms", values["応答の期限"]);
+
+    await site.Client.RequestAsync("P");
+    Assert.False((await stream.ReadAsync()).Data.TryGetProperty("settings", out _));
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Custom(_ => 1),
+      MaxConnections = 8,
+      TcpKeepAlive = null,
+      ReceiveIdleTimeout = TimeSpan.FromSeconds(90),
+    });
+    site.UI.Add(server);
+    do
+    {
+      data = (await stream.ReadAsync()).Data;
+    }
+    while (!data.TryGetProperty("settings", out _));
+    var serverValues = Settings(data, "s2");
+    Assert.Equal("8 台", serverValues["同時接続数"]);
+    Assert.Equal("無効", serverValues["TCP KeepAlive"]);
+    Assert.Equal("90秒", serverValues["無受信で切断"]);
+    Assert.Equal("独自の切り出し", serverValues["切り出し"]);
+    Assert.False(serverValues.ContainsKey("送信終端"));
+
+    static Dictionary<string, string> Settings(JsonElement data, string id) =>
+        data.GetProperty("settings").GetProperty(id).EnumerateArray().SelectMany(g => Values(g)).ToDictionary();
+
+    static Dictionary<string, string> Values(JsonElement group) =>
+        group.GetProperty("values").Deserialize<Dictionary<string, string>>()!;
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
   public async Task 追跡番号は要求と機器への照会と通知と返信で共通になり_内容を伏せても結果は分かる(bool record)
   {
     await using var site = await Site.StartAsync(o => o.RecordMessages = record);

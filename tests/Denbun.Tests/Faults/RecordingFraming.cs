@@ -27,7 +27,11 @@ internal sealed class RecordingFraming(Framing inner) : Framing
 
   internal override Encoding TextEncoding => inner.TextEncoding;
 
-  internal override int MaxFrameBytes => inner.MaxFrameBytes;
+  public override int MaxFrameBytes => inner.MaxFrameBytes;
+
+  public override string? SendTerminator => inner.SendTerminator;
+
+  public override IReadOnlyList<string> ReceiveTerminators => inner.ReceiveTerminators;
 
   internal override FrameDecoder CreateDecoder() => new Decoder(this, inner.CreateDecoder(), Interlocked.Increment(ref _decoders));
 

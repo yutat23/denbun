@@ -82,6 +82,7 @@ internal static class Endpoints
     var seq = GetResumePoint(context.Request, ui);
     var isFirst = true;
     byte[] lastTargets = [];
+    var targetCount = 0;
     var lastWrite = DateTime.UtcNow;
     using var timer = new PeriodicTimer(Interval);
     try
@@ -103,10 +104,14 @@ internal static class Endpoints
                 Title = isFirst ? ui.Title : null,
                 Send = isFirst ? GetSendMode(context, ui, isLocal) : null,
                 Targets = targetsChanged ? targets : null,
+                // 作成済みの接続先の設定は変わらない。初回と接続先追加時だけ送る。
+                Settings = isFirst || targetCount != targets.Length ? ui.GetSettings() : null,
+                WebSettings = isFirst ? ConnectionSettings.ForWebUI(ui.Options) : null,
                 Entries = entries.Length > 0 ? entries : null,
               },
               Json);
           await response.WriteAsync($"id: {ui.Instance}:{lastSeq}\ndata: {update}\n\n", stopping.Token).ConfigureAwait(false);
+          targetCount = targets.Length;
           (isFirst, lastTargets, seq, lastWrite) = (false, targetsJson, lastSeq, DateTime.UtcNow);
         }
         else if (DateTime.UtcNow - lastWrite >= KeepAliveInterval)
@@ -343,6 +348,10 @@ internal static class Endpoints
     public SendMode? Send { get; init; }
 
     public TargetStatus[]? Targets { get; init; }
+
+    public Dictionary<string, SettingGroup[]>? Settings { get; init; }
+
+    public SettingGroup? WebSettings { get; init; }
 
     public Entry[]? Entries { get; init; }
   }

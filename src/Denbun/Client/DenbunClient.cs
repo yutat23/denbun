@@ -76,6 +76,9 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>名前。</summary>
   public string Name => _options.Name!;
 
+  /// <summary>作成時に確定した設定の写しを取得する。変更してもこのクライアントには反映されない。</summary>
+  public ClientOptions GetOptions() => _options.ValidatedCopy();
+
   /// <summary>接続先のホスト名または IP アドレス。</summary>
   public string Host => _options.Host;
 

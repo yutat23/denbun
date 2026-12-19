@@ -66,6 +66,9 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   /// <summary>名前。</summary>
   public string Name => _options.Name!;
 
+  /// <summary>作成時に確定した設定の写しを取得する。自動選択された待ち受けポートは <see cref="Port"/> で取得する。</summary>
+  public ServerOptions GetOptions() => _options.ValidatedCopy();
+
   /// <summary>待ち受けているポート。</summary>
   public int Port { get; private set; }
 

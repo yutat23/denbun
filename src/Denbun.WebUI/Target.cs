@@ -60,6 +60,8 @@ internal abstract class Target(string id, History history, bool recordMessages) 
 
   public abstract TargetStatus GetStatus();
 
+  public abstract SettingGroup[] GetSettings();
+
   public abstract void Dispose();
 
   // ID が登録電文の一部である場合もあるため、内容を伏せる設定では接続番号だけを使う。
@@ -135,6 +137,8 @@ internal sealed class ClientTarget : Target
 
   public DenbunClient Client => _client;
 
+  public override SettingGroup[] GetSettings() => ConnectionSettings.ForClient(_client.GetOptions(), _recordMessages);
+
   public override TargetStatus GetStatus()
   {
     var snapshot = _client.GetSnapshot();
@@ -200,6 +204,7 @@ internal sealed class ClientTarget : Target
 internal sealed class ServerTarget : Target
 {
   private readonly DenbunServer _server;
+  private readonly bool _recordMessages;
   // 監視を途中から始めた場合にも、最初に観測した送受信から数える。切断した Session を保持しない。
   private readonly ConditionalWeakTable<Session, Traffic> _traffic = new();
   private long _sent;
@@ -210,8 +215,11 @@ internal sealed class ServerTarget : Target
       : base(id, history, recordMessages)
   {
     _server = server;
+    _recordMessages = recordMessages;
     server.Traced += OnTraced;
   }
+
+  public override SettingGroup[] GetSettings() => ConnectionSettings.ForServer(_server.GetOptions(), _recordMessages);
 
   public override TargetStatus GetStatus() => new()
   {

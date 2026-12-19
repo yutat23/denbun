@@ -44,7 +44,7 @@ internal sealed class CustomFraming : Framing
 
   internal override Encoding TextEncoding => _encoding;
 
-  internal override int MaxFrameBytes => _maxFrameBytes;
+  public override int MaxFrameBytes => _maxFrameBytes;
 
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 

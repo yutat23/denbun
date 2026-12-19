@@ -130,6 +130,9 @@ public sealed class ServerOptions
     TcpKeepAlive?.Validate();
 
     var copy = (ServerOptions)MemberwiseClone();
+    copy.Address = Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+        ? new IPAddress(Address.GetAddressBytes(), Address.ScopeId)
+        : new IPAddress(Address.GetAddressBytes());
     copy.Name = string.IsNullOrWhiteSpace(Name) ? $"{Address}:{Port}" : Name;
     copy.TcpKeepAlive = TcpKeepAlive?.Copy();
     return copy;

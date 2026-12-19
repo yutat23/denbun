@@ -150,6 +150,16 @@ main {
 .plate p { color: var(--plate-muted); }
 .plate #address { font-family: var(--mono); font-size: .875rem; }
 .plate .state { display: flex; align-items: center; gap: .5rem; margin-left: auto; color: var(--plate-ink); }
+#show-settings {
+  border: 1px solid var(--plate-line);
+  border-radius: 4px;
+  background: transparent;
+  padding: .15rem .625rem;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+#show-settings:hover { background: #ffffff18; }
+#show-settings:focus-visible { outline-color: var(--plate-ink); }
 .plate .lamp { --ok: #4bd089; --bad: #ff8a7e; --warn: #f0b145; --muted: #b4bcb7; }
 
 .notice { margin-top: .625rem; padding: .5rem .875rem; border-radius: 5px; overflow-wrap: anywhere; }
@@ -391,7 +401,7 @@ input[type=search], input[type=password], textarea {
   white-space: nowrap;
 }
 .trace-button:hover { text-decoration: underline; }
-#trace {
+dialog {
   width: min(53rem, 94vw);
   max-height: 88dvh;
   padding: 0;
@@ -401,9 +411,9 @@ input[type=search], input[type=password], textarea {
   background: var(--raised);
   box-shadow: 0 1rem 3rem #0003;
 }
-#trace[open] { display: flex; flex-direction: column; }
-#trace::backdrop { background: #111b1980; }
-#trace header, #trace footer, #trace-result {
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: #111b1980; }
+dialog header, dialog footer, #trace-result {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -411,9 +421,34 @@ input[type=search], input[type=password], textarea {
   gap: .75rem;
   overflow-wrap: anywhere;
 }
-#trace h2 { font-size: 1.125rem; font-weight: 600; }
-#trace-origin, #trace footer { color: var(--muted); font-size: .8125rem; }
-#trace footer { border-top: 1px solid var(--line); background: var(--panel); }
+dialog h2 { font-size: 1.125rem; font-weight: 600; }
+dialog header p, dialog footer { color: var(--muted); font-size: .8125rem; }
+dialog footer { border-top: 1px solid var(--line); background: var(--panel); }
+#settings-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem 2rem;
+  padding: .375rem 1.25rem 1.125rem;
+  overflow: auto;
+  outline-offset: -2px;
+}
+#settings-groups h3 {
+  font-size: .875rem;
+  padding: .25rem .625rem;
+  margin: 0 0 .375rem;
+  background: var(--hover);
+  border-left: 3px solid var(--bar);
+}
+#settings-groups dl {
+  display: grid;
+  gap: .25rem 1rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding-inline: .75rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#settings-groups dt { color: var(--muted); }
+#settings-groups dd { text-align: right; }
 #trace-result { padding-block: .5rem; background: var(--hover); font-variant-numeric: tabular-nums; }
 #trace-result.success { color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--raised)); }
 #trace-result.fail, .trace-failure { background: var(--bad-ground); color: var(--bad); }
@@ -431,7 +466,8 @@ input[type=search], input[type=password], textarea {
 .trace-data small { font-size: .75rem; color: var(--muted); flex: none; }
 .trace-data .msg { display: block; white-space: pre-wrap; }
 @media (max-width: 42rem) {
-  #trace header, #trace footer, #trace-result { padding: .625rem .875rem; }
+  dialog header, dialog footer, #trace-result { padding: .625rem .875rem; }
+  #settings-groups { grid-template-columns: minmax(0, 1fr); padding: .375rem .875rem 1rem; gap: 1rem; }
   #trace-steps li { grid-template-columns: auto minmax(0, 1fr); font-size: .8125rem; padding: .5rem .875rem; gap: .25rem .75rem; }
   #trace-steps li > :last-child { grid-column: 2; }
   .route { flex-wrap: wrap; gap: 0 .375rem; }
@@ -502,6 +538,9 @@ input[type=search], input[type=password], textarea {
   .head { padding: .625rem .75rem; }
   .plate { padding: .625rem 1rem; }
   .plate h2 { font-size: 1.0625rem; }
+  .plate #address { order: 1; width: 100%; }
+  .plate .state { order: 2; margin-left: 0; }
+  #show-settings { margin-left: auto; }
   .overview { margin-top: .625rem; }
   .chart { display: none; }
   .stats { gap: .25rem .75rem; }

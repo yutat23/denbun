@@ -20,6 +20,7 @@ const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
   ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'overview', 'stats', 'chart',
     'trace', 'trace-title', 'trace-origin', 'trace-result', 'trace-steps', 'trace-note', 'trace-save',
+    'show-settings', 'settings', 'settings-target', 'settings-groups',
     'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
     'send-text', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
@@ -29,6 +30,8 @@ let title = '';
 let instance = ''; // アプリの起動ごとに変わる値
 let sendMode = 'off';
 let targets = [];
+let settings = {};
+let webSettings;
 let logs = new Map(); // 接続先 → 1 行ずつの記録
 let clockOffset = 0; // アプリの時計 − この PC の時計
 let lastMessageAt = null;
@@ -699,8 +702,21 @@ function setChildren(element, signature, build) {
   element.replaceChildren(...build());
 }
 
+function showSettings() {
+  const target = targets.find((t) => t.id === selected);
+  if (!target || !settings[selected]) return;
+  ui.settingsTarget.textContent = `${target.name}　${target.address}`;
+  const groups = [...settings[selected], webSettings].filter(Boolean);
+  ui.settingsGroups.replaceChildren(...groups.map((group) => h('section', null,
+    h('h3', null, group.title),
+    h('dl', null, Object.entries(group.values).flatMap(([key, value]) => [h('dt', null, key), h('dd', null, value)])))));
+  ui.settings.showModal();
+  ui.settingsGroups.scrollTop = 0;
+}
+
 function renderHead() {
   const target = targets.find((t) => t.id === selected);
+  ui.showSettings.hidden = !target || !settings[selected];
   ui.name.textContent = target?.name ?? 'すべての通信';
   ui.address.textContent = target?.address ?? '';
   const since = target?.since && target.state !== 'stopped' ? new Date(target.since) : null;
@@ -1051,6 +1067,7 @@ const identityOf = (id) => {
 };
 
 function select(id) {
+  if (ui.settings.open) ui.settings.close();
   // 書きかけの電文を、別の機器に送らないようにする
   drafts.set(identityOf(selected), ui.sendText.value);
   selected = id;
@@ -1101,7 +1118,12 @@ function connect() {
     if (update.title) title = update.title;
     if (update.send) sendMode = update.send;
     if (update.targets) targets = update.targets;
-    if (restarted) ui.trace.close();
+    if (restarted) {
+      ui.trace.close();
+      ui.settings.close();
+    }
+    if (update.settings) settings = update.settings;
+    if (update.webSettings) webSettings = update.webSettings;
     if (restarted || (selected && !targets.some((t) => t.id === selected))) {
       selectedPeer = '';
       selectedSession = null;
@@ -1151,6 +1173,7 @@ ui.onlyProblems.addEventListener('change', refresh);
 ui.hidePolls.addEventListener('change', refresh);
 document.querySelectorAll('input[name=format]').forEach((input) => input.addEventListener('change', () => { nodes.forEach((node) => { node.version = null; }); renderLog(); }));
 ui.save.addEventListener('click', save);
+ui.showSettings.addEventListener('click', showSettings);
 ui.traceSave.addEventListener('click', () => saveEntries(traceEntries(traceId), traceId));
 ui.send.addEventListener('submit', send);
 ui.sendText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); ui.send.requestSubmit(); } });

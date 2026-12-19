@@ -26,6 +26,7 @@
       <h2 id="name"></h2>
       <p id="address"></p>
       <p id="state" class="state"></p>
+      <button id="show-settings" type="button" aria-haspopup="dialog" hidden>適用中の設定</button>
     </div>
     <p id="problem" class="notice bad" hidden></p>
     <div id="overview" class="overview">
@@ -94,6 +95,17 @@
   </form>
   <p id="send-result" class="send-result" role="status" hidden></p>
 </main>
+<dialog id="settings" aria-labelledby="settings-title">
+  <header>
+    <div>
+      <h2 id="settings-title">適用中の設定</h2>
+      <p id="settings-target"></p>
+    </div>
+    <form method="dialog"><button class="quiet" autofocus>閉じる</button></form>
+  </header>
+  <div id="settings-groups" tabindex="0" role="region" aria-label="設定一覧"></div>
+  <footer>denbun に指定された値です。TCP KeepAlive の一部には OS の既定値が使われる場合があります。</footer>
+</dialog>
 <dialog id="trace" aria-labelledby="trace-title">
   <header>
     <div>

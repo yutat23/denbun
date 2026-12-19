@@ -80,7 +80,11 @@ internal sealed class DelimitedFraming : Framing
 
   internal override Encoding TextEncoding => _encoding;
 
-  internal override int MaxFrameBytes => _maxFrameBytes;
+  public override string SendTerminator => _send.Text;
+
+  public override IReadOnlyList<string> ReceiveTerminators => _receive.Select(t => t.Text).ToArray();
+
+  public override int MaxFrameBytes => _maxFrameBytes;
 
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 

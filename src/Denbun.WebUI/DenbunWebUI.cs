@@ -192,6 +192,14 @@ public sealed class DenbunWebUI : IAsyncDisposable
     }
   }
 
+  internal Dictionary<string, SettingGroup[]> GetSettings()
+  {
+    lock (_gate)
+    {
+      return _targets.ToDictionary(t => t.Id, t => t.GetSettings());
+    }
+  }
+
   internal DenbunClient? FindClient(string id)
   {
     lock (_gate)

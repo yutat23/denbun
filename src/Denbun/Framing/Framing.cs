@@ -78,8 +78,17 @@ public abstract class Framing
   /// <summary>文字列と受信データの変換に使う文字コード。</summary>
   internal abstract Encoding TextEncoding { get; }
 
+  /// <summary>文字コードの名前。</summary>
+  public string EncodingName => TextEncoding.WebName;
+
+  /// <summary>送信時の終端。独自の切り出し方を使うときは null。</summary>
+  public virtual string? SendTerminator => null;
+
+  /// <summary>受信時に認識する終端。独自の切り出し方を使うときは空。</summary>
+  public virtual IReadOnlyList<string> ReceiveTerminators => [];
+
   /// <summary>1 電文の最大バイト数。終端を探して読み進める量の上限にも使う。</summary>
-  internal abstract int MaxFrameBytes { get; }
+  public abstract int MaxFrameBytes { get; }
 
   /// <summary>接続 1 本分の受信状態を作る。</summary>
   internal abstract FrameDecoder CreateDecoder();
