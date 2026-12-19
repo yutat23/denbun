@@ -21,6 +21,7 @@ internal sealed class FaultSession : IAsyncDisposable
 {
   private readonly ConcurrentQueue<TraceEventArgs> _traces = new();
   private readonly ConcurrentQueue<Outcome> _outcomes = new();
+  private readonly ConcurrentQueue<string> _notifications = new();
   private int _number;
 
   /// <param name="configure">クライアントの設定を変える。</param>
@@ -29,7 +30,13 @@ internal sealed class FaultSession : IAsyncDisposable
   /// <param name="lengthFramed">
   /// 長さと検査値を持つ形(<see cref="LengthFrame"/>)で読み書きする。検査値は <see cref="ClientOptions.Classify"/> で確かめ、合わなければ例外を投げる。
   /// </param>
-  public FaultSession(Action<ClientOptions>? configure = null, bool requireLogin = false, bool start = true, bool lengthFramed = false)
+  /// <param name="logger">クライアントのログを受け取る。</param>
+  public FaultSession(
+      Action<ClientOptions>? configure = null,
+      bool requireLogin = false,
+      bool start = true,
+      bool lengthFramed = false,
+      Microsoft.Extensions.Logging.ILogger<DenbunClient>? logger = null)
   {
     LengthFramed = lengthFramed;
     Device = new FaultDevice(requireLogin, lengthFramed);
@@ -64,7 +71,7 @@ internal sealed class FaultSession : IAsyncDisposable
       }
 
       configure?.Invoke(options);
-    }));
+    }), logger);
     Client.Traced += (_, e) => _traces.Enqueue(e);
     if (start)
     {
@@ -103,6 +110,31 @@ internal sealed class FaultSession : IAsyncDisposable
         var words => throw new FormatException($"照会の応答ではありません: {string.Join(" ", words)}"),
       });
 
+  /// <summary>
+  /// 一覧を取得する要求。<c>END</c> が届くまでを 1 つの応答とする。全ての電文の番号と、<c>ITEM</c> の値が 1 から順に並ぶこと、
+  /// 最後が <c>END</c> であることを確かめ、<c>ITEM</c> の件数を返す。CR で区切る形だけで使う。
+  /// </summary>
+  public Request<int> List(int number, int count) => Build($"LIST {number} {count}")
+      .Parse(response =>
+      {
+        var frames = response.Frames.Select(frame => Read(PayloadOf(frame), number)).ToList();
+        if (frames[^1] is not ["END"])
+        {
+          throw new FormatException("一覧の最後が END ではありません。");
+        }
+
+        for (var i = 0; i < frames.Count - 1; i++)
+        {
+          if (frames[i] is not ["ITEM", var value] || value != (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))
+          {
+            throw new FormatException($"一覧の {i + 1} 件目が正しくありません: {string.Join(" ", frames[i])}");
+          }
+        }
+
+        return frames.Count - 1;
+      })
+      .Until(frame => frame.Text.StartsWith("END ", StringComparison.Ordinal));
+
   /// <summary>トレースに残る電文の文字列。長さを持つ形では、組み立てた電文全体。</summary>
   public string Wire(string payload) => LengthFramed ? LengthFrame.Encode(payload) : payload;
 
@@ -130,6 +162,23 @@ internal sealed class FaultSession : IAsyncDisposable
       return null;
     });
   }
+
+  /// <summary>一覧を取得する。値は <c>ITEM</c> の件数。</summary>
+  public Task<Outcome> ListAsync(int count, int? number = null)
+  {
+    var n = number ?? Next();
+    return RunAsync(n, Wire($"LIST {n} {count}"), async () => await Client.RequestAsync(List(n, count)));
+  }
+
+  /// <summary>受け取った通知の本文。<see cref="CollectNotifications"/> を呼んだ後に届いたもの。</summary>
+  public IReadOnlyList<string> Notifications => [.. _notifications];
+
+  /// <summary>通知の処理を設定し、届いた通知を <see cref="Notifications"/> に集める。</summary>
+  public void CollectNotifications() => Client.OnNotification((frame, _) =>
+  {
+    _notifications.Enqueue(PayloadOf(frame));
+    return Task.CompletedTask;
+  });
 
   /// <summary>値を照会する。</summary>
   public Task<Outcome> GetAsync(int? number = null, CancellationToken token = default)
@@ -282,6 +331,16 @@ internal sealed class FaultSession : IAsyncDisposable
     var recorded = Traces.Where(t => t.OperationId == operations[0] && results.Contains(t.Kind)).ToList();
     Assert.Single(recorded);
     return recorded[0];
+  }
+
+  /// <summary>本文が <paramref name="text"/> の受信のトレースが <paramref name="count"/> 件そろうまで待ち、届いた順に返す。</summary>
+  public async Task<IReadOnlyList<TraceEventArgs>> WaitReceivedAsync(string text, int count)
+  {
+    IReadOnlyList<TraceEventArgs> Matching() => [.. Traces.Where(t => t.Kind == TraceKind.Received && t.Frame?.Text == text)];
+    await Wait.UntilAsync(() => Matching().Count >= count, $"{text} の受信 {count} 件");
+    var received = Matching();
+    Assert.Equal(count, received.Count);
+    return received;
   }
 
   /// <summary>操作の応答として受け付けた電文の数(受信のトレースのうち、その操作のもの)。</summary>

@@ -69,6 +69,21 @@ public enum FaultKind
 
   /// <summary>実行し、長さの欄を実際より短くした応答を返す。長さを持つ形で使う。</summary>
   LengthShorter,
+
+  /// <summary>実行し、同じ接続で前に返した応答を書いてから、正しい応答を書く。</summary>
+  ReplayPrevious,
+
+  /// <summary>実行し、通知 <c>EVT 99</c> と応答を 1 回の書き込みで書く。</summary>
+  WithNotification,
+
+  /// <summary>実行し、応答を終端(CR)の手前まで書き、<see cref="Fault.Delay"/> だけ待ってから終端を書く。</summary>
+  SplitTerminator,
+
+  /// <summary>実行し、応答と、続く電文 <c>BAD</c> を 1 回の書き込みで書く。</summary>
+  WithTrailer,
+
+  /// <summary><c>LIST</c> を実行し、最後の <c>END</c> を書かない。</summary>
+  NoEnd,
 }
 
 /// <summary>
@@ -175,6 +190,7 @@ internal sealed record DeviceEvent(DeviceEventKind Kind, int Connection, int? Nu
 /// 故障を起こせる模擬機器。送る側と受ける側に共通する誤りを見逃さないよう、DenbunServer を使わずに TCP を直接使う。
 /// <c>SET &lt;番号&gt; &lt;値&gt;</c> で値を変えて <c>OK &lt;番号&gt;</c> を、<c>GET &lt;番号&gt;</c> で <c>VAL &lt;番号&gt; &lt;値&gt;</c> を返す。
 /// 負の値は設定できず、<c>NG &lt;番号&gt;</c> を返す。<c>PRE &lt;番号&gt;</c> は実行を記録するだけで応答しない。
+/// <c>LIST &lt;番号&gt; &lt;件数&gt;</c> は <c>ITEM &lt;番号&gt; &lt;i&gt;</c> を件数分返し、最後に <c>END &lt;番号&gt;</c> を返す(CR で区切る形だけ)。
 /// 値は接続をまたいで残る。電文は CR で区切る。
 /// 受信と処理を分けてあり、応答を止めている間に届いた電文も、受信として記録する。
 /// </summary>
@@ -192,6 +208,7 @@ internal sealed class FaultDevice : IAsyncDisposable
   private int _connections;
   private int _value;
   private int _loginsToDrop;
+  private readonly ConcurrentDictionary<int, string> _lastReplies = new();
   private volatile bool _holdLogins;
 
   /// <param name="requireLogin">
@@ -271,6 +288,15 @@ internal sealed class FaultDevice : IAsyncDisposable
     listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
     listener.Start();
     Listen(listener);
+  }
+
+  /// <summary>つながっている全ての接続に、通知などの電文を書く。</summary>
+  public async Task SendAsync(string text)
+  {
+    foreach (var (connection, tcp) in _open)
+    {
+      await WriteAsync(tcp.GetStream(), connection, null, text, null);
+    }
   }
 
   /// <summary>指定した種類の出来事のうち、<paramref name="number"/> の電文のもの。</summary>
@@ -586,6 +612,28 @@ internal sealed class FaultDevice : IAsyncDisposable
       case FaultKind.Delay:
         await Task.Delay(fault.Delay, _stop.Token);
         break;
+      case FaultKind.ReplayPrevious:
+        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"{_lastReplies[connection]}\r{reply}\r"));
+        return true;
+      case FaultKind.WithNotification:
+        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"EVT 99\r{reply}\r"));
+        _lastReplies[connection] = reply;
+        return true;
+      case FaultKind.WithTrailer:
+        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"{reply}\rBAD\r"));
+        _lastReplies[connection] = reply;
+        return true;
+      case FaultKind.SplitTerminator:
+        await WriteAsync(stream, connection, number, reply, null, withTerminator: false);
+        await Task.Delay(fault.Delay, _stop.Token);
+        await WriteAsync(stream, connection, number, reply, null, raw: "\r"u8.ToArray());
+        _lastReplies[connection] = reply;
+        return true;
+      case FaultKind.NoEnd:
+        reply = reply.LastIndexOf('\r') is > 0 and var end
+            ? reply[..end]
+            : throw new InvalidOperationException("NoEnd は、1 件以上の ITEM を返す LIST にだけ使えます。");
+        break;
       case FaultKind.LengthLongerThenDisconnect:
         await WriteAsync(stream, connection, number, reply, null, raw: Malformed(fault.Kind, reply));
         Drop(tcp, connection);
@@ -597,6 +645,7 @@ internal sealed class FaultDevice : IAsyncDisposable
     }
 
     await WriteAsync(stream, connection, number, reply, fault?.Kind == FaultKind.Trickle ? fault.Delay : null);
+    _lastReplies[connection] = reply;
     return true;
   }
 
@@ -650,6 +699,9 @@ internal sealed class FaultDevice : IAsyncDisposable
       case "GET" when words.Length == 2:
         Add(DeviceEventKind.Executed, connection, number, "GET");
         return $"VAL {number} {Value}";
+      case "LIST" when words.Length == 3 && int.TryParse(words[2], out var count):
+        Add(DeviceEventKind.Executed, connection, number, "LIST");
+        return string.Join("\r", Enumerable.Range(1, count).Select(i => $"ITEM {number} {i}").Append($"END {number}"));
       case "PRE" when words.Length == 2:
         Add(DeviceEventKind.Executed, connection, number, "PRE");
         return null;
