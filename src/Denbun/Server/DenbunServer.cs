@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Denbun;
 
 /// <summary>
-/// 電文を受け付けて返信する。機器のスタブや、機器からの接続を待つアプリで使う。
+/// 端末や機器からの接続を受け付け、要求、応答、通知をやり取りする。機器のスタブにも使える。
 /// </summary>
 /// <remarks>イベントと受信処理は、UI スレッドではないスレッドで呼ばれる。</remarks>
 public sealed class DenbunServer : IAsyncDisposable, IDisposable
@@ -46,7 +46,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     Port = _options.Port;
   }
 
-  /// <summary>相手が接続したときに呼ばれる。</summary>
+  /// <summary>相手が接続したときに呼ばれる。登録を使う場合は登録が完了してから呼ばれる。</summary>
   public event EventHandler<Session>? SessionConnected;
 
   /// <summary>相手が切断したときに呼ばれる。</summary>
@@ -169,7 +169,8 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   /// <param name="handler">
   /// 同じ相手からの電文は、届いた順に 1 件ずつ渡される。相手が異なれば同時に呼ばれる。
   /// 例外を投げると記録して返信せず、接続は維持する。
-  /// 処理を待つ電文が 100 件たまると受信を止め、30 秒たっても 1 件も進まなければ切断する。
+  /// 既定では処理を待つ電文が 100 件たまると受信を止め、30 秒たっても 1 件も進まなければ切断する。
+  /// <see cref="ServerOptions.Classify"/> を指定した場合、応答を受信できるように受信は止めず、100 件を超えると切断する。
   /// </param>
   public void Handle(Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {

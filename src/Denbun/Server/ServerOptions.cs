@@ -52,7 +52,7 @@ public sealed class ServerOptions
   public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
   /// <summary>
-  /// 相手が切断してから、届いている電文の処理を続ける時間。
+  /// <see cref="Classify"/> を省略した場合に、相手が切断してから届いている電文の処理を続ける時間。
   /// 過ぎると、受信処理に渡した <see cref="CancellationToken"/> をキャンセルする。
   /// </summary>
   public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(5);

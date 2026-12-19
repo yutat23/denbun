@@ -20,6 +20,23 @@ public class SessionRequestTests
   });
 
   [Fact]
+  public async Task 分類を省略したスタブではサーバーからの要求を拒否し_受信と返信は続ける()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Create.CrFraming,
+    });
+    server.Handle((_, frame, _) => Task.FromResult(Reply.Text(frame.Text)));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    await Assert.ThrowsAsync<InvalidOperationException>(() => session.RequestAsync("?ID"));
+    await link.WriteAsync("OK\r");
+    Assert.Equal("OK", await link.ReadAsync());
+  }
+
+  [Fact]
   public async Task 端末の要求を処理しながら同じ端末に照会でき_途中の通知は受信順で処理する()
   {
     await using var server = Server();
