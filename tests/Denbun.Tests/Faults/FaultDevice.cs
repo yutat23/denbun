@@ -73,7 +73,7 @@ public enum FaultKind
   /// <summary>実行し、同じ接続で前に返した応答を書いてから、正しい応答を書く。</summary>
   ReplayPrevious,
 
-  /// <summary>実行し、通知 <c>EVT 99</c> と応答を 1 回の書き込みで書く。</summary>
+  /// <summary>実行し、通知(<see cref="Fault.Notification"/>、既定は <c>EVT 99</c>)と応答を 1 回の書き込みで書く。</summary>
   WithNotification,
 
   /// <summary>実行し、応答を終端(CR)の手前まで書き、<see cref="Fault.Delay"/> だけ待ってから終端を書く。</summary>
@@ -153,8 +153,9 @@ internal static class LengthFrame
 
 /// <summary>
 /// 次に指定の番号の電文を受けたときに起こす故障。<see cref="Hold"/> を指定すると、受信した後、実行する前に、それが終わるまで止める。
+/// <see cref="Notification"/> は、<see cref="FaultKind.WithNotification"/> で応答の前に書く通知。指定しなければ <c>EVT 99</c>。
 /// </summary>
-internal sealed record Fault(FaultKind Kind, TimeSpan Delay = default, Task? Hold = null);
+internal sealed record Fault(FaultKind Kind, TimeSpan Delay = default, Task? Hold = null, string? Notification = null);
 
 internal enum DeviceEventKind
 {
@@ -627,7 +628,7 @@ internal sealed class FaultDevice : IAsyncDisposable
         await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"{_lastReplies[connection]}\r{reply}\r"));
         return true;
       case FaultKind.WithNotification:
-        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"EVT 99\r{reply}\r"));
+        await WriteAsync(stream, connection, number, reply, null, raw: Encoding.ASCII.GetBytes($"{fault.Notification ?? "EVT 99"}\r{reply}\r"));
         _lastReplies[connection] = reply;
         return true;
       case FaultKind.WithTrailer:

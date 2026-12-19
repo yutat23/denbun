@@ -11,7 +11,11 @@ internal enum OutcomeKind
 }
 
 /// <summary>定期照会の 1 回分の結果。<see cref="Value"/> か <see cref="Error"/> のどちらかが入る。</summary>
-internal sealed record PollEvent(int? Value, Exception? Error);
+/// <param name="Sequence">成功した回の応答の受信順(<see cref="Frame.Sequence"/>)。通知と、どちらが新しいかを比べるのに使う。</param>
+internal sealed record PollEvent(int? Value, Exception? Error, long? Sequence = null);
+
+/// <summary>届いた通知。<paramref name="Sequence"/> は受信順(<see cref="Frame.Sequence"/>)。</summary>
+internal sealed record Notice(string Payload, long Sequence);
 
 /// <summary>
 /// 定期照会の登録。<see cref="PauseWhen"/> に合う結果が届くと、その結果の処理の中で止まる。
@@ -103,7 +107,7 @@ internal sealed class FaultSession : IAsyncDisposable
 {
   private readonly ConcurrentQueue<TraceEventArgs> _traces = new();
   private readonly ConcurrentQueue<Outcome> _outcomes = new();
-  private readonly ConcurrentQueue<string> _notifications = new();
+  private readonly ConcurrentQueue<Notice> _notifications = new();
   private readonly ConcurrentQueue<PollEvent> _polls = new();
   private readonly ConcurrentQueue<string> _checksumFailures = new();
   private int _number;
@@ -187,13 +191,18 @@ internal sealed class FaultSession : IAsyncDisposable
       });
 
   /// <summary>値を照会する要求。</summary>
-  public Request<int> Get(int number) => Build($"GET {number}")
-      .Parse(response => Read(PayloadOf(response.Last), number) switch
-      {
-        ["VAL", var value] => int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
-        ["NG"] => throw new DeviceException($"機器が {number} を拒否しました。"),
-        var words => throw new FormatException($"照会の応答ではありません: {string.Join(" ", words)}"),
-      });
+  public Request<int> Get(int number) => Build($"GET {number}").Parse(response => ValueOf(response, number));
+
+  /// <summary>値を照会し、応答の受信順も返す要求。定期照会に使う。</summary>
+  private Request<(int Value, long Sequence)> GetWithSequence(int number)
+      => Build($"GET {number}").Parse(response => (ValueOf(response, number), response.Last.Sequence));
+
+  private int ValueOf(Response response, int number) => Read(PayloadOf(response.Last), number) switch
+  {
+    ["VAL", var value] => int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+    ["NG"] => throw new DeviceException($"機器が {number} を拒否しました。"),
+    var words => throw new FormatException($"照会の応答ではありません: {string.Join(" ", words)}"),
+  };
 
   /// <summary>
   /// 一覧を取得する要求。<c>END</c> が届くまでを 1 つの応答とする。全ての電文の番号と、<c>ITEM</c> の値が 1 から順に並ぶこと、
@@ -281,14 +290,18 @@ internal sealed class FaultSession : IAsyncDisposable
   /// 試験の進みが遅れたときに、止める前に照会が進む。
   /// </summary>
   /// <param name="shape">要求の形を変える(待ち期限など)。</param>
-  public PollHandle PollGet(int number, TimeSpan every, Func<PollEvent, bool> pauseWhen, Func<Request<int>, Request<int>>? shape = null)
+  public PollHandle PollGet(
+      int number,
+      TimeSpan every,
+      Func<PollEvent, bool> pauseWhen,
+      Func<Request<(int Value, long Sequence)>, Request<(int Value, long Sequence)>>? shape = null)
   {
-    var request = Get(number);
+    var request = GetWithSequence(number);
     var handle = new PollHandle { PauseWhen = pauseWhen };
     handle.Registration = Client.Poll(
         shape?.Invoke(request) ?? request,
         every,
-        (value, _) => OnPollAsync(handle, new PollEvent(value, null)),
+        (result, _) => OnPollAsync(handle, new PollEvent(result.Value, null, result.Sequence)),
         (error, _) => OnPollAsync(handle, new PollEvent(null, error)));
     return handle;
   }
@@ -327,13 +340,23 @@ internal sealed class FaultSession : IAsyncDisposable
   }
 
   /// <summary>受け取った通知の本文。<see cref="CollectNotifications"/> を呼んだ後に届いたもの。</summary>
-  public IReadOnlyList<string> Notifications => [.. _notifications];
+  public IReadOnlyList<string> Notifications => [.. _notifications.Select(n => n.Payload)];
 
-  /// <summary>通知の処理を設定し、届いた通知を <see cref="Notifications"/> に集める。</summary>
-  public void CollectNotifications() => Client.OnNotification((frame, _) =>
+  /// <summary>受け取った通知と、その受信順。届いた順。</summary>
+  public IReadOnlyList<Notice> Notices => [.. _notifications];
+
+  /// <summary>
+  /// 通知の処理を設定し、届いた通知を <see cref="Notifications"/> に集める。<paramref name="handle"/> を指定すると、記録した後に呼ぶ。
+  /// 通知の処理は denbun が順に呼ぶので、<paramref name="handle"/> で待つと、後の通知の処理も待つ。
+  /// </summary>
+  public void CollectNotifications(Func<Notice, Task>? handle = null) => Client.OnNotification(async (frame, _) =>
   {
-    _notifications.Enqueue(PayloadOf(frame));
-    return Task.CompletedTask;
+    var notice = new Notice(PayloadOf(frame), frame.Sequence);
+    _notifications.Enqueue(notice);
+    if (handle is not null)
+    {
+      await handle(notice);
+    }
   });
 
   /// <summary>値を照会する。</summary>
@@ -527,6 +550,72 @@ internal sealed class FaultSession : IAsyncDisposable
   {
     var result = await ResultOfAsync(outcome);
     return Traces.Count(t => t.Kind == TraceKind.Received && t.OperationId == result.OperationId);
+  }
+
+  /// <summary>
+  /// 実行の記録を順に読み、各 GET が読み取った値が、それまでに実行した最後の SET の値と一致する。
+  /// 値の変更と読み取りは、模擬機器の中で記録と同じ順にそろえてある。
+  /// </summary>
+  public void AssertExecutedInOrder()
+  {
+    var expected = 0;
+    foreach (var e in Device.Events.Where(e => e.Kind == DeviceEventKind.Executed))
+    {
+      if (e.Text.StartsWith("SET ", StringComparison.Ordinal))
+      {
+        expected = int.Parse(e.Text["SET ".Length..], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(expected, e.Value);
+      }
+      else if (e.Text == "GET")
+      {
+        Assert.True(e.Value == expected, $"{e.Number} の GET は {e.Value} を読んだが、それまでに実行した SET の値は {expected}");
+      }
+    }
+  }
+
+  /// <summary>
+  /// 送った照会の各回について、模擬機器が GET で読んだ値、denbun が受信した応答、結果の処理に渡った値と受信順が一致する。
+  /// 照会の各回は、トレースの操作の ID で区別する。送った回は、模擬機器が受信して実行した回と、順に 1 対 1 で対応する。
+  /// </summary>
+  public void AssertEachPollMatches(int polled)
+  {
+    var attempts = PollAttempts(Wire($"GET {polled}"));
+    Assert.All(attempts, a => Assert.Single(a, t => t.Kind == TraceKind.Sending));
+    var executed = Device.Of(DeviceEventKind.Executed, polled);
+    Assert.Equal(attempts.Count, Device.Of(DeviceEventKind.Received, polled).Count);
+    Assert.Equal(attempts.Count, executed.Count);
+
+    var results = new List<(int? Value, long? Sequence)>();
+    for (var i = 0; i < attempts.Count; i++)
+    {
+      var result = Assert.Single(attempts[i], t => t.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed);
+      if (result.Kind == TraceKind.Completed)
+      {
+        var received = Assert.Single(attempts[i], t => t.Kind == TraceKind.Received);
+        Assert.Equal($"VAL {polled} {executed[i].Value}", received.Frame?.Text);
+        results.Add((executed[i].Value, received.Frame?.Sequence));
+      }
+      else
+      {
+        results.Add((null, null));
+      }
+    }
+
+    Assert.Equal(results, PollEvents.Select(e => (e.Value, e.Sequence)));
+  }
+
+  /// <summary>
+  /// 2 と 3。値を設定する操作ごとに、模擬機器は 1 回だけ予定どおりの本文で受信し、<c>Executed</c> が true なら 1 回だけその値で実行し、
+  /// false なら拒否した。同じ値を 2 回実行しても、実行の記録の順と照会の値は変わらないので、ここで回数を数える。
+  /// </summary>
+  public void AssertSetsCarried(IEnumerable<(int Number, int Value, bool Executed)> sets)
+  {
+    foreach (var (number, value, executed) in sets)
+    {
+      Assert.Equal([$"SET {number} {value}"], Device.Of(DeviceEventKind.Received, number).Select(e => e.Text));
+      Assert.Equal(executed ? [$"SET {value}"] : Array.Empty<string>(), Device.Of(DeviceEventKind.Executed, number).Select(e => e.Text));
+      Assert.Equal(executed ? 0 : 1, Device.Of(DeviceEventKind.Rejected, number).Count);
+    }
   }
 
   /// <summary>4 と 5 を、この組で呼び出した全ての操作について確かめる。</summary>

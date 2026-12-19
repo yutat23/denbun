@@ -160,19 +160,14 @@ public class RepeatedPollingFaultTests
     await steps.RunAsync("全体の確認", async () =>
     {
       // 実行の記録、受信した応答、結果の処理に渡った値を先に照合する。その後で、場面ごとに届いた結果を予定と比べる
-      AssertExecutedInOrder(session);
-      AssertEachPollMatches(session, polled);
+      session.AssertExecutedInOrder();
+      session.AssertEachPollMatches(polled);
 
       // 7 の 1 件目だけが onError
       Assert.Equal([0, 10, 10, 20, 30, 30, 50, null, 50, 60], session.PollEvents.Select(e => e.Value));
       Assert.Single(session.PollEvents, e => e.Error is not null);
       AssertNotResent(session, polled);
-      foreach (var (number, value, executed) in sets)
-      {
-        Assert.Equal([$"SET {number} {value}"], session.Device.Of(DeviceEventKind.Received, number).Select(e => e.Text));
-        Assert.Equal(executed ? [$"SET {value}"] : Array.Empty<string>(), session.Device.Of(DeviceEventKind.Executed, number).Select(e => e.Text));
-        Assert.Equal(executed ? 0 : 1, session.Device.Of(DeviceEventKind.Rejected, number).Count);
-      }
+      session.AssertSetsCarried(sets);
 
       Assert.Equal([10, 20, 30, 40, 50, 60], sets.Select(s => s.Value));
       await session.AssertAllRecordedAsync();
@@ -201,57 +196,6 @@ public class RepeatedPollingFaultTests
     await Wait.UntilAsync(() => session.Device.IsClosed(old), $"古い接続 {old} が閉じられる");
   }
 
-  /// <summary>
-  /// 実行の記録を順に読み、各 GET が読み取った値が、それまでに実行した最後の SET の値と一致する。
-  /// 値の変更と読み取りは、模擬機器の中で記録と同じ順にそろえてある。
-  /// </summary>
-  private static void AssertExecutedInOrder(FaultSession session)
-  {
-    var expected = 0;
-    foreach (var e in session.Device.Events.Where(e => e.Kind == DeviceEventKind.Executed))
-    {
-      if (e.Text.StartsWith("SET ", StringComparison.Ordinal))
-      {
-        expected = int.Parse(e.Text["SET ".Length..], CultureInfo.InvariantCulture);
-        Assert.Equal(expected, e.Value);
-      }
-      else if (e.Text == "GET")
-      {
-        Assert.True(e.Value == expected, $"{e.Number} の GET は {e.Value} を読んだが、それまでに実行した SET の値は {expected}");
-      }
-    }
-  }
-
-  /// <summary>
-  /// 送った照会の各回について、模擬機器が GET で読んだ値、denbun が受信した応答、結果の処理に渡った値が一致する。
-  /// 照会の各回は、トレースの操作の ID で区別する。送った回は、模擬機器が受信して実行した回と、順に 1 対 1 で対応する。
-  /// </summary>
-  private static void AssertEachPollMatches(FaultSession session, int polled)
-  {
-    var attempts = session.PollAttempts(session.Wire($"GET {polled}"));
-    Assert.All(attempts, a => Assert.Single(a, t => t.Kind == TraceKind.Sending));
-    var executed = session.Device.Of(DeviceEventKind.Executed, polled);
-    Assert.Equal(attempts.Count, session.Device.Of(DeviceEventKind.Received, polled).Count);
-    Assert.Equal(attempts.Count, executed.Count);
-
-    var results = new List<int?>();
-    for (var i = 0; i < attempts.Count; i++)
-    {
-      var result = Assert.Single(attempts[i], t => t.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed);
-      if (result.Kind == TraceKind.Completed)
-      {
-        var received = Assert.Single(attempts[i], t => t.Kind == TraceKind.Received);
-        Assert.Equal($"VAL {polled} {executed[i].Value}", received.Frame?.Text);
-        results.Add(executed[i].Value);
-      }
-      else
-      {
-        results.Add(null);
-      }
-    }
-
-    Assert.Equal(results, session.PollEvents.Select(e => e.Value));
-  }
 
   /// <summary>2 と 7。照会以外の電文は、受信が 1 回まで。照会は、上の対応づけで各回 1 回だけ送ったことを確かめる。</summary>
   private static void AssertNotResent(FaultSession session, int polled)
