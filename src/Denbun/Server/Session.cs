@@ -86,7 +86,7 @@ public sealed partial class Session
     return SendAsync(copy, _options.Framing!.Describe(copy), cancellationToken, isRaw: true);
   }
 
-  private async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw = false)
+  internal async Task SendAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw = false)
   {
     await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
     try

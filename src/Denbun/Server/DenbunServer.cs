@@ -97,6 +97,42 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     }
   }
 
+  /// <summary>現在の送信先に同じ通知を送り、接続ごとの書き込み結果を返す。</summary>
+  /// <remarks>
+  /// 開始後に接続した相手には送らない。途中の切断やキャンセルは個別の結果に残す。
+  /// 書き込み開始後のキャンセルは <see cref="Session.SendAsync(string, CancellationToken)"/> と同じく受け付けない。
+  /// </remarks>
+  public Task<BroadcastResult> BroadcastAsync(string text, CancellationToken cancellationToken = default)
+      => BroadcastAsync(_options.Framing!.Encode(text), text, false, cancellationToken);
+
+  /// <summary>組み立て済みのバイト列を現在の送信先に一斉送信する。終端は付けない。</summary>
+  public Task<BroadcastResult> BroadcastRawAsync(byte[] data, CancellationToken cancellationToken = default)
+  {
+    var copy = OutgoingMessage.CopyNonEmpty(data ?? throw new ArgumentNullException(nameof(data)), nameof(data));
+    return BroadcastAsync(copy, _options.Framing!.Describe(copy), true, cancellationToken);
+  }
+
+  private async Task<BroadcastResult> BroadcastAsync(byte[] data, string text, bool raw, CancellationToken token)
+  {
+    token.ThrowIfCancellationRequested();
+    var targets = Sessions;
+    var results = await Task.WhenAll(targets.Select(SendAsync)).ConfigureAwait(false);
+    return new BroadcastResult(targets.Count, results.OfType<BroadcastFailure>().ToArray());
+
+    async Task<BroadcastFailure?> SendAsync(Session session)
+    {
+      try
+      {
+        await session.SendAsync(data, text, token, raw).ConfigureAwait(false);
+        return null;
+      }
+      catch (Exception ex) when (ex is DenbunException or OperationCanceledException)
+      {
+        return new BroadcastFailure(session.Id, session.TerminalId, ex);
+      }
+    }
+  }
+
   /// <summary>登録済みの端末を ID の完全一致で探す。接続がなければ null。</summary>
   public Session? FindSession(string terminalId)
   {

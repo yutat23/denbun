@@ -33,6 +33,66 @@ public class TerminalTests
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
+  public async Task 一斉送信で遅い相手を待たずに他の端末に届き_失敗した接続が分かる(bool cancel)
+  {
+    await using var server = new DenbunServer(Options());
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    Assert.Equal(0, (await server.BroadcastAsync("EMPTY")).Total);
+    using var a = await OpenAsync(server);
+    var slow = await RegisterAsync(server, a, "A");
+    using var b = await OpenAsync(server);
+    await RegisterAsync(server, b, "B");
+    using var c = await OpenAsync(server);
+    using var stop = new CancellationTokenSource();
+
+    // A だけ書き込み中にしておき、B が受け取った後で切断かキャンセルを起こす。
+    await slow.Writer.WaitAsync(Wait.Limit);
+    Task<BroadcastResult> sending;
+    try
+    {
+      sending = server.BroadcastAsync("ALARM", stop.Token);
+      Assert.Equal("ALARM", await b.ReadAsync());
+      Assert.False(sending.IsCompleted);
+      await RegisterAsync(server, c, "C");
+      if (cancel)
+      {
+        stop.Cancel();
+      }
+      else
+      {
+        slow.Disconnect();
+      }
+    }
+    finally
+    {
+      slow.Writer.Release();
+    }
+
+    var result = await sending.WaitAsync(Wait.Limit);
+    Assert.Equal((2, 1), (result.Total, result.Succeeded));
+    var failure = Assert.Single(result.Failures);
+    Assert.Equal((slow.Id, "A"), (failure.SessionId, failure.TerminalId));
+    if (cancel)
+    {
+      Assert.IsAssignableFrom<OperationCanceledException>(failure.Error);
+      await a.AssertSilentAsync();
+    }
+    else
+    {
+      Assert.Equal(DeliveryState.NotSent, Assert.IsType<DenbunException>(failure.Error).Delivery);
+    }
+
+    var raw = await server.BroadcastRawAsync("NEXT\r"u8.ToArray());
+    Assert.Empty(raw.Failures);
+    Assert.Equal(cancel ? 3 : 2, raw.Succeeded);
+    Assert.Equal("NEXT", await c.ReadAsync());
+    Assert.Equal("NEXT", await b.ReadAsync());
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
   public async Task 登録前は一覧に載せず_登録と一緒に届いた要求にも順に返信する(bool duplex)
   {
     var options = Options();
