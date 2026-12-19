@@ -34,7 +34,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   }
 
   /// <returns>変化がなければ null。</returns>
-  public ConnectionStateChangedEventArgs? ChangeState(ConnectionState state)
+  public ConnectionStateChangedEventArgs? ChangeState(ConnectionState state, CloseReason? reason = null)
   {
     lock (_gate)
     {
@@ -44,6 +44,11 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       }
 
       var change = new ConnectionStateChangedEventArgs(_state, state);
+      // 切断を見た側が同じスナップショットで理由も確認できるよう、状態と一緒に記録する。
+      if (reason is { Failure: not DenbunFailure.Stopped })
+      {
+        RecordError(reason.Message);
+      }
       _state = state;
       _connectedAt = null;
       if (state == ConnectionState.Connected)
@@ -147,7 +152,6 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       return;
     }
 
-    RecordError(reason.Message);
     // 長さを読む処理の例外には受信内容が入り得る。呼び出し側にだけ元の例外を渡す
     logger.LogWarning(reason.Exception is FramingException ? null : reason.Exception,
         "{Name}: 接続を失いました: {Reason}", options.Name, options.SuppressMessageContent ? reason.Failure : reason.Message);

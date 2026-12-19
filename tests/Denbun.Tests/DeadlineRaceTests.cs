@@ -84,8 +84,10 @@ public class DeadlineRaceTests
     Assert.DoesNotContain(traces, t => t.Kind == TraceKind.Completed);
   }
 
-  [Fact]
-  public async Task 期限切れの前に読み取った応答でも_解釈が期限切れより後になれば_捨てて次の接続で続ける()
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 期限切れ後に解釈した応答を捨て_解釈中でも切断理由と再接続の有無が分かる(bool autoReconnect)
   {
     using var device = new FakeDevice();
     var classifying = new ManualResetEventSlim();
@@ -93,6 +95,7 @@ public class DeadlineRaceTests
     await using var client = new DenbunClient(Create.Options(device.Port, o =>
     {
       o.ResponseTimeout = Timeout;
+      o.AutoReconnect = autoReconnect;
       o.Classify = f =>
       {
         if (f.Text == "late")
@@ -117,6 +120,7 @@ public class DeadlineRaceTests
       return r.Last.Text;
     }));
     Assert.Equal("P", await link.ReadAsync());
+    var queued = autoReconnect ? null : client.SendAsync("B");
     await link.WriteAsync("late\r");
     try
     {
@@ -124,12 +128,28 @@ public class DeadlineRaceTests
       var failure = await Create.FailureAsync(request);
       Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
       Assert.False(client.IsConnected);
-      Assert.Equal(ConnectionState.Connecting, client.GetSnapshot().State);
-      Assert.Null(client.GetSnapshot().ConnectedAt);
+      var snapshot = client.GetSnapshot();
+      Assert.Equal(autoReconnect ? ConnectionState.Connecting : ConnectionState.Stopped, snapshot.State);
+      Assert.NotNull(snapshot.LastError);
+      Assert.Null(snapshot.ConnectedAt);
+      if (queued is not null)
+      {
+        Assert.Equal(DenbunFailure.Stopped, (await Create.FailureAsync(queued)).Reason);
+        Assert.Equal(DenbunFailure.Stopped, (await Create.FailureAsync(client.SendAsync("C"))).Reason);
+        Assert.Equal(DenbunFailure.Stopped, (await Create.FailureAsync(client.SendRawAsync([1]))).Reason);
+        Assert.Equal(DenbunFailure.Stopped, (await Create.FailureAsync(client.WaitForConnectionAsync())).Reason);
+      }
     }
     finally
     {
       release.Set();
+    }
+
+    if (!autoReconnect)
+    {
+      await client.StopAsync().WaitAsync(Wait.Limit);
+      Assert.Equal(0, parsed);
+      return;
     }
 
     // 古い応答は、受信の記録にも、解釈にも、成功にも回らない

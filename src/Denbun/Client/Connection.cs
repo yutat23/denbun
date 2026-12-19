@@ -45,7 +45,8 @@ internal sealed class Connection
   private readonly ClientOptions _options;
   private readonly OperationQueue _queue;
   private readonly ClientMonitor _monitor;
-  private readonly Action _onClosing;
+  private readonly Func<CloseReason, Action?> _onClosing;
+  private Action? _afterClosing;
   private readonly Action<Frame> _onNotification;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
@@ -92,7 +93,7 @@ internal sealed class Connection
   /// <param name="options">設定。</param>
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
-  /// <param name="onClosing">切断を確定するときに、ロックの中で接続待ちの通知先を切り替える。</param>
+  /// <param name="onClosing">切断を確定するときに、ロックの中で接続待ちの通知先を切り替え、ロックの外で行う処理を返す。</param>
   /// <param name="onNotification">応答ではない電文の渡し先。</param>
   /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
@@ -103,7 +104,7 @@ internal sealed class Connection
       ClientOptions options,
       OperationQueue queue,
       ClientMonitor monitor,
-      Action onClosing,
+      Func<CloseReason, Action?> onClosing,
       Action<Frame> onNotification,
       Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
       OperationSignature? suspect = null,
@@ -1011,7 +1012,7 @@ internal sealed class Connection
       return false;
     }
 
-    _onClosing();
+    _afterClosing = _onClosing(reason);
     _reason = reason;
     return true;
   }
@@ -1021,6 +1022,7 @@ internal sealed class Connection
     _wire.Dispose();
     _closing.Cancel();
     _closed.TrySetResult(true);
+    _afterClosing?.Invoke();
 
     // 利用側が登録した処理は、戻らないこともある。接続の後始末と、操作の結果を待たせない
     Task.Run(() => _monitor.Cancel(_handlerClosing)).Forget();

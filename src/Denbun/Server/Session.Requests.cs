@@ -74,7 +74,11 @@ public sealed partial class Session
       _queue = new OperationQueue(options.MaxQueuedOperations);
       _monitor = new ClientMonitor(_options, logger, trace, session);
       Connection = new Connection(wire, _options, _queue, _monitor,
-          () => Volatile.Write(ref session._receiving, 0), static _ => { }, session: session);
+          _ =>
+          {
+            Volatile.Write(ref session._receiving, 0);
+            return null;
+          }, static _ => { }, session: session);
     }
 
     public Connection Connection { get; }

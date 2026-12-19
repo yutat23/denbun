@@ -207,11 +207,20 @@ internal sealed class ConnectionSupervisor
   {
     // 受信や操作の後始末が終わる前に、切断を決めた時点で待ち先を切り替える
     ConnectionStateChangedEventArgs? closing = null;
-    void OnClosing()
+    Action? OnClosing(CloseReason reason)
     {
       Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
       _autoStopping = !CanReconnect(0);
-      closing = _monitor.ChangeState(IsStopping ? ConnectionState.Stopped : ConnectionState.Connecting);
+      var stopping = IsStopping;
+      closing = _monitor.ChangeState(stopping ? ConnectionState.Stopped : ConnectionState.Connecting, reason);
+      if (!stopping)
+      {
+        return null;
+      }
+
+      _connected.TrySetException(OperationQueue.Stopped());
+      _connected.Task.Forget();
+      return Queue.Close;
     }
 
     var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _onNotification, _getRequestHandler, suspect, initialized);

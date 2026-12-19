@@ -393,7 +393,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   private static void Run(Poller poller, ConnectionSupervisor supervisor)
       => _ = Task.Run(() => poller.RunAsync(supervisor));
 
-  private ConnectionSupervisor GetSupervisor() => _supervisor is { IsStopping: false } supervisor ? supervisor : throw OperationQueue.Stopped();
+  private ConnectionSupervisor GetSupervisor() => _supervisor ?? throw OperationQueue.Stopped();
 
   /// <summary>動いている接続の管理。試験で、ロックを取る順序を固定するために使う。</summary>
   internal ConnectionSupervisor? Supervisor => _supervisor;
