@@ -37,6 +37,22 @@
     </div>
   </section>
 
+  <section id="terminals" class="terminals" aria-label="接続端末" hidden>
+    <div class="peer-list">
+      <div class="peer peer-header" aria-hidden="true">
+        <span>端末</span><span>状態</span><span>接続番号・アドレス</span><span>接続・切断時刻</span><span>最終通信</span><span>送信</span><span>受信</span>
+      </div>
+      <div id="peer-rows"></div>
+      <p id="peer-empty" class="note" hidden>接続した端末はありません。</p>
+    </div>
+    <div class="peer-filter">
+      <h3 id="peer-title"></h3>
+      <span id="peer-hint" class="note">端末を選ぶと履歴を絞り込めます</span>
+      <select id="session" aria-label="接続を選択" hidden></select>
+      <button id="all-peers" type="button" class="quiet" hidden>全端末を表示</button>
+    </div>
+  </section>
+
   <div class="tools" role="group" aria-label="記録の表示">
     <input id="search" type="search" placeholder="電文を検索" aria-label="電文を検索" autocomplete="off" spellcheck="false">
     <label class="check"><input id="only-problems" type="checkbox"> 失敗と切断だけ</label>

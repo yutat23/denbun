@@ -179,6 +179,68 @@ public class AppScriptTests
     Assert.False(engine.Evaluate("ui.sendResult.hidden").AsBoolean());
   }
 
+  [Fact]
+  public void 再接続後に届いた古い切断で端末を切断済みにせず_接続ごとの合計を表示する()
+  {
+    var engine = Load("peerKey", "terminalRows", "peerTotals");
+    engine.Execute("""
+        const closed = (id, terminalId) => ({ entry: { at: '12:00', closedSession: { id, terminalId, sent: 5 } } });
+        const peers = terminalRows(
+          [{ id: 5, terminalId: 'A', received: 3 }],
+          [closed(4, 'B'), closed(2, 'B'), closed(1, 'A'), closed(3, 'A')]);
+        const a = peers[0], b = peers[1];
+        """);
+    Assert.Equal("t:A", engine.Evaluate("a.key").AsString());
+    Assert.Equal(5, engine.Evaluate("a.latest.id").AsNumber());
+    Assert.True(engine.Evaluate("a.latest.disconnectedAt").IsNull());
+    Assert.Equal(4, engine.Evaluate("b.latest.id").AsNumber());
+    Assert.Equal("12:00", engine.Evaluate("b.latest.disconnectedAt").AsString());
+    Assert.Equal("5,3,1", engine.Evaluate("a.connections.map(c => c.id).join()").AsString());
+    Assert.Equal("3,10,3", engine.Evaluate("Object.values(peerTotals(a.connections, null)).join()").AsString());
+    Assert.Equal("1,5,0", engine.Evaluate("Object.values(peerTotals(a.connections, 1)).join()").AsString());
+  }
+
+  [Fact]
+  public void 登録なしの同じアドレスの接続と_接続番号を名乗る端末を区別する()
+  {
+    var engine = Load("peerKey", "terminalRows", "matchesPeer");
+    engine.Execute("""
+        const peers = terminalRows([{ id: 1, remote: 'localhost' }, { id: 2, remote: 'localhost' },
+          { id: 3, remote: 'localhost', terminalId: '1' }], []);
+        """);
+    Assert.Equal(3, engine.Evaluate("peers.length").AsNumber());
+    Assert.True(engine.Evaluate("matchesPeer({session: 1}, 's:1', null)").AsBoolean());
+    Assert.False(engine.Evaluate("matchesPeer({session: 2}, 's:1', null)").AsBoolean());
+    Assert.False(engine.Evaluate("matchesPeer({session: 3, terminalId: '1'}, 's:1', null)").AsBoolean());
+  }
+
+  [Fact]
+  public void 端末を選ぶと要求と応答を含めて絞り込めて_保存した記録にも接続番号が残る()
+  {
+    var engine = Load("peerKey", "entryOf", "matchesPeer", "isFailed", "isProblem", "isBadEvent", "hasRecord",
+        "searchText", "visibleItems", "CONTROLS", "CONTROL_NAMES", "pad", "named", "formatElapsed", "exportLines");
+    engine.Execute("""
+        const selected = 's1';
+        const ui = { search: {value: ''}, hidePolls: {}, onlyProblems: {} };
+        const sent = {session: 1, terminalId: 'A', remote: 'host', kind: 'sending', messages: ['?ID']};
+        const reply = {...sent, kind: 'received', messages: undefined, text: 'ID A'};
+        const result = {...sent, kind: 'completed', ms: 15};
+        const logs = new Map([[selected, {items: [
+          {type: 'op', sent: [sent], received: [reply], result},
+          {type: 'event', entry: {...sent, kind: 'disconnected'}},
+          {type: 'message', entry: {...sent, session: 2, terminalId: 'B'}},
+          {type: 'message', entry: {...sent, session: 3}}
+        ]}]]);
+        let selectedPeer = 't:A', selectedSession = null;
+        """);
+    Assert.Equal(3, engine.Evaluate("visibleItems().length").AsNumber());
+    Assert.Equal(2, engine.Evaluate("selectedSession = 1; visibleItems().length").AsNumber());
+    Assert.Equal(1, engine.Evaluate("ui.onlyProblems.checked = true; visibleItems().length").AsNumber());
+    Assert.Equal(1, engine.Evaluate("ui.onlyProblems.checked = false; ui.search.value = 'ID A'; visibleItems().length").AsNumber());
+    Assert.Equal(0, engine.Evaluate("selectedSession = 3; visibleItems().length").AsNumber());
+    Assert.True(engine.Evaluate("[sent, reply, result].every(e => exportLines(e)[0].includes('端末 A #1 host'))").AsBoolean());
+  }
+
   /// <summary>指定した最上位の宣言だけを取り出して実行する。</summary>
   private static Engine Load(params string[] names)
   {

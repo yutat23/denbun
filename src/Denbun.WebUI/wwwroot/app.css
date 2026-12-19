@@ -60,7 +60,7 @@ body {
 
 h1, h2, p, ul, dl, dd, figure, fieldset { margin: 0; padding: 0; border: 0; }
 ul { list-style: none; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .sr {
@@ -118,7 +118,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .lamp.failing { border-color: var(--bad); background: linear-gradient(45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%); }
 .lamp.connecting { border-color: var(--warn); background: var(--warn); animation: blink 1.2s steps(2, jump-none) infinite; }
 .stale .lamp { border-color: var(--muted); background: none; box-shadow: none; animation: none; }
-.stale :is(.targets-list, .state, .stats) { opacity: .55; }
+.stale :is(.targets-list, .state, .stats, .peer-list) { opacity: .55; }
 @keyframes blink { to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .lamp { animation: none !important; } }
 
@@ -185,6 +185,71 @@ main > .notice { margin: 1rem 1.25rem 0; }
   white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+/* 接続端末。台数が多くても下の通信履歴を読めるようにする */
+.terminals { margin: 0 1.25rem; min-width: 0; }
+.peer-list { overflow: auto; max-height: min(13rem, 25vh); border: 1px solid var(--line); border-radius: 6px; background: var(--raised); }
+.peer {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(6rem, 1.2fr) 6rem minmax(9rem, 2fr) minmax(6rem, 1fr) minmax(5rem, 1fr) 4rem 4rem;
+  align-items: center;
+  gap: .25rem .75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  padding: .5rem .875rem;
+  border: 0;
+  background: transparent;
+}
+.peer > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peer-header { position: sticky; top: 0; z-index: 1; padding-block: .3rem; font-size: .75rem; color: var(--muted); background: var(--hover); }
+.peer > :nth-last-child(-n+2) { text-align: right; }
+button.peer { cursor: pointer; border-top: 1px solid var(--line); outline-offset: -2px; }
+button.peer[aria-pressed=false]:hover { background: var(--hover); }
+.peer[aria-pressed=true] { background: color-mix(in srgb, var(--focus) 11%, var(--raised)); box-shadow: inset 3px 0 var(--focus); }
+.peer[aria-pressed=true] strong { color: var(--focus); }
+.peer-state { display: flex; align-items: center; gap: .5rem; color: var(--muted); }
+.peer-state.online { color: var(--ok); }
+.peer-state .lamp { width: .625rem; height: .625rem; margin-left: .2rem; }
+.peer-remote { font: .8125rem var(--mono); color: var(--muted); }
+.narrow-label { display: none; }
+#peer-empty { padding: .5rem .875rem; }
+.peer-filter { display: flex; flex-wrap: wrap; gap: .375rem .75rem; align-items: center; min-height: 2.875rem; padding-block: .5rem; }
+#peer-hint { font-size: .75rem; }
+.peer-filter h3 { font-size: .9375rem; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peer-filter select { max-width: 100%; padding: .125rem .375rem; border-radius: 4px; border: 1px solid var(--line); background: var(--raised); font-size: .8125rem; }
+.peer-filter button { margin-left: auto; font-size: .8125rem; }
+
+/* 小さい画面では項目名を各端末に添える */
+@media (max-width: 72rem) {
+  .peer-header { display: none; }
+  .peer { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(4rem, auto) minmax(4rem, auto); font-size: .8125rem; gap: .25rem .5rem; }
+  .peer:first-child { border-top: 0; }
+  .peer-remote { grid-column: 3 / -1; text-align: right; }
+  .peer-since { grid-column: 1; grid-row: 2; }
+  .peer-last { grid-column: 2; grid-row: 2; }
+  .peer-count { grid-row: 2; }
+  .peer > :nth-last-child(-n+2) { text-align: left; }
+  .narrow-label { display: inline; color: var(--muted); font-size: .75rem; }
+}
+@media (max-width: 44rem) {
+  .terminals { margin: 0 .75rem; }
+  .peer { padding: .375rem .625rem; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .peer-remote { grid-column: 1 / -1; grid-row: 2; text-align: left; }
+  .peer-state { grid-column: 2 / -1; justify-self: end; }
+  .peer-since { grid-row: 3; }
+  .peer-last { grid-column: 1 / -1; grid-row: 4; }
+  .peer-count { grid-row: 3; }
+  .peer-filter { min-height: 2.25rem; gap: .25rem .5rem; }
+  .peer-filter h3 { font-size: .875rem; }
+  .peer-filter select { flex: 1 1 6rem; min-width: 5rem; width: 6rem; }
+  .peer-filter button { padding-inline: .5rem; }
+  #peer-hint { font-size: .6875rem; }
+}
+@media (max-height: 38rem) {
+  main { overflow-y: auto; }
+  .log-frame { min-height: 12rem; }
 }
 
 /* 記録の道具 */
@@ -256,8 +321,12 @@ input[type=search], input[type=password], textarea {
 .time, .ms { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ms { text-align: right; }
 .who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.only-all { display: none; }
-.show-names .only-all { display: block; }
+.who { display: none; }
+.show-names .who { display: block; }
+.who span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.one-server .target-name { display: none; }
+.peer-name { color: var(--ink); font-size: .8125rem; }
+.show-names:not(.one-server) .peer-name { color: var(--muted); font-size: .75rem; }
 
 .line { display: block; padding-left: 1.5rem; text-indent: -1.5rem; overflow-wrap: anywhere; }
 .arrow { display: inline-block; width: 1.5rem; text-indent: 0; color: var(--muted); }
@@ -339,7 +408,7 @@ input[type=search], input[type=password], textarea {
   .plate h2 { font-size: 1.0625rem; }
   .overview { margin-top: .625rem; }
   .chart { display: none; }
-  .stats { gap: .25rem 1.25rem; }
+  .stats { gap: .25rem .75rem; }
   .stats dd { font-size: 1rem; }
   .tools { padding: .5rem .75rem; gap: .5rem .875rem; }
   .tools input[type=search] { flex: 1 1 8rem; }
@@ -349,7 +418,7 @@ input[type=search], input[type=password], textarea {
   .row > summary > * { grid-column: 1 / -1; }
   .row > summary > .time { grid-column: 1; font-size: .75rem; }
   .row > summary > .ms { grid-column: 2; grid-row: 1; font-size: .75rem; }
-  .show-names .row > summary > .who { grid-column: 1; grid-row: 1; font-size: .75rem; padding-left: 6rem; }
+  .show-names .row > summary > .who { display: flex; gap: .375rem; grid-column: 1; grid-row: 1; font-size: .75rem; padding-left: 6rem; }
   .show-names .row > summary > .time { grid-row: 1; }
   .day { padding-inline: .5rem; }
   .detail, .detail .detail { padding-left: .5rem; }

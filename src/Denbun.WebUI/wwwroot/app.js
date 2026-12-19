@@ -19,6 +19,7 @@ const STATES = { connected: '接続中', connecting: '接続しています', fa
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
   ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'overview', 'stats', 'chart',
+    'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
     'send-text', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
     .map((id) => [id.replace(/-(.)/g, (_, c) => c.toUpperCase()), $(id)]));
@@ -31,6 +32,8 @@ let logs = new Map(); // 接続先 → 1 行ずつの記録
 let clockOffset = 0; // アプリの時計 − この PC の時計
 let lastMessageAt = null;
 let selected = decodeURIComponent(location.hash.slice(1));
+let selectedPeer = '';
+let selectedSession = null;
 let limit = PAGE;
 let rowCount = 0;
 let runs = new WeakMap(); // 定期照会 → それを含むまとまり。表示の条件を変えると作り直す
@@ -111,7 +114,7 @@ const requestsOf = (item) => item.sent.length ? item.sent : item.result?.message
 
 function searchText(item) {
   const entries = item.type === 'op' ? [...item.sent, ...item.received, item.result ?? {}] : [item.entry];
-  return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, e.incomplete, e.remote, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
+  return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
 }
 
 /** 件数の上限で、結果だけが残った操作は出さない。応答を待たない電文と見分けられない。送信前に失敗した操作は、結果だけでも出す。 */
@@ -121,7 +124,7 @@ function visibleItems() {
   const lists = selected ? [logs.get(selected)?.items ?? []] : [...logs.values()].map((log) => log.items);
   let items = lists.length === 1 ? lists[0] : lists.flat().sort((x, y) => x.date - y.date || x.seq - y.seq);
   const query = ui.search.value.trim().toLowerCase();
-  items = items.filter((item) => hasRecord(item)
+  items = items.filter((item) => hasRecord(item) && matchesPeer(entryOf(item), selectedPeer, selectedSession)
     // 終わっていない定期照会は、すぐに結果が出るので、出てから見せる
     && !(item.poll && !item.result)
     && !(ui.hidePolls.checked && item.poll && !isFailed(item))
@@ -258,7 +261,12 @@ const receivedLines = (entries) => entries.flatMap((e) => lines('←', '受信',
 
 const nameOf = (id) => targets.find((t) => t.id === id)?.name ?? id;
 const timeCell = (date) => h('span', { class: 'time' }, formatMs(date));
-const nameCell = (item) => h('span', { class: 'who only-all' }, nameOf(item.target));
+function nameCell(item) {
+  const entry = entryOf(item);
+  const peer = entry.session ? `${entry.terminalId == null ? '' : `端末 ${entry.terminalId} · `}#${entry.session}` : '';
+  return h('span', { class: 'who', title: peer ? `${peer}  ${entry.remote}` : nameOf(item.target) },
+    h('span', { class: 'target-name' }, nameOf(item.target)), peer && h('span', { class: 'peer-name' }, peer));
+}
 
 function outcomeOf(item) {
   const result = item.result;
@@ -290,9 +298,9 @@ function buildSummary(row) {
   const { entry } = row;
   if (row.type === 'message') {
     const sent = entry.kind === 'sending';
-    const tag = entry.remote ? h('span', { class: 'tag' }, entry.remote) : h('span', { class: 'tag' }, sent ? '要求への返信' : entry.request ? '要求' : entry.ignored ? '無視' : '通知');
+    const label = entry.ignored ? '無視' : entry.request ? '要求' : entry.remote ? '' : sent ? '要求への返信' : '通知';
     const content = cell(sent ? sentLines([entry]) : receivedLines([entry]));
-    content.append(tag);
+    if (label) content.append(h('span', { class: 'tag' }, label));
     // サーバーでは、相手から受信した電文が左、こちらの応答が右になる
     const [left, right] = entry.remote && !sent ? [content, h('span')] : [h('span'), content];
     return [timeCell(row.date), nameCell(row), left, right, h('span', { class: 'ms' })];
@@ -345,6 +353,12 @@ function buildDetail(row) {
   }
   const rows = [];
   const add = (label, ...content) => rows.push(h('tr', null, h('th', { scope: 'row' }, label), h('td', null, content)));
+  const peer = entryOf(row);
+  if (peer.session) {
+    if (peer.terminalId != null) add('端末 ID', peer.terminalId);
+    add('接続番号', `#${peer.session}`);
+    add('相手', peer.remote);
+  }
   const addMessage = (entry) => {
     const sent = entry.kind === 'sending';
     const text = entry.messages?.join('\n') ?? entry.text;
@@ -366,7 +380,11 @@ function buildDetail(row) {
     if (row.type === 'message') addMessage(entry);
     else add(`${formatDay(row.date)} ${formatMs(row.date)}`, describeEvent(entry));
     if (entry.since) add('最初の失敗', formatSince(new Date(entry.since)));
-    if (entry.remote) add('相手', entry.remote);
+    if (entry.closedSession) {
+      const s = entry.closedSession;
+      add('接続時刻', formatSince(new Date(s.connectedAt)));
+      add('送受信', `送信 ${s.sent ?? 0} 件 / 受信 ${s.received ?? 0} 件`);
+    }
   }
   const content = [h('table', null, h('tbody', null, rows))];
   const message = row.type === 'op' ? resendableOf(row) : null;
@@ -421,7 +439,8 @@ function renderLog() {
   const rows = withDays(all.slice(-limit));
   const format = isHex() ? 'x' : 't';
   ui.older.hidden = all.length <= limit;
-  ui.log.classList.toggle('show-names', !selected);
+  ui.log.classList.toggle('show-names', !selected || targets.some((t) => t.id === selected && t.kind === 'server'));
+  ui.log.classList.toggle('one-server', !!selected);
 
   const used = new Set();
   let previous = null;
@@ -475,6 +494,99 @@ function createNode() {
   return node;
 }
 
+/* ---- サーバーに接続した端末 ---- */
+
+// 端末 ID は接続をまたいで同一。ID のない相手を同じ IP アドレスでまとめない。
+const peerKey = (id, session) => id == null ? `s:${session}` : `t:${id}`;
+const peerLabel = (key) => key.startsWith('t:') ? `端末 ${key.slice(2)}` : `接続 #${key.slice(2)}`;
+const entryOf = (item) => item.entry ?? item.sent[0] ?? item.received[0] ?? item.result;
+const matchesPeer = (entry, key, session) => !key || (peerKey(entry.terminalId, entry.session) === key && (!session || entry.session === session));
+
+/** 現在の接続はサーバーの一覧から、過去の接続は切断の記録から取る。古い切断が遅れても現行の接続を優先する。 */
+function terminalRows(sessions, items) {
+  const peers = new Map();
+  function add(connection, disconnectedAt) {
+    const key = peerKey(connection.terminalId, connection.id);
+    if (!peers.has(key)) peers.set(key, { key, connections: [] });
+    const peer = peers.get(key);
+    const row = { ...connection, disconnectedAt };
+    peer.connections.push(row);
+    if (!peer.latest || !disconnectedAt || (peer.latest.disconnectedAt && row.id > peer.latest.id)) peer.latest = row;
+  }
+  for (const session of sessions) add(session, null);
+  for (const item of items) {
+    if (item.entry?.closedSession) add(item.entry.closedSession, item.entry.at);
+  }
+  for (const peer of peers.values()) peer.connections.sort((a, b) => b.id - a.id);
+  return [...peers.values()].sort((a, b) => Number(!!a.latest.disconnectedAt) - Number(!!b.latest.disconnectedAt)
+    || a.key.localeCompare(b.key, 'ja'));
+}
+
+/** 再接続前の集計は切断イベントに残っている分だけを合算する。 */
+function peerTotals(connections, session) {
+  const total = { connections: 0, sent: 0, received: 0 };
+  for (const c of connections) {
+    if (session && c.id !== session) continue;
+    total.connections++;
+    total.sent += c.sent ?? 0;
+    total.received += c.received ?? 0;
+  }
+  return total;
+}
+
+function choosePeer(key, session = null) {
+  selectedPeer = key;
+  selectedSession = session;
+  hideTip();
+  renderHead();
+  refresh();
+}
+
+function renderTerminals(target, items) {
+  ui.terminals.hidden = target?.kind !== 'server';
+  if (ui.terminals.hidden) return;
+  const peers = terminalRows(target.sessions, items);
+  const current = peers.find((peer) => peer.key === selectedPeer);
+  ui.peerTitle.textContent = selectedPeer ? `${peerLabel(selectedPeer)} の通信履歴` : '全端末の通信履歴';
+  ui.allPeers.hidden = !selectedPeer;
+  ui.peerHint.hidden = !!selectedPeer || !peers.length;
+  ui.session.hidden = !selectedSession && (current?.connections.length ?? 0) < 2;
+  ui.peerEmpty.hidden = !!peers.length;
+  if (!ui.session.hidden) {
+    const options = (current?.connections ?? []).map((s) => [s.id, `#${s.id}  ${formatSince(new Date(s.connectedAt))}〜${s.disconnectedAt ? formatSince(new Date(s.disconnectedAt)) : '現在'}`]);
+    if (selectedSession && !options.some(([id]) => id === selectedSession)) options.push([selectedSession, `#${selectedSession}  記録なし`]);
+    setChildren(ui.session, JSON.stringify(options), () => [
+      h('option', { value: '' }, 'すべての接続'),
+      ...options.map(([id, text]) => h('option', { value: id }, text)),
+    ]);
+    ui.session.value = selectedSession ?? '';
+  }
+
+  const focused = document.activeElement?.dataset?.peer;
+  const signature = JSON.stringify([formatDay(now()), selectedPeer, peers.map((p) => p.latest)]);
+  setChildren(ui.peerRows, signature, () => peers.map(({ key, latest: s }) => {
+    const online = !s.disconnectedAt;
+    const state = online ? '接続中' : '切断済み';
+    const since = formatSince(new Date(s.disconnectedAt ?? s.connectedAt));
+    const last = s.lastActivity ? formatSince(new Date(s.lastActivity)) : '—';
+    return h('button', {
+      type: 'button', class: 'peer', 'data-peer': key, 'aria-pressed': String(selectedPeer === key),
+      onclick: () => choosePeer(key === selectedPeer ? '' : key),
+    },
+    h('strong', { title: peerLabel(key) }, peerLabel(key)),
+    h('span', { class: `peer-state ${online ? 'online' : ''}` }, h('i', { class: `lamp ${online ? 'connected' : ''}` }), state),
+    h('span', { class: 'peer-remote', title: s.remote }, `#${s.id}  ${s.remote}`),
+    h('span', { class: 'peer-since' }, h('span', { class: 'narrow-label' }, online ? '接続 ' : '切断 '), since),
+    h('span', { class: 'peer-last' }, h('span', { class: 'narrow-label' }, '最終通信 '), last),
+    h('span', { class: 'peer-count' }, h('span', { class: 'narrow-label' }, '送信 '), (s.sent ?? 0).toLocaleString()),
+    h('span', { class: 'peer-count' }, h('span', { class: 'narrow-label' }, '受信 '), (s.received ?? 0).toLocaleString()));
+  }));
+  if (focused && document.activeElement.dataset.peer !== focused) {
+    [...ui.peerRows.children].find((el) => el.dataset.peer === focused)?.focus({ preventScroll: true });
+  }
+  return current?.connections;
+}
+
 /* ---- 接続先と要点 ---- */
 
 function targetNote(target) {
@@ -486,10 +598,14 @@ function targetNote(target) {
 function renderTargets() {
   const down = targets.filter((t) => t.state === 'failing');
   const clients = targets.filter((t) => t.kind === 'client');
+  const servers = targets.filter((t) => t.kind === 'server');
+  const connected = clients.filter((t) => t.state === 'connected').length;
+  const terminals = servers.reduce((n, t) => n + t.sessions.length, 0);
   ui.appTitle.textContent = title;
   ui.appSummary.textContent = !targets.length ? '接続先がありません'
     : down.length ? `${down.length}台がつながっていません`
-      : clients.length && clients.every((t) => t.state === 'connected') ? 'すべて接続中' : `${targets.filter((t) => t.state === 'connected').length} / ${clients.length}台が接続中`;
+      : servers.length ? `接続端末 ${terminals} 台${clients.length ? `　機器 ${connected}/${clients.length} 台` : ''}`
+        : connected === clients.length ? 'すべて接続中' : `${connected} / ${clients.length}台が接続中`;
   document.title = down.length ? `✕${down.length} ${title}` : title;
   const color = lastMessageAt === null || isOffline() ? '%23888' : down.length ? '%23bf2d27' : '%2316834a';
   const icon = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='${color}'/></svg>`;
@@ -531,19 +647,23 @@ function renderHead() {
         `${target ? '' : `${t.name}: `}${formatSince(new Date(t.since))} からつながっていません。${t.problem ?? ''}${target ? ' 自動でつなぎ直しています。' : ''}`)));
   }
 
+  const items = logs.get(selected)?.items ?? [];
+  ui.hidePolls.parentElement.hidden = target?.kind === 'server';
+  const connections = renderTerminals(target, items);
   ui.overview.hidden = !target;
   if (!target) return;
-  const ops = (logs.get(target.id)?.items ?? []).filter((item) => item.type === 'op' && item.result && !item.result.canceled && (isFailed(item) || item.received.length));
+  const ops = items.filter((item) => item.type === 'op' && matchesPeer(entryOf(item), selectedPeer, selectedSession)
+    && item.result && !item.result.canceled && (isFailed(item) || item.received.length));
   const times = ops.filter((item) => !isFailed(item)).map((item) => item.result.ms).sort((x, y) => x - y);
   const count = (value) => (value ?? 0).toLocaleString();
+  const totals = selectedPeer ? peerTotals(connections ?? [], selectedSession) : target;
   const stats = [
-    ['送信', count(target.sent)],
-    ['受信', count(target.received)],
+    [selectedPeer ? '選択分の送信' : '送信', count(totals.sent)],
+    [selectedPeer ? '選択分の受信' : '受信', count(totals.received)],
     times.length && ['応答時間(中央値)', formatElapsed(times[Math.floor((times.length - 1) / 2)])],
-    target.kind === 'client' && ['接続した回数', count(target.connections)],
+    [selectedPeer ? '対象接続数' : target.kind === 'client' ? '接続した回数' : '累計接続数', count(totals.connections)],
     target.queued && ['順番待ち', count(target.queued)],
     target.dropped && ['捨てた通知', count(target.dropped), 'bad'],
-    ...(target.sessions ?? []).map((s) => ['接続中の相手', s.remote]),
   ].filter(Boolean);
   setChildren(ui.stats, JSON.stringify(stats), () => stats.map(([label, value, kind]) => h('div', { class: kind }, h('dt', null, label), h('dd', null, value))));
   renderChart(ops.slice(-MAX_BARS));
@@ -732,6 +852,7 @@ function save() {
     `${title} 通信の記録`,
     `保存した時刻: ${formatDay(now())} ${formatTime(now())}`,
     ...list.map((t) => `接続先: ${t.name} (${t.address})`),
+    ...(selectedPeer ? [named(peerLabel(selectedPeer)) + (selectedSession ? ` 接続 #${selectedSession}` : '')] : []),
     '',
     ...entries.flatMap((e) => exportLines(e).map((line) => `${formatDay(e.date)} ${formatMs(e.date)}  ${selected ? '' : `${nameOf(e.target)}  `}${line}`)),
     '',
@@ -742,14 +863,14 @@ function save() {
 }
 
 function exportLines(e) {
-  const who = e.remote ? ` (${e.remote})` : '';
+  const who = e.session ? ` (${e.terminalId == null ? '' : `端末 ${named(e.terminalId)} `}#${e.session} ${e.remote})` : '';
   if (e.kind === 'sending' || e.kind === 'received') {
     const text = e.messages?.map(named).join(' / ') ?? (e.text !== undefined ? named(e.text + (e.terminator ?? '')) : `${e.size} バイト`);
     return [`${e.kind === 'sending' ? '送信 →' : '受信 ←'}${who} ${text}${e.hex ? `  [${spaced(e.hex, e.size)}]` : ''}`];
   }
-  if (e.kind === 'completed') return [`完了 ${formatElapsed(e.ms)}`];
-  if (e.kind === 'rejected') return [`機器が拒否${e.error ? ` ${e.error}` : ''}`];
-  if (e.kind === 'failed') return [`失敗 ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
+  if (e.kind === 'completed') return [`完了${who} ${formatElapsed(e.ms)}`];
+  if (e.kind === 'rejected') return [`機器が拒否${who}${e.error ? ` ${e.error}` : ''}`];
+  if (e.kind === 'failed') return [`失敗${who} ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
   if (e.kind === 'connected') return [`接続${who}`];
   if (e.kind === 'connectFailed') return [`接続できません${e.count > 1 ? ` (${e.count}回)` : ''}: ${e.error ?? ''}`];
   return [`切断${who}: ${e.error ?? ''}`, ...(e.incomplete ? [`終端が届かないまま残ったデータ: ${named(e.incomplete)}`] : [])];
@@ -776,6 +897,8 @@ function select(id) {
   // 書きかけの電文を、別の機器に送らないようにする
   drafts.set(identityOf(selected), ui.sendText.value);
   selected = id;
+  selectedPeer = '';
+  selectedSession = null;
   ui.sendText.value = drafts.get(identityOf(id)) ?? '';
   runs = new WeakMap();
   history.replaceState(null, '', id ? `#${id}` : location.pathname + location.search);
@@ -821,6 +944,10 @@ function connect() {
     if (update.title) title = update.title;
     if (update.send) sendMode = update.send;
     if (update.targets) targets = update.targets;
+    if (restarted || (selected && !targets.some((t) => t.id === selected))) {
+      selectedPeer = '';
+      selectedSession = null;
+    }
     if (restarted && identityOf(selected) !== selectedIdentity) {
       // 再起動で番号が入れ替わった。同じ接続先を選び直し、なければ選択を解く
       const draft = ui.sendText.value;
@@ -833,7 +960,7 @@ function connect() {
     }
     if (selected && !targets.some((t) => t.id === selected)) selected = '';
     for (const entry of update.entries ?? []) addEntry(entry);
-    if (!following && !update.reset) unseen += (update.entries ?? []).filter((e) => (!selected || e.target === selected) && !e.poll && e.kind !== 'completed').length;
+    if (!following && !update.reset) unseen += (update.entries ?? []).filter((e) => (!selected || e.target === selected) && matchesPeer(e, selectedPeer, selectedSession) && !e.poll && e.kind !== 'completed').length;
     renderOffline();
     render();
   };
@@ -859,6 +986,8 @@ ui.older.addEventListener('click', () => {
   ui.log.scrollTop += anchor.getBoundingClientRect().top - top;
 });
 const refresh = () => { runs = new WeakMap(); limit = PAGE; following = true; unseen = 0; renderLog(); };
+ui.allPeers.addEventListener('click', () => choosePeer(''));
+ui.session.addEventListener('change', () => choosePeer(selectedPeer, Number(ui.session.value) || null));
 ui.search.addEventListener('input', refresh);
 ui.onlyProblems.addEventListener('change', refresh);
 ui.hidePolls.addEventListener('change', refresh);
