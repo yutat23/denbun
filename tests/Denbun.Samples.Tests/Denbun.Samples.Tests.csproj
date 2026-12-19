@@ -23,6 +23,7 @@
 
   <!-- サンプルの機器クラスとスタブを、そのまま取り込んで確かめる -->
   <ItemGroup>
+    <Compile Include="../Denbun.Soak/ResourceSample.cs" Link="ResourceSample.cs" />
     <Compile Include="../Denbun.Tests/TestHelpers.cs" Link="TestHelpers.cs" />
     <Compile Include="../../samples/Denbun.Sample.Emulator/SwitcherEmulator.cs" Link="Samples/SwitcherEmulator.cs" />
     <Compile Include="../../samples/Denbun.Sample/Switcher.cs" Link="Samples/Switcher.cs" />

@@ -34,6 +34,7 @@ client.Start();
 try
 {
   Console.WriteLine("seconds,requests,connections,queued,liveRequestTasks,handles,managedBytes,workingSetBytes,logs");
+  var samples = new List<ResourceSample>(batches);
   var tasks = new List<WeakReference>();
   for (var batch = 1; batch <= batches; batch++)
   {
@@ -58,8 +59,11 @@ try
     process.Refresh();
     // macOS では Process.HandleCount が 0 になる。列挙用の記述子を含め、同じ条件で比べる。
     var handles = OperatingSystem.IsMacOS() ? Directory.EnumerateFileSystemEntries("/dev/fd").Count() : process.HandleCount;
-    Console.WriteLine($"{elapsed.ElapsedMilliseconds / 1000},{batch * size},{status.ConnectionCount},{status.QueuedOperations},{tasks.Count},{handles},{memory},{process.WorkingSet64},{log.Count}");
+    samples.Add(new ResourceSample(tasks.Count, handles, memory, process.WorkingSet64));
+    Console.WriteLine($"{elapsed.ElapsedMilliseconds / 1000},{batch * size},{status.ConnectionCount},{status.QueuedOperations},{tasks.Count},{handles},{memory},{samples[^1].WorkingSet},{log.Count}");
   }
+
+  ResourceSample.Check(samples);
 }
 finally
 {
