@@ -23,10 +23,15 @@ internal sealed class Switcher(DenbunClient client)
   public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
       => client.RequestAsync(Routing, cancellationToken);
 
-  public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+  // 端末に状態を配信するときは、別の操作や再接続より前の結果を見分ける。
+  public Request<(int Input, long Sequence, long Connection)> FirstInput { get; } = Request
+      .Create("P")
+      .Parse(response => (ParseRouting(GetBody(response))[0], response.Last.Sequence, client.GetSnapshot().ConnectionCount));
+
+  public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
       => client.RequestAsync(
           Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
-              ? true
+              ? response.Last.Sequence
               // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
               : throw new FormatException("切替の応答に本文があります。")),
           cancellationToken);

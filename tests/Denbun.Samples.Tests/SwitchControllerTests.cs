@@ -10,6 +10,44 @@ namespace Denbun.Samples.Tests;
 public sealed class SwitchControllerTests
 {
   [Fact]
+  public async Task 定期照会の応答待ちで切り替えても古い状態を後から通知しない()
+  {
+    using var stub = new FakeDevice();
+    var options = SwitchController.Device(stub.Port);
+    options.QueueTimeout = options.ResponseTimeout = TimeSpan.FromSeconds(5);
+    await using var device = new DenbunClient(options);
+    await using var server = new DenbunServer(TerminalProtocol.Server(0));
+    using var controller = new SwitchController(server, device);
+    await controller.StartAsync(default);
+    await server.StartAsync();
+    var notices = new ConcurrentQueue<string>();
+    await using var a = StartTerminal("A", server.Port, notices);
+    await a.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    device.Start();
+    using var link = await stub.AcceptAsync();
+    var poll = Assert.Single(device.GetPolls());
+    Assert.Equal(("映像切替状態", TimeSpan.FromSeconds(1)), (poll.Name, poll.Interval));
+    Assert.Equal("P", await link.ReadAsync());
+
+    // 先に切替処理が通知の順番を確保する。照会の応答は切替前だが、結果の処理は切替後になる。
+    var change = a.RequestAsync("?SET 3");
+    await Wait.UntilAsync(() => device.GetSnapshot().QueuedOperations == 1, "切替が送信待ち");
+    await link.WriteAsync("1;2;3;4#");
+    Assert.Equal("X1=3", await link.ReadAsync());
+    await link.WriteAsync("#");
+    Assert.Equal("OK", (await change).Text);
+    await Wait.UntilAsync(() => device.GetPolls()[0].SuccessCount == 1, "照会結果の処理完了");
+
+    // 切替器側での変更は次の定期照会で通知する。
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("5;2;3;4#");
+    await Wait.UntilAsync(() => notices.Contains("!INPUT 5"), "切替器の変更通知");
+    Assert.Equal(["!INPUT 3", "!INPUT 5"], notices);
+    await controller.StopAsync(default);
+    Assert.Empty(device.GetPolls());
+  }
+
+  [Fact]
   public async Task 二端末で切替を共有し_応答が消えたときは再送せず照会し_機器が停止したら操作を送らない()
   {
     using var stub = new SwitcherStub(new ServerOptions

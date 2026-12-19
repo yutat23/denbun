@@ -9,6 +9,9 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
 {
   private readonly Switcher _switcher = new(device);
   private readonly SemaphoreSlim _operations = new(1, 1);
+  private readonly SemaphoreSlim _disconnected = new(0);
+  private IDisposable? _poll;
+  private long _lastSequence;
   private string? _lastState;
 
   public static ClientOptions Device(int port) => new()
@@ -24,18 +27,65 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
   public override Task StartAsync(CancellationToken cancellationToken)
   {
     server.Handle(HandleAsync);
+    device.StateChanged += OnStateChanged;
+    _poll = device.Poll("映像切替状態", _switcher.FirstInput, TimeSpan.FromSeconds(1), OnRoutingAsync);
     return base.StartAsync(cancellationToken);
   }
 
   protected override async Task ExecuteAsync(CancellationToken stoppingToken)
   {
-    // 端末からの操作がなくても、故障・復旧や切替器側での変更を両端末に知らせる。
-    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-    do
+    try
     {
-      await RefreshAsync(stoppingToken);
+      // 切断中は Poll が動かない。状態変化の通知では合図だけ出し、送信はここで行う。
+      while (true)
+      {
+        await _disconnected.WaitAsync(stoppingToken);
+        await _operations.WaitAsync(stoppingToken);
+        try
+        {
+          if (!device.IsConnected)
+          {
+            await PublishAsync("OFFLINE");
+          }
+        }
+        finally
+        {
+          _operations.Release();
+        }
+      }
     }
-    while (await timer.WaitForNextTickAsync(stoppingToken));
+    finally
+    {
+      device.StateChanged -= OnStateChanged;
+      _poll?.Dispose();
+    }
+  }
+
+  private void OnStateChanged(object? sender, ConnectionStateChangedEventArgs change)
+  {
+    if (change.Previous == ConnectionState.Connected)
+    {
+      _disconnected.Release();
+    }
+  }
+
+  private async Task OnRoutingAsync((int Input, long Sequence, long Connection) reading, CancellationToken token)
+  {
+    await _operations.WaitAsync(token);
+    try
+    {
+      // 応答を待つ間は操作を優先する。通知の順番が来るまでに切り替わったり、つなぎ直した場合は捨てる。
+      var current = device.GetSnapshot();
+      if (current.State == ConnectionState.Connected && current.ConnectionCount == reading.Connection && reading.Sequence > _lastSequence)
+      {
+        _lastSequence = reading.Sequence;
+        await PublishAsync($"INPUT {reading.Input}");
+      }
+    }
+    finally
+    {
+      _operations.Release();
+    }
   }
 
   private async Task<Reply> HandleAsync(Session session, Frame frame, CancellationToken token)
@@ -63,7 +113,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
       }
 
       Console.WriteLine($"端末 {id} から切替器へ X1={input}");
-      await _switcher.SwitchAsync(1, input, token);
+      _lastSequence = await _switcher.SwitchAsync(1, input, token);
       await PublishAsync($"INPUT {input}");
       return Reply.Text("OK");
     }
@@ -94,8 +144,9 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
       {
         try
         {
-          var routing = await _switcher.GetRoutingAsync(token);
-          state = $"INPUT {routing[0]}";
+          var reading = await device.RequestAsync(_switcher.FirstInput, token);
+          _lastSequence = reading.Sequence;
+          state = $"INPUT {reading.Input}";
         }
         catch (Exception ex) when (ex is DenbunException or DeviceException)
         {

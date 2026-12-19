@@ -538,7 +538,9 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 3. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
 4. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
 
-The controller checks the switcher once a second. All addresses are 127.0.0.1. To customize ports, use the argument order shown in `device 15202`, `controller 15201 15202`, `A 15201` and `B 15201`.
+Select `switcher` to see the `映像切替状態` poll. It runs on connection and one second after each run finishes. A terminal's `?GET` triggers a separate query. The controller checks the response sequence and connection count to discard stale readings. Polling pauses while disconnected, so the controller listens to `StateChanged` for disconnects.
+
+All addresses are 127.0.0.1. To customize ports, use the argument order shown in `device 15202`, `controller 15201 15202`, `A 15201` and `B 15201`.
 
 #### Connection limits and disconnection
 
