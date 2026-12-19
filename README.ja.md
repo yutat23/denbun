@@ -707,6 +707,16 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 
 接続状態の表示には `IsConnected` を使います。未接続時の新しい指示をその場で断る場合は `FailIfNotConnected = true` を指定してください。送信待ちに加える時点で判定します。
 
+### 機器エミュレータ
+
+[Denbun.Emulator](./src/Denbun.Emulator/README.md) では、機器固有の処理が終わってから、無応答、応答遅延、不正応答、返信前の切断を再現できます。`net10.0` と `netstandard2.0` に対応します。次のサンプルは .NET 10 で動きます。
+
+```sh
+dotnet run --project samples/Denbun.Sample.Emulator
+```
+
+[切替器の画面](http://localhost:8081/#s0)で「異常設定・切断」を開き、「無応答」「操作のみ」「次の1回」を適用します。「試験用クライアント」から `X1=7` を送ると結果不明になります。再接続後に `P` を送ると出力 1 が入力 7 に変わっていることを確認できます。[外部アプリや 3 階層サンプルと組み合わせる手順](./samples/Denbun.Sample.Emulator/README.md)もあります。
+
 ### 監視画面(Web UI)
 
 `Denbun.WebUI` は、接続の状態と電文のやり取りをブラウザで見るための別パッケージです。画面が不要なら、入れる必要はありません。
@@ -772,6 +782,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 - [Denbun.Sample.Terminals](#操作端末と制御サーバー) で、端末 2 台とサーバーを起動し、双方向の照会、一斉通知、再接続を試せます。[切替器を加えた 3 階層の例](#3階層で切替器を操作する)では応答が消えた場合の動きも確認できます。
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): 長さと BCC を持つバイナリの電文、設定ファイルから読んだ接続先に機器の通信設定を加える書き方、同じ機種の 2 台の登録、状態の保持。`dotnet run --project samples/Denbun.Sample.Monitor` で、機器がなくても動きます。
 - [Denbun.Guide](./samples/Denbun.Guide): [機器クラスの書き方](./docs/device-guide.ja.md)に載せたコード。ログイン、通知、機器からの要求を扱う架空のミキサー。テストは [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests) にあります。
+- [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): 映像切替器。Web 画面で異常設定と端末ごとの切断を試せます。切替結果は再起動後も保持します。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): .NET Framework 4.8 のコンソールアプリ。
 

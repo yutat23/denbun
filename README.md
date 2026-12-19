@@ -707,6 +707,16 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 
 Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new commands while offline. The check runs when the operation enters the queue.
 
+### Device emulator
+
+[Denbun.Emulator](./src/Denbun.Emulator/README.md) supports `net10.0` and `netstandard2.0`. It can drop, delay or replace a reply, or close the connection after the device has processed a command. Run the [switcher sample](./samples/Denbun.Sample.Emulator/README.md) on .NET 10.
+
+```sh
+dotnet run --project samples/Denbun.Sample.Emulator
+```
+
+Open the [switcher](http://localhost:8081/#s0), choose 異常設定・切断 and apply the defaults with 設定を適用. Select 試験用クライアント and send `X1=7`. The switch succeeds but the reply is lost. Send `P` after reconnecting to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when 操作のみ is selected.
+
 ### Monitoring page (Web UI)
 
 Select a client or server and click [適用中の設定](./docs/images/webui-settings.png) to inspect its active settings.
@@ -772,6 +782,7 @@ If messages carry passwords or personal information, check where each kind of ou
 - [Denbun.Sample.Terminals](#operator-terminals-and-control-server) demonstrates two-way requests, broadcasts and reconnection with two terminals and a control server. [Add the video switcher](#terminals-control-server-and-video-switcher) to simulate a lost reply.
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): Binary messages with a length and a BCC, adding the settings a device needs to a connection read from the configuration file, registering two devices of the same model, and keeping the device state. Run it without a device using `dotnet run --project samples/Denbun.Sample.Monitor`.
 - [Denbun.Guide](./samples/Denbun.Guide): The code shown in the device class guide (in Japanese): a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
+- [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): A switcher with persistent routing, fault controls and per-connection disconnection from the monitoring page.
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): A .NET Framework 4.8 console application.
 
