@@ -70,15 +70,15 @@ public class WebUITests
     var data = (await stream.ReadAsync()).Data;
     Assert.DoesNotContain("PRIVATE", data.GetRawText());
     Assert.Equal(record, data.GetRawText().Contains("SENSITIVE"));
-    Assert.Contains("合言葉あり", Values(data.GetProperty("webSettings"))["画面からの送信設定"]);
+    Assert.Equal(new SettingValue("settingWithToken"), Values(data.GetProperty("webSettings"))["settingAllowSend"]);
     var values = Settings(data, "c1");
-    Assert.Equal("固定間隔", values["方式"]);
-    Assert.Equal("2 回", values["再試行の上限"]);
-    Assert.False(values.ContainsKey("最大待ち時間"));
-    Assert.Equal("30秒", values["最初の確認まで"]);
-    Assert.Equal("即時失敗", values["未接続時の新規要求"]);
-    Assert.Equal("照会間隔を待つ", values["接続後の初回 Poll"]);
-    Assert.Equal("500 ms", values["応答の期限"]);
+    Assert.Equal(new SettingValue("settingFixed"), values["settingStrategy"]);
+    Assert.Equal(new SettingValue("settingCount", "2"), values["settingMaxRetries"]);
+    Assert.False(values.ContainsKey("settingMaxDelay"));
+    Assert.Equal(new SettingValue("seconds", "30"), values["settingKeepAliveTime"]);
+    Assert.Equal(new SettingValue("settingFailNow"), values["settingWhenOffline"]);
+    Assert.Equal(new SettingValue("settingWaitInterval"), values["settingFirstPoll"]);
+    Assert.Equal(new SettingValue("milliseconds", "500"), values["settingResponseDeadline"]);
 
     await site.Client.RequestAsync("P");
     Assert.False((await stream.ReadAsync()).Data.TryGetProperty("settings", out _));
@@ -97,17 +97,17 @@ public class WebUITests
     }
     while (!data.TryGetProperty("settings", out _));
     var serverValues = Settings(data, "s2");
-    Assert.Equal("8 台", serverValues["同時接続数"]);
-    Assert.Equal("無効", serverValues["TCP KeepAlive"]);
-    Assert.Equal("90秒", serverValues["無受信で切断"]);
-    Assert.Equal("独自の切り出し", serverValues["切り出し"]);
-    Assert.False(serverValues.ContainsKey("送信終端"));
+    Assert.Equal(new SettingValue("settingDevices", "8"), serverValues["settingConnections"]);
+    Assert.Equal(new SettingValue("settingDisabled"), serverValues["settingKeepAlive"]);
+    Assert.Equal(new SettingValue("seconds", "90"), serverValues["settingIdleTimeout"]);
+    Assert.Equal(new SettingValue("settingCustom"), serverValues["settingFraming"]);
+    Assert.False(serverValues.ContainsKey("settingSendTerminator"));
 
-    static Dictionary<string, string> Settings(JsonElement data, string id) =>
+    static Dictionary<string, SettingValue> Settings(JsonElement data, string id) =>
         data.GetProperty("settings").GetProperty(id).EnumerateArray().SelectMany(g => Values(g)).ToDictionary();
 
-    static Dictionary<string, string> Values(JsonElement group) =>
-        group.GetProperty("values").Deserialize<Dictionary<string, string>>()!;
+    static Dictionary<string, SettingValue> Values(JsonElement group) =>
+        group.GetProperty("values").Deserialize<Dictionary<string, SettingValue>>(JsonSerializerOptions.Web)!;
   }
 
   [Theory]
@@ -311,7 +311,10 @@ public class WebUITests
     using var http = site.CreateHttp();
     using var page = await http.GetAsync("");
     Assert.Contains("script-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
-    Assert.Contains("app.js", await page.Content.ReadAsStringAsync());
+    var html = await page.Content.ReadAsStringAsync();
+    Assert.Contains("app.js", html);
+    Assert.Contains("messages.js", html);
+    Assert.Contains("chooseLanguage", await http.GetStringAsync("messages.js"));
 
     using var stream = await Updates.OpenAsync(http);
     var first = (await stream.ReadAsync()).Data;
@@ -586,7 +589,7 @@ public class WebUITests
     using var response = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c1", message = "A" });
     Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     var result = await response.Content.ReadFromJsonAsync<JsonElement>();
-    Assert.Contains("Framing.Custom", result.GetProperty("error").GetString(), StringComparison.Ordinal);
+    Assert.Equal("customFraming", result.GetProperty("code").GetString());
     Assert.Equal("notSent", result.GetProperty("outcome").GetString());
   }
 
@@ -725,6 +728,8 @@ public class WebUITests
     Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
     var failure = await failed.Content.ReadFromJsonAsync<JsonElement>();
     Assert.Contains("Response", failure.GetProperty("error").GetString());
+    Assert.Equal("ResponseTimeout", failure.GetProperty("reason").GetString());
+    Assert.Equal(500, failure.GetProperty("responseTimeoutMs").GetDouble());
 
     // 書いた後に応答が来なかったので、届いたかどうか分からない
     Assert.Equal("unknown", failure.GetProperty("outcome").GetString());

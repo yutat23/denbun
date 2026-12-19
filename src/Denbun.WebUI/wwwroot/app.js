@@ -4,15 +4,22 @@ const PAGE = 400; // 一度に表示する行数
 const MAX_BARS = 80;
 
 const REASONS = {
-  Stopped: '停止',
-  NotConnected: '未接続',
-  QueueTimeout: '順番待ちのまま期限切れ',
-  QueueFull: '待ちが多すぎる',
-  ResponseTimeout: '応答なし',
-  ConnectionLost: '接続が切れた',
-  ProtocolViolation: '解釈できない受信データ',
+  get Stopped() { return msg('stopped'); },
+  get NotConnected() { return msg('notConnected'); },
+  get QueueTimeout() { return msg('queueTimeout'); },
+  get QueueFull() { return msg('queueFull'); },
+  get ResponseTimeout() { return msg('noResponse'); },
+  get ConnectionLost() { return msg('connectionLost'); },
+  get ProtocolViolation() { return msg('protocolViolation'); },
 };
-const STATES = { connected: '接続中', connecting: '接続しています', failing: 'つながっていません', stopped: '停止中', reconnectStopped: '自動停止・要再開', running: '待ち受け中' };
+const STATES = {
+  get connected() { return msg('connected'); },
+  get connecting() { return msg('connecting'); },
+  get failing() { return msg('offline'); },
+  get stopped() { return msg('stateStopped'); },
+  get reconnectStopped() { return msg('reconnectStopped'); },
+  get running() { return msg('listening'); },
+};
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
@@ -125,7 +132,7 @@ function removeEntries(removed) {
 
 const isFailed = (item) => item.result?.kind === 'failed' || item.result?.kind === 'rejected';
 
-const failureOf = (result) => result.kind === 'rejected' ? '機器が拒否' : result.canceled ? '取り消し' : REASONS[result.reason] ?? result.reason ?? '失敗';
+const failureOf = (result) => result.kind === 'rejected' ? msg('deviceRejected') : result.canceled ? msg('canceled') : REASONS[result.reason] ?? result.reason ?? msg('failed');
 const isProblem = (item) => isFailed(item) || (item.type === 'event' && isBadEvent(item.entry)) || !!(item.finished && isBadEvent(item.finished));
 const isBadEvent = (entry) => entry.kind === 'failed' || (entry.kind === 'requestFinished' && !!(entry.error || (entry.outcome && entry.outcome !== 'succeeded')))
   || entry.kind === 'connectFailed' || (entry.kind === 'disconnected' && (entry.reason !== 'Stopped' || 'incomplete' in entry));
@@ -139,7 +146,7 @@ function entriesOf(item) {
 
 function searchText(item) {
   const entries = entriesOf(item);
-  return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, e.correlationId && `操作 #${e.correlationId}`, e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
+  return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, errorText(e), e.correlationId && msg('operation', e.correlationId), e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
 }
 
 /** 件数の上限で、結果だけが残った操作は出さない。応答を待たない電文と見分けられない。送信前に失敗した操作は、結果だけでも出す。 */
@@ -236,7 +243,7 @@ const pad = (value, length = 2) => String(value).padStart(length, '0');
 const formatTime = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 const formatMs = (date) => `${formatTime(date)}.${pad(date.getMilliseconds(), 3)}`;
 const formatDay = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-const formatLongDay = (date) => `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日(${'日月火水木金土'[date.getDay()]})`;
+const formatLongDay = (date) => date.toLocaleDateString(locale, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' });
 const now = () => new Date(Date.now() + clockOffset);
 
 function formatSince(date) {
@@ -245,13 +252,13 @@ function formatSince(date) {
 
 function formatSpan(date) {
   const seconds = Math.max(0, Math.round((now() - date) / 1000));
-  if (seconds < 60) return `${seconds}秒`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}分`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}時間${Math.floor(seconds % 3600 / 60)}分`;
-  return `${Math.floor(seconds / 86400)}日${Math.floor(seconds % 86400 / 3600)}時間`;
+  if (seconds < 60) return msg('seconds', seconds);
+  if (seconds < 3600) return msg('minutes', Math.floor(seconds / 60));
+  if (seconds < 86400) return msg('hours', Math.floor(seconds / 3600), Math.floor(seconds % 3600 / 60));
+  return msg('days', Math.floor(seconds / 86400), Math.floor(seconds % 86400 / 3600));
 }
 
-const formatElapsed = (ms) => ms === undefined ? '' : ms < 10 ? `${ms.toFixed(1)} ms` : ms < 10000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} 秒`;
+const formatElapsed = (ms) => ms === undefined ? '' : ms < 10 ? `${ms.toFixed(1)} ms` : ms < 10000 ? `${Math.round(ms)} ms` : msg('elapsedSeconds', (ms / 1000).toFixed(1));
 const isHex = () => document.querySelector('input[name=format]:checked').value === 'hex';
 const spaced = (hex, size) => hex.replace(/../g, '$& ').trim() + (size > hex.length / 2 ? ' …' : '');
 
@@ -272,15 +279,15 @@ function visible(text) {
 
 /** 1 回の送信または受信の、電文ごとの表示。 */
 function messagesOf(entry) {
-  if (isHex() && entry.hex !== undefined) return [h('span', { class: 'msg hex clip' }, spaced(entry.hex, entry.size) || '(空)')];
+  if (isHex() && entry.hex !== undefined) return [h('span', { class: 'msg hex clip' }, spaced(entry.hex, entry.size) || msg('empty'))];
   const texts = entry.messages ?? (entry.text !== undefined ? [entry.text] : null);
-  if (!texts) return [h('span', { class: 'note' }, entry.size !== undefined ? `${entry.size} バイト` : '(内容は記録していません)')];
-  return texts.map((text) => text === '' ? h('span', { class: 'note' }, '(空の電文)') : h('span', { class: 'msg clip' }, visible(text)));
+  if (!texts) return [h('span', { class: 'note' }, entry.size !== undefined ? msg('bytes', entry.size) : msg('hidden'))];
+  return texts.map((text) => text === '' ? h('span', { class: 'note' }, msg('emptyMessage')) : h('span', { class: 'msg clip' }, visible(text)));
 }
 
 const lines = (arrow, label, contents) => contents.map((content) => h('span', { class: 'line' }, h('span', { class: 'arrow', 'aria-label': label }, arrow), content));
-const sentLines = (entries) => entries.flatMap((e) => lines('→', '送信', messagesOf(e)));
-const receivedLines = (entries) => entries.flatMap((e) => lines('←', '受信', messagesOf(e)));
+const sentLines = (entries) => entries.flatMap((e) => lines('→', msg('sent'), messagesOf(e)));
+const receivedLines = (entries) => entries.flatMap((e) => lines('←', msg('received'), messagesOf(e)));
 
 /* ---- 記録の 1 行 ---- */
 
@@ -288,7 +295,7 @@ const nameOf = (id) => targets.find((t) => t.id === id)?.name ?? id;
 const timeCell = (date) => h('span', { class: 'time' }, formatMs(date));
 function nameCell(item) {
   const entry = entryOf(item);
-  const peer = entry.session ? `${entry.terminalId == null ? '' : `端末 ${entry.terminalId} · `}#${entry.session}` : '';
+  const peer = entry.session ? `${entry.terminalId == null ? '' : msg('terminalLabel', entry.terminalId)}#${entry.session}` : '';
   return h('span', { class: 'who', title: peer ? `${peer}  ${entry.remote}` : nameOf(item.target) },
     h('span', { class: 'target-name' }, nameOf(item.target)), peer && h('span', { class: 'peer-name' }, peer));
 }
@@ -296,12 +303,12 @@ function nameCell(item) {
 function outcomeOf(item) {
   const result = item.result;
   const received = receivedLines(item.received);
-  if (!result) return received.length ? received : [h('span', { class: 'line note' }, item.sent.length ? '応答を待っています' : '')];
-  if (result.kind === 'completed') return received.length ? received : [h('span', { class: 'line note' }, '送信しました(応答を待たない電文)')];
+  if (!result) return received.length ? received : [h('span', { class: 'line note' }, item.sent.length ? msg('waitingResponse') : '')];
+  if (result.kind === 'completed') return received.length ? received : [h('span', { class: 'line note' }, msg('sentWithoutReply'))];
   return [
     ...received,
     h('span', { class: 'line fail' }, h('span', { class: 'arrow fail' }, '✕'), failureOf(result)),
-    h('span', { class: 'note' }, result.kind === 'rejected' ? result.error : result.delivery === 'PossiblySent' ? '機器に届いた可能性があります' : '機器には送っていません'),
+    h('span', { class: 'note' }, result.kind === 'rejected' ? result.error : result.delivery === 'PossiblySent' ? msg('possiblySent') : msg('notSentToDevice')),
   ];
 }
 
@@ -310,22 +317,22 @@ function buildSummary(row) {
     const last = row.items.at(-1);
     const cells = opCells(last);
     cells[0] = timeCell(row.date);
-    cells[2].append(h('span', { class: 'tag' }, row.count > 1 ? `定期照会 ${row.count}回(最後は ${formatDay(last.date) === formatDay(row.date) ? '' : `${last.date.getMonth() + 1}/${last.date.getDate()} `}${formatTime(last.date)})` : '定期照会'));
-    if (row.changed) cells[3].append(h('span', { class: 'tag' }, '応答が変化'));
-    if (row.uncompared && row.count > 1) cells[3].append(h('span', { class: 'tag' }, '応答の変化は不明'));
+    cells[2].append(h('span', { class: 'tag' }, row.count > 1 ? msg('pollRun', row.count, formatDay(last.date) === formatDay(row.date) ? '' : `${last.date.getMonth() + 1}/${last.date.getDate()} `, formatTime(last.date)) : msg('poll')));
+    if (row.changed) cells[3].append(h('span', { class: 'tag' }, msg('changed')));
+    if (row.uncompared && row.count > 1) cells[3].append(h('span', { class: 'tag' }, msg('uncompared')));
     return cells;
   }
   if (row.type === 'op') {
     const cells = opCells(row);
     const id = entryOf(row).correlationId;
     if (id) cells[2].append(traceButton(id));
-    if (row.poll) cells[2].append(h('span', { class: 'tag' }, '定期照会'));
+    if (row.poll) cells[2].append(h('span', { class: 'tag' }, msg('poll')));
     return cells;
   }
   const { entry } = row;
   if (row.type === 'message') {
     const sent = entry.kind === 'sending';
-    const label = entry.reply ? '返信' : entry.ignored ? '無視' : entry.request ? '要求' : entry.remote ? '' : sent ? '要求への返信' : '通知';
+    const label = entry.reply ? msg('reply') : entry.ignored ? msg('ignored') : entry.request ? msg('request') : entry.remote ? '' : sent ? msg('requestReply') : msg('notification');
     const content = cell(sent ? sentLines([entry]) : receivedLines([entry]));
     if (entry.correlationId) content.append(traceButton(entry.correlationId));
     if (label && !entry.correlationId) content.append(h('span', { class: 'tag' }, label));
@@ -340,13 +347,13 @@ function buildSummary(row) {
     h('span', { class: 'what' },
       h('span', { class: `mark ${bad ? 'bad' : entry.kind === 'connected' ? 'ok' : ''}`, 'aria-hidden': 'true' }, bad ? '✕' : entry.kind === 'connected' ? '●' : '○'),
       entry.correlationId && traceButton(entry.correlationId), h('span', null, describeEvent(entry))),
-    h('span', { class: 'ms' }, entry.count > 1 ? `${entry.count}回` : ''),
+    h('span', { class: 'ms' }, entry.count > 1 ? msg('times', entry.count) : ''),
   ];
 }
 
 /** 長い電文や多くの電文は縮める。全体は、行を開くと見られる。 */
 function cell(content) {
-  const shown = content.length > 3 ? [...content.slice(0, 2), h('span', { class: 'line note' }, h('span', { class: 'arrow' }), `ほか${content.length - 2}件`)] : content;
+  const shown = content.length > 3 ? [...content.slice(0, 2), h('span', { class: 'line note' }, h('span', { class: 'arrow' }), msg('others', content.length - 2))] : content;
   return h('span', { class: 'cell' }, h('span', null, shown));
 }
 
@@ -361,14 +368,14 @@ function opCells(item) {
 
 function describeEvent(entry) {
   if (entry.kind === 'requestFinished') return [requestResult(entry), ' ', formatElapsed(entry.ms)];
-  if (entry.kind === 'failed') return [[entry.error ?? failureOf(entry), deliveryText(entry)].filter(Boolean).join(' ・ ')];
+  if (entry.kind === 'failed') return [[errorText(entry) ?? failureOf(entry), deliveryText(entry)].filter(Boolean).join(' ・ ')];
   const who = entry.remote ? `${entry.remote} ` : '';
-  if (entry.kind === 'connected') return [entry.remote ? `${who}から接続されました` : '接続しました'];
-  if (entry.kind === 'connectFailed') return [`接続できません。${entry.error ?? ''}`];
-  const parts = [`${who}切断しました。${entry.error ?? ''}`];
+  if (entry.kind === 'connected') return [entry.remote ? msg('accepted', who) : msg('didConnect')];
+  if (entry.kind === 'connectFailed') return [msg('couldNotConnect', errorText(entry) ?? '')];
+  const parts = [msg('didDisconnect', who, errorText(entry) ?? '')];
   if ('incomplete' in entry) {
-    parts.push(h('br'), '終端が届かないまま残ったデータがあります: ', entry.incomplete ? h('span', { class: 'msg' }, visible(entry.incomplete)) : '(内容は記録していません)',
-      h('br'), '終端の設定が機器と合っているか確認してください。');
+    parts.push(h('br'), msg('incomplete'), entry.incomplete ? h('span', { class: 'msg' }, visible(entry.incomplete)) : msg('hidden'),
+      h('br'), msg('checkTerminator'));
   }
   return parts;
 }
@@ -385,38 +392,38 @@ function buildDetail(row) {
   const rows = [];
   const add = (label, ...content) => rows.push(h('tr', null, h('th', { scope: 'row' }, label), h('td', null, content)));
   const peer = entryOf(row);
-  if (peer.correlationId) add('操作の追跡', traceButton(peer.correlationId));
-  if (row.finished) add('処理結果', requestResult(row.finished), '　', formatElapsed(row.finished.ms));
+  if (peer.correlationId) add(msg('trace'), traceButton(peer.correlationId));
+  if (row.finished) add(msg('result'), requestResult(row.finished), '　', formatElapsed(row.finished.ms));
   if (peer.session) {
-    if (peer.terminalId != null) add('端末 ID', peer.terminalId);
-    add('接続番号', `#${peer.session}`);
-    add('相手', peer.remote);
+    if (peer.terminalId != null) add(msg('terminalId'), peer.terminalId);
+    add(msg('connectionId'), `#${peer.session}`);
+    add(msg('peer'), peer.remote);
   }
   const addMessage = (entry) => {
     const sent = entry.kind === 'sending';
     const text = entry.messages?.join('\n') ?? entry.text;
-    add(`${formatMs(entry.date)} ${sent ? '→ 送信' : '← 受信'}`,
+    add(`${formatMs(entry.date)} ${sent ? msg('sendArrow') : msg('receiveArrow')}`,
       text !== undefined && h('span', { class: 'msg' }, visible2(entry)),
       entry.hex ? h('span', { class: 'msg' }, spaced(entry.hex, entry.size)) : null,
-      h('span', { class: 'note' }, `${entry.size ?? 0} バイト${sent ? '(終端を含む)' : '(終端を除く)'}${entry.truncated ? '。長いため、一部を省いています' : ''}`));
+      h('span', { class: 'note' }, msg('messageSize', entry.size ?? 0, sent ? msg('withTerminator') : msg('withoutTerminator'), entry.truncated ? msg('truncated') : '')));
   };
   if (row.type === 'op') {
     row.sent.forEach(addMessage);
-    if (!row.sent.length) requestsOf(row).forEach((e) => add('送ろうとした電文', messagesOf(e)));
+    if (!row.sent.length) requestsOf(row).forEach((e) => add(msg('planned'), messagesOf(e)));
     row.received.forEach(addMessage);
     if (row.result) {
-      add(`${formatMs(row.result.date)} 結果`, isFailed(row) ? row.result.error ?? failureOf(row.result) : `成功。送信から ${formatElapsed(row.result.ms)}`);
-      if (isFailed(row) && row.result.delivery === 'PossiblySent') add('', '機器に届いた可能性があります。送り直すと二重に実行されるおそれがあります。');
+      add(msg('resultAt', formatMs(row.result.date)), isFailed(row) ? errorText(row.result) ?? failureOf(row.result) : msg('successAfter', formatElapsed(row.result.ms)));
+      if (isFailed(row) && row.result.delivery === 'PossiblySent') add('', msg('duplicateRisk'));
     }
   } else {
     const { entry } = row;
     if (row.type === 'message') addMessage(entry);
     else add(`${formatDay(row.date)} ${formatMs(row.date)}`, describeEvent(entry));
-    if (entry.since) add('最初の失敗', formatSince(new Date(entry.since)));
+    if (entry.since) add(msg('firstFailure'), formatSince(new Date(entry.since)));
     if (entry.closedSession) {
       const s = entry.closedSession;
-      add('接続時刻', formatSince(new Date(s.connectedAt)));
-      add('送受信', `送信 ${s.sent ?? 0} 件 / 受信 ${s.received ?? 0} 件`);
+      add(msg('connectedAt'), formatSince(new Date(s.connectedAt)));
+      add(msg('traffic'), msg('totals', s.sent ?? 0, s.received ?? 0));
     }
   }
   const content = [h('table', null, h('tbody', null, rows))];
@@ -425,7 +432,7 @@ function buildDetail(row) {
     content.push(h('button', {
       type: 'button', class: 'quiet',
       onclick: () => { select(row.target); fillDraft(message); },
-    }, '送信欄に入れる'));
+    }, msg('copyToSend')));
   }
   return content;
 }
@@ -457,7 +464,7 @@ function withDays(rows) {
   let last = null;
   for (const row of rows) {
     const day = formatDay(row.date);
-    if (day !== last) result.push({ type: 'day', key: `day ${day} ${row.key}`, date: row.date, version: day });
+    if (day !== last) result.push({ type: 'day', key: `day ${locale} ${day} ${row.key}`, date: row.date, version: day });
     last = day;
     result.push(row);
   }
@@ -482,7 +489,7 @@ function renderLog() {
     let node = nodes.get(row.key);
     if (!node) nodes.set(row.key, (node = row.type === 'day' ? { element: h('h3', { class: 'day' }, formatLongDay(row.date)) } : createNode()));
     node.row = row;
-    const version = `${format} ${row.seq} ${row.version}`;
+    const version = `${locale} ${format} ${row.seq} ${row.version}`;
     if (row.type !== 'day' && node.version !== version) {
       node.version = version;
       node.element.className = `row ${row.type === 'event' ? `event${isBadEvent(row.entry) ? ' bad' : ''}` : ''}`;
@@ -503,11 +510,11 @@ function renderLog() {
   ui.empty.hidden = rows.length > 0;
   if (!rows.length) {
     ui.empty.textContent = (selected ? logs.get(selected)?.items.length : [...logs.values()].some((log) => log.items.length))
-      ? '条件に合う記録はありません。' : 'まだ通信がありません。';
+      ? msg('noMatches') : msg('noTraffic');
   }
   if (following) ui.log.scrollTop = ui.log.scrollHeight;
   ui.latest.hidden = following;
-  ui.latest.textContent = unseen ? `新しい記録 ${unseen}件 ↓` : '最新へ ↓';
+  ui.latest.textContent = unseen ? msg('newEntries', unseen) : msg('latest');
 }
 
 function createNode() {
@@ -531,7 +538,7 @@ function createNode() {
 
 // 端末 ID は接続をまたいで同一。ID のない相手を同じ IP アドレスでまとめない。
 const peerKey = (id, session) => id == null ? `s:${session}` : `t:${id}`;
-const peerLabel = (key) => key.startsWith('t:') ? `端末 ${key.slice(2)}` : `接続 #${key.slice(2)}`;
+const peerLabel = (key) => key.startsWith('t:') ? msg('terminal', key.slice(2)) : msg('connection', key.slice(2));
 const entryOf = (item) => item.entry ?? item.sent[0] ?? item.received[0] ?? item.result;
 const matchesPeer = (entry, key, session) => !key || (peerKey(entry.terminalId, entry.session) === key && (!session || entry.session === session));
 
@@ -552,7 +559,7 @@ function terminalRows(sessions, items) {
   }
   for (const peer of peers.values()) peer.connections.sort((a, b) => b.id - a.id);
   return [...peers.values()].sort((a, b) => Number(!!a.latest.disconnectedAt) - Number(!!b.latest.disconnectedAt)
-    || a.key.localeCompare(b.key, 'ja'));
+    || a.key.localeCompare(b.key, locale));
 }
 
 /** 再接続前の集計は切断イベントに残っている分だけを合算する。 */
@@ -580,16 +587,16 @@ function renderTerminals(target, items) {
   if (ui.terminals.hidden) return;
   const peers = terminalRows(target.sessions, items);
   const current = peers.find((peer) => peer.key === selectedPeer);
-  ui.peerTitle.textContent = selectedPeer ? `${peerLabel(selectedPeer)} の通信履歴` : '全端末の通信履歴';
+  ui.peerTitle.textContent = selectedPeer ? msg('terminalHistory', peerLabel(selectedPeer)) : msg('allHistory');
   ui.allPeers.hidden = !selectedPeer;
   ui.peerHint.hidden = !!selectedPeer || !peers.length;
   ui.session.hidden = !selectedSession && (current?.connections.length ?? 0) < 2;
   ui.peerEmpty.hidden = !!peers.length;
   if (!ui.session.hidden) {
-    const options = (current?.connections ?? []).map((s) => [s.id, `#${s.id}  ${formatSince(new Date(s.connectedAt))}〜${s.disconnectedAt ? formatSince(new Date(s.disconnectedAt)) : '現在'}`]);
-    if (selectedSession && !options.some(([id]) => id === selectedSession)) options.push([selectedSession, `#${selectedSession}  記録なし`]);
+    const options = (current?.connections ?? []).map((s) => [s.id, `#${s.id}  ${formatSince(new Date(s.connectedAt))}–${s.disconnectedAt ? formatSince(new Date(s.disconnectedAt)) : msg('now')}`]);
+    if (selectedSession && !options.some(([id]) => id === selectedSession)) options.push([selectedSession, msg('noRecord', selectedSession)]);
     setChildren(ui.session, JSON.stringify(options), () => [
-      h('option', { value: '' }, 'すべての接続'),
+      h('option', { value: '' }, msg('allConnections')),
       ...options.map(([id, text]) => h('option', { value: id }, text)),
     ]);
     ui.session.value = selectedSession ?? '';
@@ -599,7 +606,7 @@ function renderTerminals(target, items) {
   const signature = JSON.stringify([formatDay(now()), selectedPeer, peers.map((p) => p.latest)]);
   setChildren(ui.peerRows, signature, () => peers.map(({ key, latest: s }) => {
     const online = !s.disconnectedAt;
-    const state = !online ? '切断済み' : s.queuedSends ? '送信待ち ' + s.queuedSends + ' 件' : '接続中';
+    const state = !online ? msg('disconnected') : s.queuedSends ? msg('queuedSends', s.queuedSends) : msg('connected');
     const since = formatSince(new Date(s.disconnectedAt ?? s.connectedAt));
     const last = s.lastActivity ? formatSince(new Date(s.lastActivity)) : '—';
     return h('button', {
@@ -609,10 +616,10 @@ function renderTerminals(target, items) {
     h('strong', { title: peerLabel(key) }, peerLabel(key)),
     h('span', { title: state, class: `peer-state ${online ? 'online' : ''}` }, h('i', { class: `lamp ${online ? 'connected' : ''}` }), state),
     h('span', { class: 'peer-remote', title: s.remote }, `#${s.id}  ${s.remote}`),
-    h('span', { class: 'peer-since' }, h('span', { class: 'narrow-label' }, online ? '接続 ' : '切断 '), since),
-    h('span', { class: 'peer-last' }, h('span', { class: 'narrow-label' }, '最終通信 '), last),
-    h('span', { class: 'peer-count' }, h('span', { class: 'narrow-label' }, '送信 '), (s.sent ?? 0).toLocaleString()),
-    h('span', { class: 'peer-count' }, h('span', { class: 'narrow-label' }, '受信 '), (s.received ?? 0).toLocaleString()));
+    h('span', { class: 'peer-since' }, h('span', { class: 'narrow-label' }, online ? msg('connectPrefix') : msg('disconnectPrefix')), since),
+    h('span', { class: 'peer-last' }, h('span', { class: 'narrow-label' }, msg('lastPrefix')), last),
+    h('span', { class: 'peer-count' }, h('span', { class: 'narrow-label' }, msg('sentPrefix')), (s.sent ?? 0).toLocaleString(locale)),
+    h('span', { class: 'peer-count' }, h('span', { class: 'narrow-label' }, msg('receivedPrefix')), (s.received ?? 0).toLocaleString(locale)));
   }));
   if (focused && document.activeElement.dataset.peer !== focused) {
     [...ui.peerRows.children].find((el) => el.dataset.peer === focused)?.focus({ preventScroll: true });
@@ -623,12 +630,12 @@ function renderTerminals(target, items) {
 /* ---- 定期照会 ---- */
 
 const POLL_STATES = {
-  paused: { label: '一時停止' },
-  stopped: { label: '停止中' },
-  waiting: { label: '接続待ち' },
-  first: { label: '初回待ち' },
-  failed: { label: '失敗', tone: 'failing' },
-  ok: { label: '正常', tone: 'connected' },
+  paused: { get label() { return msg('paused'); } },
+  stopped: { get label() { return msg('stateStopped'); } },
+  waiting: { get label() { return msg('waitingConnection'); } },
+  first: { get label() { return msg('firstPoll'); } },
+  failed: { get label() { return msg('failed'); }, tone: 'failing' },
+  ok: { get label() { return msg('healthy'); }, tone: 'connected' },
 };
 
 function pollState(p, target) {
@@ -645,15 +652,15 @@ function pollState(p, target) {
 }
 
 function pollFailure(p) {
-  if (p.lastFailure === 'resultHandler') return '結果処理の失敗';
-  if (p.lastFailure === 'rejected') return '機器が拒否';
-  return REASONS[p.lastFailureReason] ?? '照会失敗';
+  if (p.lastFailure === 'resultHandler') return msg('handlerFailed');
+  if (p.lastFailure === 'rejected') return msg('deviceRejected');
+  return REASONS[p.lastFailureReason] ?? msg('pollFailed');
 }
 
 function pollInterval(ms) {
   if (ms < 1000) return `${ms} ms`;
-  if (ms % 60000 === 0) return `${ms / 60000}分`;
-  return `${ms / 1000}秒`;
+  if (ms % 60000 === 0) return msg('minutes', ms / 60000);
+  return msg('seconds', ms / 1000);
 }
 
 function renderPolls(target) {
@@ -664,25 +671,25 @@ function renderPolls(target) {
     const state = pollState(p, target);
     const tone = state.tone ?? '';
     const failure = p.lastFailureAt ? `${formatSince(new Date(p.lastFailureAt))} ${pollFailure(p)}` : '';
-    const count = (label, n) => h('td', { 'data-label': label }, (n ?? 0).toLocaleString());
+    const count = (label, n) => h('td', { 'data-label': label }, (n ?? 0).toLocaleString(locale));
     return h('tr', null,
       h('th', { scope: 'row' }, h('small', null, `#${p.id}`), ' ', p.name),
-      h('td', { 'data-label': '間隔' }, pollInterval(p.intervalMs)),
+      h('td', { 'data-label': msg('interval') }, pollInterval(p.intervalMs)),
       h('td', { class: 'poll-state' },
         h('span', { class: tone }, h('i', { class: `lamp ${tone}` }), state.label),
         state === POLL_STATES.failed ? h('small', { class: 'bad' }, failure) : null),
-      h('td', { 'data-label': '最終成功' }, p.lastSuccessAt ? formatSince(new Date(p.lastSuccessAt)) : '—'),
-      count('成功', p.successCount),
-      h('td', { 'data-label': '失敗', title: failure || null }, (p.failureCount ?? 0).toLocaleString()),
-      count('連続失敗', p.consecutiveFailures));
+      h('td', { 'data-label': msg('lastSuccess') }, p.lastSuccessAt ? formatSince(new Date(p.lastSuccessAt)) : '—'),
+      count(msg('success'), p.successCount),
+      h('td', { 'data-label': msg('failed'), title: failure || null }, (p.failureCount ?? 0).toLocaleString(locale)),
+      count(msg('consecutiveFailures'), p.consecutiveFailures));
   }));
 }
 
 /* ---- 接続先と要点 ---- */
 
 function targetNote(target) {
-  if (target.kind === 'server' && target.state === 'running') return target.sessions?.length ? `${target.sessions.length}台が接続中` : '待ち受け中(接続なし)';
-  if (target.state === 'failing') return `${formatSpan(new Date(target.since))}つながっていません`;
+  if (target.kind === 'server' && target.state === 'running') return target.sessions?.length ? msg('connectedCount', target.sessions.length) : msg('listeningEmpty');
+  if (target.state === 'failing') return msg('downFor', formatSpan(new Date(target.since)));
   return STATES[target.state];
 }
 
@@ -690,9 +697,9 @@ const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectSto
 
 function problemText(t) {
   if (t.state === 'reconnectStopped') {
-    return `再接続の設定により停止しました。${t.problem ?? ''} 復旧後にアプリから接続を再開してください。`;
+    return msg('manualRestart', errorText(t) ?? '');
   }
-  return `${formatSince(new Date(t.since))} からつながっていません。${t.problem ?? ''} 自動でつなぎ直しています。`;
+  return msg('retrying', formatSince(new Date(t.since)), errorText(t) ?? '');
 }
 
 function renderTargets() {
@@ -702,10 +709,10 @@ function renderTargets() {
   const connected = clients.filter((t) => t.state === 'connected').length;
   const terminals = servers.reduce((n, t) => n + t.sessions.length, 0);
   ui.appTitle.textContent = title;
-  ui.appSummary.textContent = !targets.length ? '接続先がありません'
-    : down.length ? `${down.length}台がつながっていません`
-      : servers.length ? `接続端末 ${terminals} 台${clients.length ? `　機器 ${connected}/${clients.length} 台` : ''}`
-        : connected === clients.length ? 'すべて接続中' : `${connected} / ${clients.length}台が接続中`;
+  ui.appSummary.textContent = !targets.length ? msg('noTargets')
+    : down.length ? msg('offlineCount', down.length)
+      : servers.length ? msg('terminalsSummary', terminals, clients.length ? msg('devicesSummary', connected, clients.length) : '')
+        : connected === clients.length ? msg('allConnected') : msg('connectedFraction', connected, clients.length);
   document.title = down.length ? `✕${down.length} ${title}` : title;
   const color = lastMessageAt === null || isOffline() ? '%23888' : down.length ? '%23bf2d27' : '%2316834a';
   const icon = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='${color}'/></svg>`;
@@ -717,11 +724,11 @@ function renderTargets() {
   const focused = document.activeElement?.dataset?.target;
   ui.targets.replaceChildren(
     h('li', null, h('button', { type: 'button', class: 'target all', 'data-target': '', 'aria-current': !selected && 'true', onclick: () => select('') },
-      h('span'), h('strong', null, 'すべての通信'))),
+      h('span'), h('strong', null, msg('allTraffic')))),
     ...targets.map((t) => h('li', null,
       h('button', { type: 'button', class: 'target', 'data-target': t.id, 'aria-current': selected === t.id && 'true', onclick: () => select(t.id) },
         h('span', { class: `lamp ${t.state}` }), h('strong', null, t.name),
-        h('small', null, t.address), h('small', { class: needsAttention(t) && 'bad' }, targetNote(t))))));
+        h('small', null, addressOf(t)), h('small', { class: needsAttention(t) && 'bad' }, targetNote(t))))));
   if (focused !== undefined) ui.targets.querySelector(`[data-target="${CSS.escape(focused)}"]`)?.focus();
 }
 
@@ -734,17 +741,18 @@ function setChildren(element, signature, build) {
 function showSettings() {
   const target = targets.find((t) => t.id === selected);
   if (!target || !settings[selected]) return;
-  ui.settingsTarget.textContent = `${target.name}　${target.address}`;
+  ui.settingsTarget.textContent = `${target.name}　${addressOf(target)}`;
   const groups = [...settings[selected], webSettings].filter(Boolean);
   ui.settingsGroups.replaceChildren(...groups.map((group) => h('section', null,
-    h('h3', null, group.title),
-    h('dl', null, Object.entries(group.values).flatMap(([key, value]) => [h('dt', null, key), h('dd', null, value)])))));
+    h('h3', null, msg(group.title)),
+    h('dl', null, Object.entries(group.values).flatMap(([key, value]) => [h('dt', null, msg(key)),
+      h('dd', null, value.key ? msg(value.key, value.value) : value.value)])))));
   ui.settings.showModal();
   ui.settingsGroups.scrollTop = 0;
 }
 
 function pendingText(p) {
-  const waiting = p.custom ? '電文の続き待ち' : p.terminators ? p.terminators.map(named).join(' / ') + ' 待ち' : '終端待ち';
+  const waiting = p.custom ? msg('waitingMore') : p.terminators ? p.terminators.map(named).join(' / ') + msg('waitingSuffix') : msg('waitingTerminator');
   const hex = p.hex;
   const text = hex && hex.match(/../g).map((pair) => {
     const value = parseInt(pair, 16);
@@ -769,7 +777,7 @@ function renderPending(target) {
   setChildren(ui.pending, JSON.stringify([rows, spans]), () => rows.map(([name, p], i) => {
     const { waiting, text } = pendingText(p);
     return h('div', null, h('strong', null, name + waiting),
-      h('span', null, p.size + ' バイト受信　' + spans[i] + '経過'),
+      h('span', null, p.size + msg('bytesReceived') + spans[i] + msg('elapsedSuffix')),
       text && h('code', null, text), p.hex && h('code', { class: 'hex-preview' }, spaced(p.hex, p.size)));
   }));
 }
@@ -777,16 +785,16 @@ function renderPending(target) {
 function renderHead() {
   const target = targets.find((t) => t.id === selected);
   ui.showSettings.hidden = !target || !settings[selected];
-  ui.name.textContent = target?.name ?? 'すべての通信';
-  ui.address.textContent = target?.address ?? '';
+  ui.name.textContent = target?.name ?? msg('allTraffic');
+  ui.address.textContent = target ? addressOf(target) : '';
   const since = target?.since && target.state !== 'stopped' ? new Date(target.since) : null;
-  const state = target ? `${targetNote(target)}${target.state === 'connected' ? `(${formatSpan(since)})` : ''}` : '';
+  const state = target ? `${targetNote(target)}${target.state === 'connected' ? ` (${formatSpan(since)})` : ''}` : '';
   setChildren(ui.state, `${target?.state} ${state}`, () => target ? [h('span', { class: `lamp ${target.state}` }), state] : []);
 
   const failing = (target ? [target] : targets).filter(needsAttention);
   ui.problem.hidden = !failing.length;
   if (!ui.problem.hidden) {
-    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, t.problem])), () => failing.map((t) =>
+    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, t.problem, t.responseTimeoutMs])), () => failing.map((t) =>
       h('span', { class: 'line' }, h('span', { class: 'arrow fail' }, '✕'),
         `${target ? '' : `${t.name}: `}${problemText(t)}`)));
   }
@@ -802,15 +810,15 @@ function renderHead() {
   const ops = items.filter((item) => item.type === 'op' && matchesPeer(entryOf(item), selectedPeer, selectedSession)
     && item.result && !item.result.canceled && (isFailed(item) || item.received.length));
   const times = ops.filter((item) => !isFailed(item)).map((item) => item.result.ms).sort((x, y) => x - y);
-  const count = (value) => (value ?? 0).toLocaleString();
+  const count = (value) => (value ?? 0).toLocaleString(locale);
   const totals = selectedPeer ? peerTotals(connections ?? [], selectedSession) : target;
   const stats = [
-    [selectedPeer ? '選択分の送信' : '送信', count(totals.sent)],
-    [selectedPeer ? '選択分の受信' : '受信', count(totals.received)],
-    times.length && ['応答時間(中央値)', formatElapsed(times[Math.floor((times.length - 1) / 2)])],
-    [selectedPeer ? '対象接続数' : target.kind === 'client' ? '接続した回数' : '累計接続数', count(totals.connections)],
-    target.queued && ['順番待ち', count(target.queued)],
-    target.dropped && ['捨てた通知', count(target.dropped), 'bad'],
+    [selectedPeer ? msg('selectedSent') : msg('sent'), count(totals.sent)],
+    [selectedPeer ? msg('selectedReceived') : msg('received'), count(totals.received)],
+    times.length && [msg('median'), formatElapsed(times[Math.floor((times.length - 1) / 2)])],
+    [selectedPeer ? msg('selectedCount') : target.kind === 'client' ? msg('connections') : msg('connectionsTotal'), count(totals.connections)],
+    target.queued && [msg('queued'), count(target.queued)],
+    target.dropped && [msg('dropped'), count(target.dropped), 'bad'],
   ].filter(Boolean);
   setChildren(ui.stats, JSON.stringify(stats), () => stats.map(([label, value, kind]) => h('div', { class: kind }, h('dt', null, label), h('dd', null, value))));
   renderChart(ops.slice(-MAX_BARS));
@@ -821,7 +829,7 @@ function renderChart(ops) {
   setChildren(ui.bars, ops.map((item) => `${item.key}/${item.seq}/${item.version}`).join(), () => {
     hideTip();
     const max = Math.max(1, ...ops.filter((item) => !isFailed(item)).map((item) => item.result.ms));
-    ui.chartMax.textContent = `直近${ops.length}回 最大 ${formatElapsed(max)}`;
+    ui.chartMax.textContent = msg('recentMax', ops.length, formatElapsed(max));
     return ops.map((item) => {
       const failed = isFailed(item);
       const bar = h('i');
@@ -868,14 +876,19 @@ function reveal(item) {
 
 /* ---- 機器エミュレータ ---- */
 
-const FAULT_NAMES = { silence: '無応答', delay: '応答遅延', invalidReply: '不正応答', disconnect: '返信前に切断' };
+const FAULT_NAMES = {
+  get silence() { return msg('silence'); },
+  get delay() { return msg('delay'); },
+  get invalidReply() { return msg('invalidReply'); },
+  get disconnect() { return msg('disconnectBeforeReply'); },
+};
 let controlMode = 'off';
 let controlPending = false;
 
 function describeRule(rule) {
-  if (!rule.fault || rule.fault === 'none') return '正常応答';
-  const fault = rule.fault === 'delay' ? `応答遅延 ${rule.delayMilliseconds} ms` : FAULT_NAMES[rule.fault];
-  return [fault, rule.operationsOnly ? '操作のみ' : '全応答', rule.once ? '1回限り' : '継続', `${rule.probabilityPercent}%`].join(' ・ ');
+  if (!rule.fault || rule.fault === 'none') return msg('normal');
+  const fault = rule.fault === 'delay' ? msg('delayMs', rule.delayMilliseconds) : FAULT_NAMES[rule.fault];
+  return [fault, rule.operationsOnly ? msg('operationsOnly') : msg('allReplies'), rule.once ? msg('once') : msg('repeat'), `${rule.probabilityPercent}%`].join(' ・ ');
 }
 
 function renderEmulator(target) {
@@ -888,15 +901,15 @@ function renderEmulator(target) {
   const description = describeRule(rule);
   ui.faultCurrent.textContent = description;
   ui.emulator.classList.toggle('armed', !!rule.fault && rule.fault !== 'none');
-  ui.faultCount.textContent = appliedCount ? `累計 ${appliedCount} 回（直近は${FAULT_NAMES[lastFault]}）` : '異常発生 0 回';
+  ui.faultCount.textContent = appliedCount ? msg('faultCount', appliedCount, FAULT_NAMES[lastFault]) : msg('noFaults');
   ui.deviceState.hidden = !device.summary;
   ui.deviceState.textContent = device.summary ?? '';
   if (!ui.faults.open) return;
-  ui.faultActive.textContent = `現在　${description}`;
+  ui.faultActive.textContent = msg('currentRule', description);
   const sessions = target.sessions.map((s) => [s.id, `#${s.id}　${s.terminalId ?? s.remote}`]);
   const previous = ui.faultSession.value;
   setChildren(ui.faultSession, JSON.stringify(sessions), () => [
-    h('option', { value: '' }, sessions.length ? '接続を選択' : '接続なし'),
+    h('option', { value: '' }, sessions.length ? msg('selectConnection') : msg('noConnections')),
     ...sessions.map(([id, label]) => h('option', { value: id }, label)),
   ]);
   // 再接続で番号が変わっても別の接続を自動選択しない。
@@ -937,7 +950,7 @@ async function controlEmulator(action) {
   const token = controlMode === 'token' ? ui.faultToken.value : '1';
   if (!token) {
     ui.faultToken.focus();
-    showControlResult('合言葉を入力してください。', false);
+    showControlResult('enterToken', false);
     return;
   }
   if (action === 'apply') {
@@ -956,20 +969,22 @@ async function controlEmulator(action) {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Denbun-Send': encodeURIComponent(token) },
       body: JSON.stringify(body),
     });
-    const { message } = await response.json();
-    if (!message) throw new Error();
-    showControlResult(message, response.ok);
+    const { code } = await response.json();
+    if (!Object.hasOwn(messages, code)) throw new Error();
+    showControlResult(code, response.ok);
   } catch {
-    showControlResult('操作結果を確認できません。現在の設定と接続状態を確認してください。', false);
+    showControlResult('controlUnknown', false);
   } finally {
     controlPending = false;
     updateFaultButtons();
   }
 
-  function showControlResult(message, ok) {
+  function showControlResult(code, ok) {
     if (body.instance !== instance || body.target !== selected) return;
     ui.faultResult.className = ok ? 'good' : 'bad';
-    ui.faultResult.textContent = message;
+    ui.faultResult.dataset.code = code;
+    ui.faultResult.dataset.session = body.sessionId ?? '';
+    ui.faultResult.textContent = msg(code, body.sessionId);
     ui.faultResult.hidden = false;
   }
 }
@@ -986,7 +1001,7 @@ function renderSend() {
   ui.send.hidden = !canSendTo(selected);
   ui.sendToken.hidden = sendMode !== 'token';
   ui.restoreDraft.hidden = !previousDrafts.has(selected) || !!ui.sendText.value;
-  if (!ui.send.hidden) ui.sendButton.textContent = `${nameOf(selected)} へ送信`;
+  if (!ui.send.hidden) ui.sendButton.textContent = msg('sendTo', nameOf(selected));
 }
 
 async function send(event) {
@@ -1003,12 +1018,12 @@ async function send(event) {
     messages: ui.sendText.value.replace(/\n+$/, '').split('\n'),
   };
   if (plan.token === '') {
-    showResult('合言葉を入力してください。', 'bad');
+    showResult(() => msg('enterToken'), 'bad');
     ui.sendToken.focus();
     return;
   }
   if (plan.messages.length === 1 && !plan.messages[0]) {
-    showResult('電文を入力してください。', 'bad');
+    showResult(() => msg('enterMessage'), 'bad');
     return;
   }
   sending = true;
@@ -1017,7 +1032,8 @@ async function send(event) {
   following = true;
   try {
     const results = await sendAll(plan, sendOne);
-    showResult(sendSummary(plan.name, plan.messages.length, results), sendTone(results));
+    const name = plan.name, total = plan.messages.length;
+    showResult(() => sendSummary(name, total, results), sendTone(results));
   } finally {
     sending = false;
     renderSend();
@@ -1037,7 +1053,7 @@ async function sendAll(plan, sendOne) {
 
 async function sendOne(plan, message) {
   if (plan.streamEpoch !== streamEpoch || isOffline()) {
-    return { outcome: 'notSent', error: '監視画面の接続が切れたため送信を中止しました。' };
+    return { outcome: 'notSent', code: 'canceledOffline' };
   }
   try {
     const response = await fetch('api/send', {
@@ -1068,12 +1084,13 @@ const isDelivered = (result) => result.outcome === 'written' || result.outcome =
 
 /** 1 件の送信の結果。手動の送信は応答を解釈しないので、応答を受け取っても「成功」とは書かない。 */
 function sendResultText(result) {
+  const error = errorText(result);
   switch (result.outcome) {
-    case 'written': return '送信しました。応答は待っていません。';
-    case 'answered': return '応答を受信しました。機器が操作を受け付けたかどうかは判定していません。';
-    case 'unknown': return `結果が分かりません${result.error ? `: ${result.error}` : '。'}機器に届いた可能性があります。送り直す前に、機器の状態を確認してください。`;
-    case 'lost': return '結果が分かりません(画面とアプリの間の通信に失敗したか、アプリから予期しない返事が届きました)。機器に届いた可能性があります。送り直す前に、機器の状態を確認してください。';
-    default: return `送信できませんでした: ${result.error ?? '理由が分かりません。'}`;
+    case 'written': return msg('written');
+    case 'answered': return msg('answered');
+    case 'unknown': return msg('unknown', error ? `: ${error}` : msg('period'));
+    case 'lost': return msg('lost');
+    default: return msg('sendFailed', error ?? msg('noReason'));
   }
 }
 
@@ -1087,10 +1104,10 @@ function sendSummary(name, total, results) {
   const last = results[results.length - 1];
   if (total === 1) return `${name}: ${sendResultText(last)}`;
   if (results.every(isDelivered)) {
-    return `${name}: ${total} 行を送信しました。${results.every((r) => r.outcome === 'answered') ? 'それぞれ応答を受信しました。機器が操作を受け付けたかどうかは判定していません。' : '応答は待っていません。'}`;
+    return msg('sentLines', name, total, results.every((r) => r.outcome === 'answered') ? msg('allAnswered') : msg('noneExpected'));
   }
   const rest = total - results.length;
-  return `${name}(${results.length} 行目): ${sendResultText(last)}${rest > 0 ? `残りの ${rest} 行は送っていません。` : ''}`;
+  return msg('lineResult', name, results.length, sendResultText(last), rest > 0 ? msg('remaining', rest) : '');
 }
 
 /** 結果の色。届いた可能性のある失敗は、送っていない失敗と分けて注意の色にする。 */
@@ -1100,8 +1117,9 @@ function sendTone(results) {
   return outcome === 'unknown' || outcome === 'lost' ? 'warn' : 'bad';
 }
 
-function showResult(text, tone) {
-  ui.sendResult.textContent = text;
+function showResult(describe, tone) {
+  ui.sendResult.describe = describe;
+  ui.sendResult.textContent = describe();
   ui.sendResult.className = `send-result ${tone}`;
   ui.sendResult.hidden = false;
 }
@@ -1112,7 +1130,7 @@ let traceId = null;
 
 function traceButton(id) {
   return h('button', {
-    type: 'button', class: 'trace-button', 'aria-haspopup': 'dialog', title: 'この操作に関連する通信を追跡',
+    type: 'button', class: 'trace-button', 'aria-haspopup': 'dialog', title: msg('traceTitle'),
     onclick: (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1121,7 +1139,7 @@ function traceButton(id) {
       ui.trace.showModal();
       ui.traceSteps.scrollTop = 0;
     },
-  }, `操作 #${id}`);
+  }, msg('operation', id));
 }
 
 // 端末や接続先で絞った画面から開いても、他の端末への通知や機器への要求をたどれるようにする。
@@ -1136,16 +1154,17 @@ function traceEntries(id) {
 }
 
 function requestResult(e) {
-  const outcome = { succeeded: '成功', rejected: '拒否', notSent: '未送信', unknown: '結果不明', failed: '失敗' }[e.outcome];
-  if (e.error) return outcome ? `${outcome}　${e.error}` : e.error;
-  return outcome ?? (e.reply ? '返信済み' : '返信なし');
+  const outcome = { succeeded: msg('success'), rejected: msg('rejected'), notSent: msg('notSent'), unknown: msg('outcomeUnknown'), failed: msg('failed') }[e.outcome];
+  const detail = errorText(e);
+  if (detail) return outcome ? `${outcome}　${detail}` : detail;
+  return outcome ?? (e.reply ? msg('replied') : msg('noReply'));
 }
 
 function tracePeer(e) {
-  return e.terminalId == null ? `接続 #${e.session}` : `端末 ${e.terminalId}`;
+  return e.terminalId == null ? msg('connection', e.session) : msg('terminal', e.terminalId);
 }
 
-const deliveryText = (e) => e.delivery === 'PossiblySent' ? '届いた可能性があります' : e.delivery === 'NotSent' ? '未送信' : '';
+const deliveryText = (e) => e.delivery === 'PossiblySent' ? msg('mayHaveArrived') : e.delivery === 'NotSent' ? msg('notSent') : '';
 
 function traceStep(e, server) {
   const incoming = e.kind === 'received';
@@ -1159,32 +1178,32 @@ function traceStep(e, server) {
   }
   const from = incoming ? peer : local;
   const to = incoming ? local : peer;
-  const kind = incoming ? (e.op ? '応答' : '要求') : e.reply ? '返信' : e.op ? '送信' : '通知';
+  const kind = incoming ? (e.op ? msg('response') : msg('request')) : e.reply ? msg('reply') : e.op ? msg('sent') : msg('notification');
   const data = isHex() || e.text === undefined ? messagesOf(e) : [h('span', { class: 'msg' }, visible2(e))];
   return h('li', null, time,
-    h('span', { class: 'route', title: e.session ? `接続 #${e.session}　${e.remote}` : null },
+    h('span', { class: 'route', title: e.session ? msg('sessionAddress', e.session, e.remote) : null },
       h('span', null, from), h('span', { class: 'note' }, '→'), h('span', null, to)),
     h('span', { class: 'trace-data' }, h('small', null, kind),
-      h('span', null, data, e.truncated && h('small', null, '一部省略'))));
+      h('span', null, data, e.truncated && h('small', null, msg('partial')))));
 }
 
 function renderTrace() {
   const entries = traceEntries(traceId);
   const start = entries.find((e) => e.kind === 'received' && !e.op);
   const end = entries.find((e) => e.kind === 'requestFinished');
-  const server = nameOf(start?.target ?? end?.target) ?? '処理元';
-  ui.traceTitle.textContent = `操作 #${traceId}`;
-  ui.traceOrigin.textContent = start ? `${tracePeer(start)}　${server}　${formatDay(start.date)}` : '要求の受信記録がありません';
+  const server = nameOf(start?.target ?? end?.target) ?? msg('origin');
+  ui.traceTitle.textContent = msg('operation', traceId);
+  ui.traceOrigin.textContent = start ? `${tracePeer(start)}　${server}　${formatDay(start.date)}` : msg('missingStart');
   ui.traceSave.disabled = !entries.length;
-  const status = end ? requestResult(end) : '終了記録なし';
+  const status = end ? requestResult(end) : msg('missingEnd');
   const problem = end && isBadEvent(end);
   ui.traceResult.className = problem ? 'fail' : end?.outcome === 'succeeded' ? 'success' : '';
   ui.traceResult.textContent = end ? `${status}　${formatElapsed(end.ms)}` : status;
   const issues = entries.filter((e) => e.kind === 'failed' || e.kind === 'rejected').length;
   ui.traceNote.textContent = [
-    !start && '履歴に残っている範囲を表示しています。',
-    issues && `通信の失敗・拒否 ${issues} 件`,
-    end?.outcome === 'unknown' && '再送する前に機器の状態を確認してください。',
+    !start && msg('partialHistory'),
+    issues && msg('issues', issues),
+    end?.outcome === 'unknown' && msg('checkState'),
   ].filter(Boolean).join('　');
   const steps = entries.filter((e) => e.kind !== 'requestFinished' && e.kind !== 'completed');
   setChildren(ui.traceSteps, JSON.stringify([traceId, isHex(), server, steps.map((e) => e.seq)]),
@@ -1204,32 +1223,32 @@ function save() {
 function saveEntries(entries, id) {
   const list = id ? targets.filter((t) => entries.some((e) => e.target === t.id)) : selected ? targets.filter((t) => t.id === selected) : targets;
   const text = [
-    `${title} 通信の記録${id ? `　操作 #${id}` : ''}`,
-    `保存した時刻: ${formatDay(now())} ${formatTime(now())}`,
-    ...list.map((t) => `接続先: ${t.name} (${t.address})`),
-    ...(!id && selectedPeer ? [named(peerLabel(selectedPeer)) + (selectedSession ? ` 接続 #${selectedSession}` : '')] : []),
+    msg('exportTitle', title, id ? msg('operationSuffix', id) : ''),
+    msg('savedAt', formatDay(now()), formatTime(now())),
+    ...list.map((t) => msg('targetAddress', t.name, addressOf(t))),
+    ...(!id && selectedPeer ? [named(peerLabel(selectedPeer)) + (selectedSession ? msg('connectionSuffix', selectedSession) : '')] : []),
     '',
     ...entries.flatMap((e) => exportLines(e).map((line) => `${formatDay(e.date)} ${formatMs(e.date)}  ${!id && selected ? '' : `${nameOf(e.target)}  `}${line}`)),
     '',
   ].join('\r\n');
-  const link = h('a', { href: URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain' })), download: `${id ? `操作-${id}` : list.length === 1 ? list[0].name : title}-${formatDay(now())}-${formatTime(now()).replaceAll(':', '')}.txt` });
+  const link = h('a', { href: URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain' })), download: `${id ? msg('fileName', id) : list.length === 1 ? list[0].name : title}-${formatDay(now())}-${formatTime(now()).replaceAll(':', '')}.txt` });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 function exportLines(e) {
-  const who = (e.correlationId ? ` 操作 #${e.correlationId}` : '') + (e.session ? ` (${e.terminalId == null ? '' : `端末 ${named(e.terminalId)} `}#${e.session} ${e.remote})` : '');
-  if (e.kind === 'requestFinished') return [`処理終了${who} ${requestResult(e)} ${formatElapsed(e.ms)}`];
+  const who = (e.correlationId ? msg('operationSpace', e.correlationId) : '') + (e.session ? ` (${e.terminalId == null ? '' : msg('terminalSpace', named(e.terminalId))}#${e.session} ${e.remote})` : '');
+  if (e.kind === 'requestFinished') return [msg('finished', who, requestResult(e), formatElapsed(e.ms))];
   if (e.kind === 'sending' || e.kind === 'received') {
-    const text = e.messages?.map(named).join(' / ') ?? (e.text !== undefined ? named(e.text + (e.terminator ?? '')) : `${e.size} バイト`);
-    return [`${e.kind === 'sending' ? '送信 →' : '受信 ←'}${who} ${text}${e.hex ? `  [${spaced(e.hex, e.size)}]` : ''}`];
+    const text = e.messages?.map(named).join(' / ') ?? (e.text !== undefined ? named(e.text + (e.terminator ?? '')) : msg('bytes', e.size));
+    return [`${e.kind === 'sending' ? msg('outbound') : msg('inbound')}${who} ${text}${e.hex ? `  [${spaced(e.hex, e.size)}]` : ''}`];
   }
-  if (e.kind === 'completed') return [`完了${who} ${formatElapsed(e.ms)}`];
-  if (e.kind === 'rejected') return [`機器が拒否${who}${e.error ? ` ${e.error}` : ''}`];
-  if (e.kind === 'failed') return [`失敗${who}${e.delivery ? ' ' + deliveryText(e) : ''} ${e.error ?? ''}${e.messages ? ` 電文: ${e.messages.map(named).join(' / ')}` : ''}`];
-  if (e.kind === 'connected') return [`接続${who}`];
-  if (e.kind === 'connectFailed') return [`接続できません${e.count > 1 ? ` (${e.count}回)` : ''}: ${e.error ?? ''}`];
-  return [`切断${who}: ${e.error ?? ''}`, ...(e.incomplete != null ? [`終端が届かないまま残ったデータ: ${e.incomplete ? named(e.incomplete) : '(内容は記録していません)'}`] : [])];
+  if (e.kind === 'completed') return [msg('completed', who, formatElapsed(e.ms))];
+  if (e.kind === 'rejected') return [msg('exportRejected', who, e.error ? ` ${e.error}` : '')];
+  if (e.kind === 'failed') return [msg('exportFailed', who, e.delivery ? ' ' + deliveryText(e) : '', errorText(e) ?? '', e.messages ? msg('messageSuffix', e.messages.map(named).join(' / ')) : '')];
+  if (e.kind === 'connected') return [msg('exportConnected', who)];
+  if (e.kind === 'connectFailed') return [msg('exportConnectFailed', e.count > 1 ? msg('attempts', e.count) : '', errorText(e) ?? '')];
+  return [msg('exportDisconnected', who, errorText(e) ?? ''), ...(e.incomplete != null ? [msg('exportIncomplete', e.incomplete ? named(e.incomplete) : msg('hidden'))] : [])];
 }
 
 /* ---- 全体 ---- */
@@ -1335,7 +1354,7 @@ function renderOffline() {
   document.body.classList.toggle('stale', offline);
   ui.offline.hidden = !offline;
   if (ui.faults.open) updateFaultButtons();
-  if (offline) ui.offline.textContent = `アプリにつながりません。表示は ${formatSince(new Date(lastMessageAt))} 時点のものです。つながり次第、自動で再開します。`;
+  if (offline) ui.offline.textContent = msg('monitorOffline', formatSince(new Date(lastMessageAt)));
 }
 
 function resetHistory() {
@@ -1364,7 +1383,7 @@ function connect() {
     streamInterrupted();
     // 中継サーバーのエラーなどで、ブラウザがつなぎ直すのをやめた場合
     if (source.readyState === EventSource.CLOSED) {
-      if (lastMessageAt === null) ui.appSummary.textContent = 'アプリにつながりません';
+      if (lastMessageAt === null) ui.appSummary.textContent = msg('unavailable');
       setTimeout(connect, 3000);
     }
   };
@@ -1410,7 +1429,7 @@ ui.log.addEventListener('scroll', () => {
   following = atEnd;
   unseen = 0;
   ui.latest.hidden = following;
-  ui.latest.textContent = '最新へ ↓';
+  ui.latest.textContent = msg('latest');
 });
 new ResizeObserver(() => { if (following) ui.log.scrollTop = ui.log.scrollHeight; }).observe(ui.log);
 ui.latest.addEventListener('click', () => { following = true; unseen = 0; renderLog(); ui.log.focus({ preventScroll: true }); });
@@ -1461,4 +1480,46 @@ setInterval(() => {
     renderHead();
   }
 }, 1000);
+/* ---- 表示言語 ---- */
+
+const language = $('language');
+const languageKey = 'denbun.language';
+
+function applyLanguage() {
+  locale = chooseLanguage(language.value, navigator.language);
+  document.documentElement.lang = locale;
+  document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = msg(el.dataset.i18n); });
+  for (const attr of ['aria-label', 'placeholder']) {
+    const key = 'data-i18n-' + attr;
+    document.querySelectorAll('[' + key + ']').forEach((el) => el.setAttribute(attr, msg(el.getAttribute(key))));
+  }
+  if (!source) return;
+  // 入力中の電文や選択した接続は維持し、表示だけを作り直す。
+  document.querySelectorAll('[data-signature]').forEach((el) => { delete el.dataset.signature; });
+  hideTip();
+  if (!ui.sendResult.hidden) ui.sendResult.textContent = ui.sendResult.describe();
+  if (!ui.faultResult.hidden) ui.faultResult.textContent = msg(ui.faultResult.dataset.code, ui.faultResult.dataset.session);
+  if (ui.settings.open) showSettings();
+  if (lastMessageAt !== null) render();
+  else if (source.readyState !== EventSource.OPEN) ui.appSummary.textContent = msg('unavailable');
+  renderOffline();
+}
+
+try {
+  const saved = localStorage.getItem(languageKey);
+  language.value = saved === 'ja' || saved === 'en' ? saved : 'auto';
+} catch {
+  language.value = 'auto';
+}
+language.addEventListener('change', () => {
+  try {
+    if (language.value === 'auto') localStorage.removeItem(languageKey);
+    else localStorage.setItem(languageKey, language.value);
+  } catch {
+    // 保存が許可されていない場合も、開いている画面では言語を切り替える。
+  }
+  applyLanguage();
+});
+window.addEventListener('languagechange', () => { if (language.value === 'auto') applyLanguage(); });
+applyLanguage();
 connect();

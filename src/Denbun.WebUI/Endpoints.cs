@@ -48,6 +48,7 @@ internal static class Endpoints
       return WriteAssetAsync(context, "index.html", "text/html; charset=utf-8");
     }));
     group.MapGet("app.css", (RequestDelegate)(context => WriteAssetAsync(context, "app.css", "text/css; charset=utf-8")));
+    group.MapGet("messages.js", (RequestDelegate)(context => WriteAssetAsync(context, "messages.js", "text/javascript; charset=utf-8")));
     group.MapGet("app.js", (RequestDelegate)(context => WriteAssetAsync(context, "app.js", "text/javascript; charset=utf-8")));
     group.MapGet("api/stream", (RequestDelegate)(context => StreamAsync(context, ui, isLocal)));
     group.MapPost("api/send", (RequestDelegate)(context => SendAsync(context, ui, isLocal)));
@@ -180,15 +181,15 @@ internal static class Endpoints
     var mode = GetMode(context, ui, isLocal, enabled);
     if (mode == SendMode.Off || header.Length == 0)
     {
-      return "この画面からの操作は許可されていません。";
+      return "accessDenied";
     }
 
     if (!IsSameOrigin(context.Request))
     {
-      return "別のサイトからの操作は受け付けません。中継サーバーを使っている場合は、HTTPS で公開してください。";
+      return "crossOrigin";
     }
 
-    return mode == SendMode.Token && !IsSameToken(header, ui.Options.SendToken!) ? "合言葉が違います。" : null;
+    return mode == SendMode.Token && !IsSameToken(header, ui.Options.SendToken!) ? "wrongToken" : null;
   }
 
   private sealed record EmulatorRequest(string? Instance, string? Target, string? Action, EmulatorRule? Rule, long? SessionId);
@@ -204,19 +205,19 @@ internal static class Endpoints
     var request = await ReadRequestAsync<EmulatorRequest>(context.Request).ConfigureAwait(false);
     if (request is not { Target: { } target, Action: { } action })
     {
-      await WriteAsync(400, "機器と操作を指定してください。").ConfigureAwait(false);
+      await WriteAsync(400, "missingAction").ConfigureAwait(false);
       return;
     }
 
     if (request.Instance != ui.Instance)
     {
-      await WriteAsync(409, "アプリが再起動しました。機器を確認してください。").ConfigureAwait(false);
+      await WriteAsync(409, "controlRestarted").ConfigureAwait(false);
       return;
     }
 
     if (ui.FindEmulator(target) is not { } device)
     {
-      await WriteAsync(404, "エミュレータが見つかりません。").ConfigureAwait(false);
+      await WriteAsync(404, "missingEmulator").ConfigureAwait(false);
       return;
     }
 
@@ -228,29 +229,29 @@ internal static class Endpoints
         {
           device.Configure(rule);
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException)
         {
-          await WriteAsync(400, ex.Message).ConfigureAwait(false);
+          await WriteAsync(400, "invalidRule").ConfigureAwait(false);
           return;
         }
 
-        result = "異常設定を適用しました。";
+        result = "ruleApplied";
         break;
       case "reset":
         device.Reset();
-        result = "正常に戻しました。";
+        result = "ruleReset";
         break;
       case "disconnect" when request.SessionId is > 0:
         if (!device.Disconnect(request.SessionId.Value))
         {
-          await WriteAsync(409, "この接続は終了しています。").ConfigureAwait(false);
+          await WriteAsync(409, "alreadyClosed").ConfigureAwait(false);
           return;
         }
 
-        result = $"接続 #{request.SessionId} を切断しました。";
+        result = "connectionClosed";
         break;
       default:
-        await WriteAsync(400, "異常設定または切断する接続を確認してください。").ConfigureAwait(false);
+        await WriteAsync(400, "invalidRule").ConfigureAwait(false);
         return;
     }
 
@@ -258,10 +259,10 @@ internal static class Endpoints
         context.Connection.RemoteIpAddress, device.Server.Name, action, request.Rule, request.SessionId);
     await WriteAsync(200, result).ConfigureAwait(false);
 
-    Task WriteAsync(int status, string message)
+    Task WriteAsync(int status, string code)
     {
       context.Response.StatusCode = status;
-      return context.Response.WriteAsJsonAsync(new { message }, Json, context.RequestAborted);
+      return context.Response.WriteAsJsonAsync(new { code }, Json, context.RequestAborted);
     }
   }
 
@@ -269,27 +270,27 @@ internal static class Endpoints
   {
     if (CheckAccess(context, ui, isLocal, ui.Options.AllowSend) is { } denied)
     {
-      await WriteAsync(StatusCodes.Status403Forbidden, denied).ConfigureAwait(false);
+      await RejectAsync(StatusCodes.Status403Forbidden, denied).ConfigureAwait(false);
       return;
     }
 
     var request = await ReadRequestAsync<SendRequest>(context.Request).ConfigureAwait(false);
     if (request is not { Target: { } target, Message: { } message })
     {
-      await WriteAsync(StatusCodes.Status400BadRequest, "送信する電文を指定してください。").ConfigureAwait(false);
+      await RejectAsync(StatusCodes.Status400BadRequest, "missingMessage").ConfigureAwait(false);
       return;
     }
 
     if (request.Instance != ui.Instance)
     {
       // 接続先の番号は起動ごとに付け直すので、以前の番号では別の機器に送るおそれがある
-      await WriteAsync(StatusCodes.Status409Conflict, "アプリが再起動しました。送信先を確かめてから、もう一度送信してください。").ConfigureAwait(false);
+      await RejectAsync(StatusCodes.Status409Conflict, "sendRestarted").ConfigureAwait(false);
       return;
     }
 
     if (ui.FindClient(target) is not { } destination)
     {
-      await WriteAsync(StatusCodes.Status404NotFound, "送信先が見つかりません。").ConfigureAwait(false);
+      await RejectAsync(StatusCodes.Status404NotFound, "missingTarget").ConfigureAwait(false);
       return;
     }
 
@@ -297,7 +298,7 @@ internal static class Endpoints
     if (!client.Framing.CanSendText)
     {
       // 画面は送信欄を出さないが、直接送られた要求も、通信を始めずに断る
-      await WriteAsync(StatusCodes.Status400BadRequest, "この送信先は、文字列の電文を送れない設定(Framing.Custom)です。").ConfigureAwait(false);
+      await RejectAsync(StatusCodes.Status400BadRequest, "customFraming").ConfigureAwait(false);
       return;
     }
 
@@ -318,7 +319,7 @@ internal static class Endpoints
     // 結果の種類は、送信の呼び出しだけで決める。後でログや応答の書き込みに失敗しても、送っていないと取り違えない
     if (request.Connection is <= 0)
     {
-      await WriteAsync(StatusCodes.Status400BadRequest, "接続番号が正しくありません。").ConfigureAwait(false);
+      await RejectAsync(StatusCodes.Status400BadRequest, "invalidConnection").ConfigureAwait(false);
       return;
     }
 
@@ -328,6 +329,8 @@ internal static class Endpoints
     SendOutcome outcome;
     string? error = null;
     string? logged = null;
+    string? reason = null;
+    double? responseTimeoutMs = null;
     try
     {
       if (request.NoResponse)
@@ -345,6 +348,8 @@ internal static class Endpoints
     {
       // 電文の誤りと通信の失敗は、画面の操作としては正常な結果
       outcome = ex is DenbunException { Delivery: DeliveryState.PossiblySent } ? SendOutcome.Unknown : SendOutcome.NotSent;
+      reason = (ex as DenbunException)?.Reason.ToString();
+      responseTimeoutMs = (ex as DenbunException)?.ResponseTimeout?.TotalMilliseconds;
       error = record ? ex.Message : DescribeWithoutContent(ex);
       logged = record || ex is not DenbunException denbun ? error : denbun.Reason.ToString();
     }
@@ -370,12 +375,14 @@ internal static class Endpoints
         break;
     }
 
-    await WriteAsync(StatusCodes.Status200OK, error, outcome).ConfigureAwait(false);
+    await WriteAsync(StatusCodes.Status200OK, new SendResult(outcome, Error: error, Reason: reason, ResponseTimeoutMs: responseTimeoutMs)).ConfigureAwait(false);
 
-    Task WriteAsync(int status, string? error, SendOutcome outcome = SendOutcome.NotSent)
+    Task RejectAsync(int status, string code) => WriteAsync(status, new SendResult(SendOutcome.NotSent, Code: code));
+
+    Task WriteAsync(int status, SendResult result)
     {
       context.Response.StatusCode = status;
-      return context.Response.WriteAsJsonAsync(new SendResult(outcome, error), Json, context.RequestAborted);
+      return context.Response.WriteAsJsonAsync(result, Json, context.RequestAborted);
     }
   }
 
@@ -454,8 +461,12 @@ internal static class Endpoints
   private sealed record SendRequest(string? Instance, string? Target, string? Message, bool NoResponse, long? Connection);
 
   /// <param name="Outcome">画面が表示を決めるための結果の種類。例外の説明を画面で解釈しなくて済むようにする。</param>
-  /// <param name="Error">失敗の説明。成功なら null。</param>
-  private sealed record SendResult([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] SendOutcome Outcome, string? Error);
+  /// <param name="Code">送信を受け付けなかった理由を表す表示用のキー。</param>
+  /// <param name="Error">通信・電文のエラーの詳細。成功なら null。</param>
+  /// <param name="Reason">通信エラーの分類。</param>
+  /// <param name="ResponseTimeoutMs">応答待ちで期限を過ぎたときの設定値。</param>
+  private sealed record SendResult([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] SendOutcome Outcome,
+      string? Code = null, string? Error = null, string? Reason = null, double? ResponseTimeoutMs = null);
 
   /// <summary>画面からの送信の結果。応答を受け取っても、機器が操作に成功したとは限らない(手動の送信は応答を解釈しない)。</summary>
   private enum SendOutcome

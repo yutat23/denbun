@@ -26,6 +26,8 @@ internal sealed record TargetStatus
   /// <summary>つながっていない理由。</summary>
   public string? Problem { get; init; }
 
+  public double? ResponseTimeoutMs { get; init; }
+
   public long Sent { get; init; }
 
   public long Received { get; init; }
@@ -154,6 +156,7 @@ internal sealed class ClientTarget : Target
   private readonly object _gate = new();
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
   private string? _problem;
+  private double? _responseTimeoutMs;
 
   public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
       : base(id, history, recordMessages, client.GetOptions().SuppressMessageContent)
@@ -171,9 +174,10 @@ internal sealed class ClientTarget : Target
     var snapshot = _client.GetSnapshot();
     DateTimeOffset since;
     string? problem;
+    double? responseTimeoutMs;
     lock (_gate)
     {
-      (since, problem) = (_since, _problem);
+      (since, problem, responseTimeoutMs) = (_since, _problem, _responseTimeoutMs);
     }
 
     var state = snapshot.State switch
@@ -193,6 +197,7 @@ internal sealed class ClientTarget : Target
       State = state,
       Since = snapshot.ConnectedAt ?? since,
       Problem = state is "failing" or "reconnectStopped" ? problem : null,
+      ResponseTimeoutMs = state is "failing" or "reconnectStopped" ? responseTimeoutMs : null,
       Pending = PendingOf(snapshot.Pending, _client.Framing),
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
@@ -216,12 +221,15 @@ internal sealed class ClientTarget : Target
       {
         case TraceKind.Connected:
           _problem = null;
+          _responseTimeoutMs = null;
           break;
         case TraceKind.ConnectFailed:
           _problem = ErrorOf(e);
+          _responseTimeoutMs = e.ResponseTimeout?.TotalMilliseconds;
           break;
         case TraceKind.Disconnected:
           _problem = e.Reason == DenbunFailure.Stopped ? null : ErrorOf(e);
+          _responseTimeoutMs = e.ResponseTimeout?.TotalMilliseconds;
           _since = e.Timestamp;
           break;
       }
@@ -263,7 +271,7 @@ internal sealed class ServerTarget : Target
     Id = Id,
     Kind = "server",
     Name = Server.Name,
-    Address = $"ポート {Server.Port}",
+    Address = Server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
     State = Server.IsRunning ? "running" : "stopped",
     Sent = Interlocked.Read(ref _sent),
     Received = Interlocked.Read(ref _received),

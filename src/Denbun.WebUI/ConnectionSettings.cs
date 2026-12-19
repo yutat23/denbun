@@ -4,20 +4,26 @@ using System.Text.Json;
 namespace Denbun;
 
 /// <summary>画面に出す設定だけを選ぶ。設定オブジェクトや初期化・登録の処理をそのまま配信しない。</summary>
-internal sealed record SettingGroup(string Title, Dictionary<string, string> Values);
+internal sealed record SettingGroup(string Title, Dictionary<string, SettingValue> Values);
+
+// Key は画面側の表示文言を指す。null の場合はアドレスや終端文字などの値をそのまま表示する。
+internal sealed record SettingValue(string? Key, string? Value = null)
+{
+  public static SettingValue Number(string key, int value) => new(key, value.ToString(CultureInfo.InvariantCulture));
+}
 
 internal static class ConnectionSettings
 {
   public static SettingGroup[] ForClient(ClientOptions o, bool recordMessages) =>
   [
-    new("接続", new()
+    new("settingConnection", new()
     {
-      ["接続の期限"] = Duration(o.ConnectTimeout),
-      ["接続直後の処理"] = o.InitializeAsync is null ? "なし" : $"あり（期限 {Duration(o.InitializationTimeout)}）",
-      ["未接続時の新規要求"] = o.FailIfNotConnected ? "即時失敗" : "接続を待つ",
-      ["切断時の送信待ち"] = o.FailPendingOnDisconnect ? "未送信で失敗"
-          : !o.AutoReconnect || o.MaxReconnectAttempts == 0 ? "停止時に終了" : "接続の回復を待つ",
-      ["接続後の初回 Poll"] = o.PollOnConnect ? "すぐに照会" : "照会間隔を待つ",
+      ["settingConnectTimeout"] = Duration(o.ConnectTimeout),
+      ["settingInitialization"] = o.InitializeAsync is null ? new("settingNone") : Duration(o.InitializationTimeout, enabled: true),
+      ["settingWhenOffline"] = o.FailIfNotConnected ? new("settingFailNow") : new("settingWaitConnection"),
+      ["settingQueuedOnDisconnect"] = o.FailPendingOnDisconnect ? new("settingFailUnsent")
+          : !o.AutoReconnect || o.MaxReconnectAttempts == 0 ? new("settingEndOnStop") : new("settingWaitRecovery"),
+      ["settingFirstPoll"] = o.PollOnConnect ? new("settingPollNow") : new("settingWaitInterval"),
     }),
     Reconnect(o),
     Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout),
@@ -27,105 +33,105 @@ internal static class ConnectionSettings
 
   public static SettingGroup[] ForServer(ServerOptions o, bool recordMessages) =>
   [
-    new("待ち受け", new()
+    new("settingListen", new()
     {
-      ["アドレス"] = o.Address.ToString(),
-      ["ポート指定"] = o.Port == 0 ? "自動選択" : o.Port.ToString(CultureInfo.InvariantCulture),
-      ["同時接続数"] = o.MaxConnections is int max ? $"{max} 台" : "無制限",
-      ["端末登録"] = o.RegisterAsync is null ? "なし" : $"あり（期限 {Duration(o.RegistrationTimeout)}）",
-      ["片道送信の待ち上限"] = $"{o.MaxQueuedSends} 件 / 接続",
-      ["書き込みの期限"] = Duration(o.SendTimeout),
-      ["切断後の処理猶予"] = o.Classify is null ? Duration(o.DisconnectGracePeriod) : "電文分類ありのため対象外",
+      ["settingAddress"] = new(null, o.Address.ToString()),
+      ["settingPortSetting"] = o.Port == 0 ? new("settingAutoPort") : new(null, o.Port.ToString(CultureInfo.InvariantCulture)),
+      ["settingConnections"] = o.MaxConnections is int max ? SettingValue.Number("settingDevices", max) : new("settingUnlimited"),
+      ["settingRegistration"] = o.RegisterAsync is null ? new("settingNone") : Duration(o.RegistrationTimeout, enabled: true),
+      ["settingQueuedSends"] = SettingValue.Number("settingPerConnection", o.MaxQueuedSends),
+      ["settingWriteTimeout"] = Duration(o.SendTimeout),
+      ["settingGracePeriod"] = o.Classify is null ? Duration(o.DisconnectGracePeriod) : new("settingClassified"),
     }),
     Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout),
     Requests(o.QueueTimeout, o.ResponseTimeout, o.MaxQueuedOperations, o.MaxResponseFrames, null),
     Messages(o.Framing!, o.Classify is not null, MessageLevel(o.LogMessages, o.SuppressMessageContent), recordMessages),
   ];
 
-  public static SettingGroup ForWebUI(WebUIOptions o) => new("監視画面", new()
+  public static SettingGroup ForWebUI(WebUIOptions o) => new("settingWeb", new()
   {
-    ["電文と端末 ID の記録"] = o.RecordMessages ? "有効" : "無効",
-    ["接続先ごとの履歴"] = $"{o.HistoryCapacity} 件",
-    ["画面からの送信設定"] = !o.AllowSend ? "無効" : o.SendToken is null ? "有効" : "有効（合言葉あり）",
-    ["エミュレータの操作"] = !o.AllowEmulatorControl ? "無効" : o.SendToken is null ? "有効" : "有効（合言葉あり）",
+    ["settingRecordMessages"] = o.RecordMessages ? new("settingEnabled") : new("settingDisabled"),
+    ["settingCapacity"] = SettingValue.Number("settingItems", o.HistoryCapacity),
+    ["settingAllowSend"] = !o.AllowSend ? new("settingDisabled") : o.SendToken is null ? new("settingEnabled") : new("settingWithToken"),
+    ["controls"] = !o.AllowEmulatorControl ? new("settingDisabled") : o.SendToken is null ? new("settingEnabled") : new("settingWithToken"),
   });
 
   private static SettingGroup Reconnect(ClientOptions o)
   {
-    var values = new Dictionary<string, string>();
+    var values = new Dictionary<string, SettingValue>();
     if (!o.AutoReconnect || o.MaxReconnectAttempts == 0)
     {
-      values["再接続"] = o.AutoReconnect ? "無効（上限 0 回）" : "無効";
+      values["settingReconnect"] = o.AutoReconnect ? new("settingDisabledZero") : new("settingDisabled");
     }
     else
     {
       var fixedDelay = o.ReconnectStrategy == ReconnectStrategy.Fixed;
-      values["方式"] = fixedDelay ? "固定間隔" : "指数バックオフ";
-      values["再試行の上限"] = o.MaxReconnectAttempts is int max ? $"{max} 回" : "無制限";
-      values[fixedDelay ? "待ち時間" : "最初の待ち時間"] = Duration(o.ReconnectInitialDelay);
+      values["settingStrategy"] = fixedDelay ? new("settingFixed") : new("settingExponential");
+      values["settingMaxRetries"] = o.MaxReconnectAttempts is int max ? SettingValue.Number("settingCount", max) : new("settingUnlimited");
+      values[fixedDelay ? "settingDelayBeforeRetry" : "settingInitialDelay"] = Duration(o.ReconnectInitialDelay);
       if (!fixedDelay)
       {
-        values["最大待ち時間"] = Duration(o.ReconnectMaxDelay);
+        values["settingMaxDelay"] = Duration(o.ReconnectMaxDelay);
       }
     }
 
-    return new("自動再接続", values);
+    return new("settingAutoReconnect", values);
   }
 
   private static SettingGroup Liveness(TcpKeepAliveOptions? keepAlive, TimeSpan? idle)
   {
-    var values = new Dictionary<string, string> { ["TCP KeepAlive"] = keepAlive is null ? "無効" : "有効" };
+    var values = new Dictionary<string, SettingValue> { ["settingKeepAlive"] = keepAlive is null ? new("settingDisabled") : new("settingEnabled") };
     if (keepAlive is not null)
     {
-      values["最初の確認まで"] = $"{(int)keepAlive.Time.TotalSeconds}秒";
-      values["再確認の間隔"] = $"{(int)keepAlive.Interval.TotalSeconds}秒";
-      values["再確認の回数"] = $"{keepAlive.RetryCount} 回";
+      values["settingKeepAliveTime"] = SettingValue.Number("seconds", (int)keepAlive.Time.TotalSeconds);
+      values["settingKeepAliveInterval"] = SettingValue.Number("seconds", (int)keepAlive.Interval.TotalSeconds);
+      values["settingKeepAliveRetries"] = SettingValue.Number("settingCount", keepAlive.RetryCount);
     }
 
-    values["無受信で切断"] = idle is TimeSpan timeout ? Duration(timeout) : "無効";
-    return new("死活監視", values);
+    values["settingIdleTimeout"] = idle is TimeSpan timeout ? Duration(timeout) : new("settingDisabled");
+    return new("settingLiveness", values);
   }
 
   private static SettingGroup Requests(TimeSpan queue, TimeSpan response, int maxQueued, int maxFrames, TimeSpan? interval)
   {
-    var values = new Dictionary<string, string>
+    var values = new Dictionary<string, SettingValue>
     {
-      ["送信待ちの期限"] = Duration(queue),
-      ["応答の期限"] = Duration(response),
-      ["送信待ちの上限"] = $"{maxQueued} 件",
-      ["応答電文の上限"] = $"{maxFrames} 件",
+      ["settingQueueDeadline"] = Duration(queue),
+      ["settingResponseDeadline"] = Duration(response),
+      ["settingQueueLimit"] = SettingValue.Number("settingItems", maxQueued),
+      ["settingResponseLimit"] = SettingValue.Number("settingItems", maxFrames),
     };
     if (interval is TimeSpan gap)
     {
-      values["最小送信間隔"] = gap == TimeSpan.Zero ? "なし" : Duration(gap);
+      values["settingSendGap"] = gap == TimeSpan.Zero ? new("settingNone") : Duration(gap);
     }
 
-    return new("要求と応答", values);
+    return new("settingRequests", values);
   }
 
-  private static string MessageLevel(bool log, bool suppress) => suppress ? "内容を非表示" : log ? "Information" : "Debug";
+  private static SettingValue MessageLevel(bool log, bool suppress) => suppress ? new("settingSuppressed") : log ? new(null, "Information") : new(null, "Debug");
 
-  private static SettingGroup Messages(Framing framing, bool classify, string level, bool recordMessages)
+  private static SettingGroup Messages(Framing framing, bool classify, SettingValue level, bool recordMessages)
   {
-    var values = new Dictionary<string, string>
+    var values = new Dictionary<string, SettingValue>
     {
-      ["切り出し"] = framing.CanSendText ? "終端文字" : "独自の切り出し",
-      ["文字コード"] = framing.EncodingName,
-      ["電文の上限"] = $"{framing.MaxFrameBytes} バイト",
+      ["settingFraming"] = framing.CanSendText ? new("settingDelimited") : new("settingCustom"),
+      ["settingEncoding"] = new(null, framing.EncodingName),
+      ["settingFrameLimit"] = SettingValue.Number("bytes", framing.MaxFrameBytes),
     };
     if (recordMessages && framing.SendTerminator is { } send)
     {
       // 改行や制御文字も読めるようにする。
-      values["送信終端"] = JsonSerializer.Serialize(send);
-      values["受信終端"] = string.Join(" / ", framing.ReceiveTerminators.Select(static t => JsonSerializer.Serialize(t)));
+      values["settingSendTerminator"] = new(null, JsonSerializer.Serialize(send));
+      values["settingReceiveTerminators"] = new(null, string.Join(" / ", framing.ReceiveTerminators.Select(static t => JsonSerializer.Serialize(t))));
     }
 
-    values["電文の分類"] = classify ? "あり" : "なし";
-    values["電文ログ"] = level;
-    return new("電文", values);
+    values["settingClassify"] = classify ? new("settingPresent") : new("settingNone");
+    values["settingMessageLevel"] = level;
+    return new("settingMessages", values);
   }
 
-  private static string Duration(TimeSpan value) => value.TotalMilliseconds < 1000
-      ? FormattableString.Invariant($"{value.TotalMilliseconds:0.####} ms")
-      : FormattableString.Invariant($"{value.TotalSeconds:0.#######}秒");
+  private static SettingValue Duration(TimeSpan value, bool enabled = false) => value.TotalMilliseconds < 1000
+      ? new(enabled ? "enabledMs" : "milliseconds", value.TotalMilliseconds.ToString("0.####", CultureInfo.InvariantCulture))
+      : new(enabled ? "enabledSeconds" : "seconds", value.TotalSeconds.ToString("0.#######", CultureInfo.InvariantCulture));
 }

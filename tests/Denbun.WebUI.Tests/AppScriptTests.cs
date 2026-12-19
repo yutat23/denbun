@@ -154,6 +154,55 @@ public class AppScriptTests
     Assert.True(engine.Evaluate("pendingText({size:5}).text").IsUndefined());
   }
 
+  private static readonly Lazy<string> Messages = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "messages.js")));
+
+  [Theory]
+  [InlineData("auto", "ja-JP", "ja")]
+  [InlineData("auto", "JA", "ja")]
+  [InlineData("auto", "fr-FR", "en")]
+  [InlineData("auto", "en-US", "en")]
+  [InlineData("ja", "en-US", "ja")]
+  [InlineData("en", "ja-JP", "en")]
+  [InlineData("invalid", "ja-JP", "ja")]
+  public void 画面の言語は利用者の選択をブラウザの言語より優先する(string preference, string browser, string expected)
+  {
+    Assert.Equal(expected, Load().Evaluate($"chooseLanguage('{preference}', '{browser}')").AsString());
+  }
+
+  [Fact]
+  public void 画面と保存する記録は切り替え後の言語で表示し_電文や機器の説明は変えない()
+  {
+    var engine = Load("sendResultText", "deliveryText", "exportLines", "named", "CONTROLS", "CONTROL_NAMES", "pad");
+    engine.Execute("""
+        const timeout = {kind:'failed', outcome:'unknown', error:'Raw diagnostic', reason:'ResponseTimeout', responseTimeoutMs:450};
+        const raw = {kind:'received', text:'機器{0}$&'};
+        """);
+    Assert.Contains("0.45秒", engine.Evaluate("sendResultText(timeout)").AsString());
+    Assert.Contains("合言葉", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
+    Assert.Contains("失敗", engine.Evaluate("exportLines(timeout)[0]").AsString());
+    engine.Execute("locale = 'en';");
+    Assert.Contains("0.45 s", engine.Evaluate("sendResultText(timeout)").AsString());
+    Assert.Contains("passphrase", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
+    Assert.Contains("Failed", engine.Evaluate("exportLines(timeout)[0]").AsString());
+    Assert.Contains("機器{0}$&", engine.Evaluate("exportLines(raw)[0]").AsString());
+    Assert.Contains("説明{0}$&", engine.Evaluate("exportLines({kind:'rejected',error:'説明{0}$&'})[0]").AsString());
+  }
+
+  [Fact]
+  public void 表示文言は日英で引数が一致し_画面から参照するキーが定義されている()
+  {
+    var engine = Load();
+    Assert.True(engine.Evaluate("""
+        Object.values(messages).every(({ja,en}) => ja && en &&
+          String(ja.match(/\{\d+\}/g)?.sort()) === String(en.match(/\{\d+\}/g)?.sort()))
+        """).AsBoolean());
+    var html = File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "index.html"));
+    foreach (Match match in Regex.Matches(Source.Value + html, """(?:msg\('|data-i18n[-a-z]*=")(\w+)"""))
+    {
+      Assert.True(engine.Evaluate($"Object.hasOwn(messages, '{match.Groups[1].Value}')").AsBoolean(), match.Value);
+    }
+  }
+
   private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "app.js")));
 
   [Fact]
@@ -520,6 +569,8 @@ public class AppScriptTests
   private static Engine Load(params string[] names)
   {
     var engine = new Engine();
+    engine.Execute(Messages.Value);
+    engine.Execute("locale = 'ja';");
     foreach (var name in names)
     {
       engine.Execute(Extract(name));

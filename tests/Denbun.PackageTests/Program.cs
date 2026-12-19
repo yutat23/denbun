@@ -42,7 +42,7 @@ if (frame.Text != "1,2,3,4" || frame.Terminator != ":OK\n")
 }
 
 using var http = new HttpClient { BaseAddress = ui.Url };
-foreach (var asset in new[] { "", "app.js", "app.css" })
+foreach (var asset in new[] { "", "messages.js", "app.js", "app.css" })
 {
   if (string.IsNullOrWhiteSpace(await http.GetStringAsync(asset, token)))
   {

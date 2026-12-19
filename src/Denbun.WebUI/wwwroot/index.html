@@ -1,19 +1,25 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>通信の監視</title>
+<title data-i18n="monitor"></title>
 <link id="icon" rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
+<script src="messages.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
-<nav class="side" aria-label="接続先">
+<nav class="side" data-i18n-aria-label="targets">
   <header class="app">
-    <h1 id="app-title">通信の監視</h1>
-    <p id="app-summary">読み込み中</p>
+    <h1 id="app-title" data-i18n="monitor"></h1>
+    <p id="app-summary" data-i18n="loading"></p>
+    <select id="language" data-i18n-aria-label="language" autocomplete="off">
+      <option value="auto" data-i18n="automatic"></option>
+      <option value="ja" lang="ja">日本語</option>
+      <option value="en" lang="en">English</option>
+    </select>
   </header>
   <ul id="targets" class="targets-list"></ul>
 </nav>
@@ -26,68 +32,68 @@
       <h2 id="name"></h2>
       <p id="address"></p>
       <p id="state" class="state"></p>
-      <button id="show-settings" type="button" aria-haspopup="dialog" hidden>適用中の設定</button>
+      <button id="show-settings" type="button" aria-haspopup="dialog" hidden data-i18n="settings"></button>
     </div>
     <p id="problem" class="notice bad" hidden></p>
-    <div id="pending" class="notice pending" aria-label="受信途中の電文" hidden></div>
+    <div id="pending" class="notice pending" data-i18n-aria-label="pending" hidden></div>
     <div id="overview" class="overview">
       <dl id="stats" class="stats"></dl>
       <figure id="chart" class="chart" hidden>
-        <figcaption>応答時間 <span id="chart-max"></span></figcaption>
+        <figcaption><span data-i18n="responseTime"></span> <span id="chart-max"></span></figcaption>
         <div id="bars" class="bars"></div>
       </figure>
     </div>
   </section>
 
-  <section id="polls" class="polls" aria-label="定期照会" hidden>
+  <section id="polls" class="polls" data-i18n-aria-label="poll" hidden>
     <table>
       <thead><tr>
-        <th scope="col">定期照会</th><th scope="col">間隔</th><th scope="col">状態</th><th scope="col">最終成功</th>
-        <th scope="col">成功</th><th scope="col">失敗</th><th scope="col">連続失敗</th>
+        <th scope="col" data-i18n="poll"></th><th scope="col" data-i18n="interval"></th><th scope="col" data-i18n="state"></th><th scope="col" data-i18n="lastSuccess"></th>
+        <th scope="col" data-i18n="success"></th><th scope="col" data-i18n="failed"></th><th scope="col" data-i18n="consecutiveFailures"></th>
       </tr></thead>
       <tbody id="poll-rows"></tbody>
     </table>
   </section>
 
-  <section id="emulator" aria-label="機器エミュレータ" hidden>
+  <section id="emulator" data-i18n-aria-label="emulator" hidden>
     <div class="emulator-info">
       <strong id="fault-current"></strong>
       <span id="fault-count" class="note"></span>
       <p id="device-state"></p>
     </div>
-    <button id="show-faults" type="button" class="quiet" aria-haspopup="dialog" hidden>異常設定・切断</button>
+    <button id="show-faults" type="button" class="quiet" aria-haspopup="dialog" hidden data-i18n="faults"></button>
   </section>
-  <section id="terminals" class="terminals" aria-label="接続端末" hidden>
+  <section id="terminals" class="terminals" data-i18n-aria-label="terminals" hidden>
     <div class="peer-list">
       <div class="peer peer-header" aria-hidden="true">
-        <span>端末</span><span>状態</span><span>接続番号・アドレス</span><span>接続・切断時刻</span><span>最終通信</span><span>送信</span><span>受信</span>
+        <span data-i18n="terminalHeader"></span><span data-i18n="state"></span><span data-i18n="idAddress"></span><span data-i18n="connectionTime"></span><span data-i18n="lastActivity"></span><span data-i18n="sent"></span><span data-i18n="received"></span>
       </div>
       <div id="peer-rows"></div>
-      <p id="peer-empty" class="note" hidden>接続した端末はありません。</p>
+      <p id="peer-empty" class="note" hidden data-i18n="noTerminals"></p>
     </div>
     <div class="peer-filter">
       <h3 id="peer-title"></h3>
-      <span id="peer-hint" class="note">端末を選ぶと履歴を絞り込めます</span>
-      <select id="session" aria-label="接続を選択" hidden></select>
-      <button id="all-peers" type="button" class="quiet" hidden>全端末を表示</button>
+      <span id="peer-hint" class="note" data-i18n="filterHint"></span>
+      <select id="session" data-i18n-aria-label="selectConnection" hidden></select>
+      <button id="all-peers" type="button" class="quiet" hidden data-i18n="showAll"></button>
     </div>
   </section>
 
-  <div class="tools" role="group" aria-label="記録の表示">
-    <input id="search" type="search" placeholder="電文を検索" aria-label="電文を検索" autocomplete="off" spellcheck="false">
-    <label class="check"><input id="only-problems" type="checkbox"> 失敗と切断だけ</label>
-    <label class="check"><input id="hide-polls" type="checkbox"> 定期照会を隠す</label>
+  <div class="tools" role="group" data-i18n-aria-label="viewOptions">
+    <input id="search" type="search" data-i18n-placeholder="search" data-i18n-aria-label="search" autocomplete="off" spellcheck="false">
+    <label class="check"><input id="only-problems" type="checkbox"> <span data-i18n="onlyProblems"></span></label>
+    <label class="check"><input id="hide-polls" type="checkbox"> <span data-i18n="hidePolls"></span></label>
     <fieldset class="switch">
-      <legend class="sr">電文の表し方</legend>
-      <label><input type="radio" name="format" value="text" checked><span>文字</span></label>
-      <label><input type="radio" name="format" value="hex"><span>16進</span></label>
+      <legend class="sr" data-i18n="format"></legend>
+      <label><input type="radio" name="format" value="text" checked><span data-i18n="text"></span></label>
+      <label><input type="radio" name="format" value="hex"><span data-i18n="hex"></span></label>
     </fieldset>
-    <button id="save" type="button" class="quiet">記録を保存</button>
+    <button id="save" type="button" class="quiet" data-i18n="save"></button>
   </div>
 
   <div class="log-frame">
-    <div id="log" class="log" tabindex="0" role="region" aria-label="通信の記録">
-      <button id="older" type="button" class="quiet older" hidden>これより前の記録を表示</button>
+    <div id="log" class="log" tabindex="0" role="region" data-i18n-aria-label="log">
+      <button id="older" type="button" class="quiet older" hidden data-i18n="older"></button>
       <div id="rows"></div>
       <p id="empty" class="empty" hidden></p>
     </div>
@@ -95,64 +101,64 @@
   </div>
 
   <form id="send" class="send" hidden>
-    <textarea id="send-text" rows="1" placeholder="送信する電文(1行に1つ。終端は自動で付きます)" aria-label="送信する電文" autocomplete="off" spellcheck="false"></textarea>
+    <textarea id="send-text" rows="1" data-i18n-placeholder="sendPlaceholder" data-i18n-aria-label="sendMessage" autocomplete="off" spellcheck="false"></textarea>
     <div class="send-side">
-      <button id="restore-draft" type="button" class="quiet" hidden>前回の下書きを復元</button>
-      <input id="send-token" type="password" placeholder="合言葉" aria-label="合言葉" autocomplete="off" hidden>
-      <label class="check"><input id="send-wait" type="checkbox" checked aria-describedby="send-warning"> 応答を待つ</label>
+      <button id="restore-draft" type="button" class="quiet" hidden data-i18n="restoreDraft"></button>
+      <input id="send-token" type="password" data-i18n-placeholder="token" data-i18n-aria-label="token" autocomplete="off" hidden>
+      <label class="check"><input id="send-wait" type="checkbox" checked aria-describedby="send-warning"> <span data-i18n="wait"></span></label>
       <button id="send-button" type="submit" class="primary"></button>
     </div>
-    <p id="send-warning" role="status" hidden>エラー時も返信しない電文だけを送ってください。返信があると、次の照会の応答と取り違えるおそれがあります。</p>
+    <p id="send-warning" role="status" hidden data-i18n="oneWayWarning"></p>
   </form>
   <p id="send-result" class="send-result" role="status" hidden></p>
 </main>
 <dialog id="faults" aria-labelledby="faults-title">
   <header>
     <div>
-      <h2 id="faults-title">エミュレータの操作</h2>
+      <h2 id="faults-title" data-i18n="controls"></h2>
       <p id="fault-target"></p>
     </div>
-    <form method="dialog"><button class="quiet">閉じる</button></form>
+    <form method="dialog"><button class="quiet" data-i18n="close"></button></form>
   </header>
   <div class="fault-body">
     <p id="fault-active"></p>
-    <label id="fault-auth" hidden>合言葉<input id="fault-token" type="password" autocomplete="off"></label>
+    <label id="fault-auth" hidden><span data-i18n="token"></span><input id="fault-token" type="password" autocomplete="off"></label>
     <form id="fault-form">
       <div class="fault-fields">
-        <label>異常の種類
+        <label><span data-i18n="faultType"></span>
           <select id="fault-kind">
-            <option value="silence">無応答</option>
-            <option value="delay">応答遅延</option>
-            <option value="invalidReply">不正応答</option>
-            <option value="disconnect">返信前に切断</option>
+            <option value="silence" data-i18n="silence"></option>
+            <option value="delay" data-i18n="delay"></option>
+            <option value="invalidReply" data-i18n="invalidReply"></option>
+            <option value="disconnect" data-i18n="disconnectBeforeReply"></option>
           </select>
         </label>
-        <label id="fault-scope-field">対象
+        <label id="fault-scope-field"><span data-i18n="scope"></span>
           <select id="fault-scope">
-            <option value="operations">操作のみ</option>
-            <option value="all">照会を含むすべて</option>
+            <option value="operations" data-i18n="operationsOnly"></option>
+            <option value="all" data-i18n="allCommands"></option>
           </select>
         </label>
-        <label>適用回数
+        <label><span data-i18n="frequency"></span>
           <select id="fault-repeat">
-            <option value="once">次の1回</option>
-            <option value="repeat">解除するまで</option>
+            <option value="once" data-i18n="nextOnce"></option>
+            <option value="repeat" data-i18n="untilReset"></option>
           </select>
         </label>
-        <label>発生確率（%）<input type="number" id="fault-rate" value="100" min="1" max="100" required></label>
-        <label id="fault-delay-field" hidden>遅延時間（ms）
+        <label><span data-i18n="probability"></span><input type="number" id="fault-rate" value="100" min="1" max="100" required></label>
+        <label id="fault-delay-field" hidden><span data-i18n="delayTime"></span>
           <input type="number" id="fault-delay" value="3000" min="1" max="600000" required>
         </label>
       </div>
-      <p class="note">機器の処理後に異常を起こします。全接続が対象です。</p>
+      <p class="note" data-i18n="afterProcessing"></p>
       <div class="fault-actions">
-        <button id="fault-reset" class="quiet" type="button">正常に戻す</button>
-        <button id="fault-apply" class="primary" type="submit">設定を適用</button>
+        <button id="fault-reset" class="quiet" type="button" data-i18n="reset"></button>
+        <button id="fault-apply" class="primary" type="submit" data-i18n="apply"></button>
       </div>
     </form>
     <div class="fault-actions fault-disconnect">
-      <label>今すぐ切断する接続<select id="fault-session"></select></label>
-      <button id="fault-disconnect" class="quiet" type="button" disabled>切断する</button>
+      <label><span data-i18n="disconnectNow"></span><select id="fault-session"></select></label>
+      <button id="fault-disconnect" class="quiet" type="button" disabled data-i18n="disconnect"></button>
     </div>
     <p id="fault-result" role="status" hidden></p>
   </div>
@@ -160,13 +166,13 @@
 <dialog id="settings" aria-labelledby="settings-title">
   <header>
     <div>
-      <h2 id="settings-title">適用中の設定</h2>
+      <h2 id="settings-title" data-i18n="settings"></h2>
       <p id="settings-target"></p>
     </div>
-    <form method="dialog"><button class="quiet" autofocus>閉じる</button></form>
+    <form method="dialog"><button class="quiet" autofocus data-i18n="close"></button></form>
   </header>
-  <div id="settings-groups" tabindex="0" role="region" aria-label="設定一覧"></div>
-  <footer>denbun に指定された値です。TCP KeepAlive の一部には OS の既定値が使われる場合があります。</footer>
+  <div id="settings-groups" tabindex="0" role="region" data-i18n-aria-label="settingsList"></div>
+  <footer data-i18n="settingsNote"></footer>
 </dialog>
 <dialog id="trace" aria-labelledby="trace-title">
   <header>
@@ -174,13 +180,13 @@
       <h2 id="trace-title"></h2>
       <p id="trace-origin"></p>
     </div>
-    <form method="dialog"><button class="quiet" autofocus>閉じる</button></form>
+    <form method="dialog"><button class="quiet" autofocus data-i18n="close"></button></form>
   </header>
   <div id="trace-result"></div>
-  <ol id="trace-steps" tabindex="0" aria-label="操作に関連する通信"></ol>
+  <ol id="trace-steps" tabindex="0" data-i18n-aria-label="related"></ol>
   <footer>
     <span id="trace-note"></span>
-    <button id="trace-save" type="button" class="quiet">この操作を保存</button>
+    <button id="trace-save" type="button" class="quiet" data-i18n="saveTrace"></button>
   </footer>
 </dialog>
 <div id="tip" class="tip" hidden></div>
