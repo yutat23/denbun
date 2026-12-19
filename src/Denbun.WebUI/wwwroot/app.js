@@ -102,9 +102,7 @@ function addEntry(entry) {
     log.items.push({ type: 'message', key: `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry });
   } else {
     // 同じ失敗の集計が更新されたときだけ置き換える。理由が変わったら前の記録を残す。
-    const repeated = entry.kind === 'connectFailed' && entry.count > 1 && last?.entry?.kind === 'connectFailed'
-      && entry.reason === last.entry.reason && entry.error === last.entry.error
-      && entry.since === (last.entry.since ?? last.entry.at);
+    const repeated = entry.firstSeq != null && entry.firstSeq === (last?.entry?.firstSeq ?? last?.seq);
     if (repeated) log.items.pop();
     log.items.push({
       type: 'event', key: repeated ? last.key : `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry,
@@ -620,16 +618,26 @@ function renderTerminals(target, items) {
 
 /* ---- 定期照会 ---- */
 
-function pollState(p, state, since, connection) {
-  if (p.isPaused) return '一時停止';
-  if (state === 'stopped') return '停止中';
-  if (state !== 'connected') return '接続待ち';
+const POLL_STATES = {
+  paused: { label: '一時停止' },
+  stopped: { label: '停止中' },
+  waiting: { label: '接続待ち' },
+  first: { label: '初回待ち' },
+  failed: { label: '失敗', tone: 'failing' },
+  ok: { label: '正常', tone: 'connected' },
+};
+
+function pollState(p, target) {
+  const { state, since, connections } = target;
+  if (p.isPaused) return POLL_STATES.paused;
+  if (state === 'stopped') return POLL_STATES.stopped;
+  if (state !== 'connected') return POLL_STATES.waiting;
   // 処理完了の時刻だけでは、再接続をまたいで完了した結果を区別できない。
   const source = p.consecutiveFailures ? p.lastFailureConnection : p.lastSuccessConnection;
-  if (source != null && source !== connection) return '初回待ち';
-  if (p.consecutiveFailures) return '失敗';
-  if (!p.lastSuccessAt || (source == null && new Date(p.lastSuccessAt) < new Date(since))) return '初回待ち';
-  return '正常';
+  if (source != null && source !== connections) return POLL_STATES.first;
+  if (p.consecutiveFailures) return POLL_STATES.failed;
+  if (!p.lastSuccessAt || (source == null && new Date(p.lastSuccessAt) < new Date(since))) return POLL_STATES.first;
+  return POLL_STATES.ok;
 }
 
 function pollFailure(p) {
@@ -649,16 +657,16 @@ function renderPolls(target) {
   if (ui.polls.hidden) return;
   const signature = JSON.stringify([formatDay(now()), target.id, target.state, target.since, target.connections, target.polls]);
   setChildren(ui.pollRows, signature, () => target.polls.map((p) => {
-    const state = pollState(p, target.state, target.since, target.connections);
-    const tone = state === '正常' ? 'connected' : state === '失敗' ? 'failing' : '';
+    const state = pollState(p, target);
+    const tone = state.tone ?? '';
     const failure = p.lastFailureAt ? `${formatSince(new Date(p.lastFailureAt))} ${pollFailure(p)}` : '';
     const count = (label, n) => h('td', { 'data-label': label }, (n ?? 0).toLocaleString());
     return h('tr', null,
       h('th', { scope: 'row' }, h('small', null, `#${p.id}`), ' ', p.name),
       h('td', { 'data-label': '間隔' }, pollInterval(p.intervalMs)),
       h('td', { class: 'poll-state' },
-        h('span', { class: tone }, h('i', { class: `lamp ${tone}` }), state),
-        state === '失敗' ? h('small', { class: 'bad' }, failure) : null),
+        h('span', { class: tone }, h('i', { class: `lamp ${tone}` }), state.label),
+        state === POLL_STATES.failed ? h('small', { class: 'bad' }, failure) : null),
       h('td', { 'data-label': '最終成功' }, p.lastSuccessAt ? formatSince(new Date(p.lastSuccessAt)) : '—'),
       count('成功', p.successCount),
       h('td', { 'data-label': '失敗', title: failure || null }, (p.failureCount ?? 0).toLocaleString()),

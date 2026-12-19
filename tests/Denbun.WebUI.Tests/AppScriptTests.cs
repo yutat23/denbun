@@ -13,7 +13,7 @@ public class AppScriptTests
     var engine = Load("MAX_ENTRIES", "addEntry", "exportLines");
     engine.Execute("""
         const logs = new Map();
-        const fail = (seq, error, count, since) => addEntry({target:'c', kind:'connectFailed', at:seq, seq, error, count, since});
+        const fail = (seq, error, count, firstSeq) => addEntry({target:'c', kind:'connectFailed', at:seq, seq, error, count, firstSeq});
         fail(1, '接続拒否', 1);
         fail(2, '接続拒否', 2, 1);
         fail(5, '初期化失敗', 3, 3);
@@ -40,17 +40,17 @@ public class AppScriptTests
   [Fact]
   public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
   {
-    var engine = Load("REASONS", "pollState", "pollFailure", "pollInterval");
+    var engine = Load("REASONS", "POLL_STATES", "pollState", "pollFailure", "pollInterval");
     engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'};");
-    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastSuccessConnection:1}, 'connected', 500, 2)").AsString());
-    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastFailureConnection:1,consecutiveFailures:1}, 'connected', 500, 2)").AsString());
-    Assert.Equal("正常", engine.Evaluate("pollState({...p,lastSuccessConnection:2}, 'connected', 2000, 2)").AsString());
-    Assert.Equal("初回待ち", engine.Evaluate("pollState({}, 'connected', 500)").AsString());
-    Assert.Equal("正常", engine.Evaluate("pollState(p, 'connected', 500)").AsString());
-    Assert.Equal("接続待ち", engine.Evaluate("pollState(p, 'failing', 1500)").AsString());
-    Assert.Equal("初回待ち", engine.Evaluate("pollState(p, 'connected', 2000)").AsString());
-    Assert.Equal("失敗", engine.Evaluate("pollState({...p, consecutiveFailures: 2}, 'connected', 500)").AsString());
-    Assert.Equal("一時停止", engine.Evaluate("pollState({...p, isPaused: true}, 'connected', 500)").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastSuccessConnection:1}, {state:'connected', since:500, connections:2}).label").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastFailureConnection:1,consecutiveFailures:1}, {state:'connected', since:500, connections:2}).label").AsString());
+    Assert.Equal("正常", engine.Evaluate("pollState({...p,lastSuccessConnection:2}, {state:'connected', since:2000, connections:2}).label").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("pollState({}, {state:'connected', since:500}).label").AsString());
+    Assert.Equal("正常", engine.Evaluate("pollState(p, {state:'connected', since:500}).label").AsString());
+    Assert.Equal("接続待ち", engine.Evaluate("pollState(p, {state:'failing', since:1500}).label").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("pollState(p, {state:'connected', since:2000}).label").AsString());
+    Assert.Equal("失敗", engine.Evaluate("pollState({...p, consecutiveFailures: 2}, {state:'connected', since:500}).label").AsString());
+    Assert.Equal("一時停止", engine.Evaluate("pollState({...p, isPaused: true}, {state:'connected', since:500}).label").AsString());
     Assert.Equal("結果処理の失敗", engine.Evaluate("pollFailure(p)").AsString());
     Assert.Equal("応答なし", engine.Evaluate("pollFailure({lastFailureReason: 'ResponseTimeout'})").AsString());
     Assert.Equal("250 ms,1.5秒,1分", engine.Evaluate("[250,1500,60000].map(pollInterval).join(',')").AsString());

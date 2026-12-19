@@ -114,6 +114,7 @@ internal abstract class FrameDecoder
 
   internal abstract ReadOnlySpan<byte> BufferedData { get; }
 
+  private const int PreviewLimit = 64;
   private volatile PendingFrame? _pending;
   public PendingFrame? Pending => _pending;
 
@@ -127,11 +128,20 @@ internal abstract class FrameDecoder
       return;
     }
 
-    var continuing = previous is not null && Buffered > appended;
-    var preview = suppress ? default : continuing && previous!.Preview.Length == 64
-        ? previous.Preview
-        : BufferedData.Slice(0, Math.Min(Buffered, 64)).ToArray();
-    _pending = new PendingFrame(continuing ? previous!.Since : DateTimeOffset.UtcNow, Buffered, preview);
+    if (Buffered <= appended)
+    {
+      previous = null;
+    }
+
+    ReadOnlyMemory<byte> preview = default;
+    if (!suppress)
+    {
+      preview = previous?.Preview.Length == PreviewLimit
+          ? previous.Preview
+          : BufferedData.Slice(0, Math.Min(Buffered, PreviewLimit)).ToArray();
+    }
+
+    _pending = new PendingFrame(previous?.Since ?? DateTimeOffset.UtcNow, Buffered, preview);
   }
 
   public void ClearPending() => _pending = null;

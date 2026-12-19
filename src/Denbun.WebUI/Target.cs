@@ -117,6 +117,7 @@ internal abstract class Target(string id, History history, bool recordMessages, 
       Raw = e.IsRaw,
 
       Error = ErrorOf(e),
+      HasHiddenReason = !RecordMessages && e.DeviceMessage is not null,
       Incomplete = e.IncompleteData is null ? null : RecordMessages ? e.IncompleteData : "",
       Session = e.Session?.Id,
       TerminalId = TerminalIdOf(e.Session),
@@ -152,7 +153,6 @@ internal sealed class ClientTarget : Target
   private readonly object _gate = new();
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
   private string? _problem;
-
 
   public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
       : base(id, history, recordMessages, client.GetOptions().SuppressMessageContent)

@@ -42,6 +42,18 @@ public class HistoryTests
   }
 
   [Fact]
+  public void 説明を伏せて理由の一致が分からない場合はまとめない()
+  {
+    var history = new History(10);
+    foreach (var hidden in new[] { false, true, true, false })
+    {
+      history.Add(Entry(TraceKind.ConnectFailed) with { Error = "機器が拒否しました", HasHiddenReason = hidden });
+    }
+
+    Assert.Equal(4, history.GetAfter(0).Entries.Length);
+  }
+
+  [Fact]
   public void 接続失敗の理由が変わるたびに別の記録を残す()
   {
     var history = new History(10);
@@ -71,6 +83,7 @@ public class HistoryTests
     var entries = history.GetAfter(seen).Entries;
 
     Assert.Equal(["c0", "c1"], entries.Select(e => e.Target));
+    Assert.Equal(first.Seq, entries[0].FirstSeq);
     Assert.Equal((51, first.At), (entries[0].Count, entries[0].Since));
     Assert.Equal((1, null), (entries[1].Count, entries[1].Since));
   }

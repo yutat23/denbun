@@ -74,6 +74,12 @@ internal sealed record Entry
   public int Count { get; init; } = 1;
 
   public DateTimeOffset? Since { get; init; }
+
+  /// <summary>まとめた記録の先頭の連番。前回配信した行を特定する。</summary>
+  public long? FirstSeq { get; init; }
+
+  [JsonIgnore]
+  public bool HasHiddenReason { get; init; }
 }
 
 /// <summary>
@@ -100,9 +106,15 @@ internal sealed class History(int capacity)
       }
 
       if (entry.Kind == TraceKind.ConnectFailed && log.Entries.Last is { Value.Kind: TraceKind.ConnectFailed } last
+          && !entry.HasHiddenReason && !last.Value.HasHiddenReason
           && entry.Reason == last.Value.Reason && entry.Error == last.Value.Error)
       {
-        entry = entry with { Count = last.Value.Count + 1, Since = last.Value.Since ?? last.Value.At };
+        entry = entry with
+        {
+          Count = last.Value.Count + 1,
+          Since = last.Value.Since ?? last.Value.At,
+          FirstSeq = last.Value.FirstSeq ?? last.Value.Seq,
+        };
         log.Entries.Remove(last);
       }
 
