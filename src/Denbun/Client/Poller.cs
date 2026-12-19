@@ -177,6 +177,10 @@ internal sealed class Poller<T>(
     {
       // 停止または登録解除
     }
+    catch (DenbunException ex) when (ex.Reason == DenbunFailure.Stopped && supervisor.IsStopping)
+    {
+      // 自動停止では接続待ちの終了が停止トークンのキャンセルより先に届くことがある。
+    }
     catch (Exception ex)
     {
       _logger.LogError(ex, "{Name}: 定期照会が停止しました", _client.Name);

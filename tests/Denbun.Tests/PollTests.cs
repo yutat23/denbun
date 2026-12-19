@@ -7,6 +7,52 @@ public class PollTests
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
   [Fact]
+  public async Task 送信待ちの照会があるときに自動停止してもエラーにせず_再開できる()
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var classifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.AutoReconnect = false;
+      o.ResponseTimeout = TimeSpan.FromMilliseconds(400);
+      o.Classify = frame =>
+      {
+        if (frame.Text == "late")
+        {
+          classifying.TrySetResult();
+          release.Wait(Wait.Limit);
+        }
+        return FrameKind.Response;
+      };
+    }, logger);
+    using var link = await device.AcceptAsync();
+    var request = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    using var poll = client.Poll(Status, TimeSpan.FromMinutes(1), (_, _) => Task.CompletedTask);
+    await Wait.UntilAsync(() => client.GetSnapshot().QueuedOperations == 1, "照会が並ぶ");
+    await link.WriteAsync("late\r");
+    try
+    {
+      await classifying.Task.WaitAsync(Wait.Limit);
+      Assert.Equal(DenbunFailure.ResponseTimeout, (await Create.FailureAsync(request)).Reason);
+      Assert.Equal(ConnectionState.Stopped, client.State);
+      client.Start();
+    }
+    finally
+    {
+      release.Set();
+    }
+    using var next = await device.AcceptAsync();
+    Assert.Equal("P", await next.ReadAsync());
+    await next.WriteAsync("OK\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == 1, "再開後の照会");
+    Assert.Equal(0, client.GetPolls()[0].FailureCount);
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("定期照会が停止しました", StringComparison.Ordinal));
+  }
+
+  [Fact]
   public void 接続番号を固定した要求は定期照会に登録できない()
   {
     using var client = new DenbunClient(Create.Options(1));
