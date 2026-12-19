@@ -14,13 +14,67 @@ public class RepeatedNotificationFaultTests
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
   private static readonly TimeSpan Every = TimeSpan.FromMilliseconds(100);
 
+  /// <summary>入れ替える場面の種類。</summary>
+  private enum Kind
+  {
+    /// <summary>照会の応答と同じ書き込みで通知を送る。設定は送らない。</summary>
+    WithPoll,
+
+    /// <summary>設定を実行の前で止め、その間に通知を送る。</summary>
+    DuringSet,
+
+    /// <summary>通知の処理を止めたまま、設定と照会を進める。</summary>
+    BlockedNotification,
+
+    /// <summary>設定の実行後に切断し、作り直した接続で通知を送る。</summary>
+    AfterDisconnect,
+
+    /// <summary>通知の処理を止め、新しい照会の結果を反映した後に進める。</summary>
+    StaleNotification,
+  }
+
+  /// <summary>入れ替える場面。<paramref name="NoticeNumber"/> は送る通知の番号、<paramref name="SetValue"/> は送る設定の値(送らなければ null)。設定はすべて実行される。</summary>
+  private sealed record Scene(Kind Kind, int NoticeNumber, int? SetValue);
+
+  /// <summary>
+  /// 決まった順の場面。前に、操作のないときの通知と、設定 10 の応答と同じ書き込みの通知(通知だけで状態を 10 にする)を置き、
+  /// 最後に設定 60 を置く。これらは入れ替えない。通知の番号は場面に付いたまま入れ替わる。新旧は受信順で決めるので、番号の大小には頼らない。
+  /// </summary>
+  private static readonly Scene[] Scenes =
+  [
+    new(Kind.WithPoll, 103, null),
+    new(Kind.DuringSet, 104, 20),
+    new(Kind.BlockedNotification, 105, 30),
+    new(Kind.AfterDisconnect, 106, 40),
+    new(Kind.StaleNotification, 107, 50),
+  ];
+
   [Theory]
   [InlineData(false, false)]
   [InlineData(false, true)]
   [InlineData(true, false)]
   [InlineData(true, true)]
-  public async Task 通知を挟んで故障を繰り返しても_通知を取り違えず_止まった通知の処理が通信を止めず_古い通知で状態を上書きしない(bool lengthFramed, bool failPending)
+  public Task 通知を挟んで故障を繰り返しても_通知を取り違えず_止まった通知の処理が通信を止めず_古い通知で状態を上書きしない(bool lengthFramed, bool failPending)
+      => RunAsync(lengthFramed, failPending, null);
+
+  /// <summary>場面の順序を乱数の種で入れ替える。通知の値と照会の期待値は、場面に入った時点の予定の値から求める。</summary>
+  [Theory]
+  [InlineData(false, false, 17)]
+  [InlineData(false, true, 17)]
+  [InlineData(true, false, 593)]
+  [InlineData(true, true, 593)]
+  public Task 場面の順序を入れ替えても_通知を取り違えず_古い通知で状態を上書きしない(bool lengthFramed, bool failPending, int seed)
+      => RunAsync(lengthFramed, failPending, seed);
+
+  private static async Task RunAsync(bool lengthFramed, bool failPending, int? seed)
   {
+    var scenes = seed is { } s ? SceneOrder.Shuffled(Scenes, s) : Scenes;
+    if (seed is not null)
+    {
+      Assert.Equal(Scenes.Select(x => x.Kind).Order(), scenes.Select(x => x.Kind).Order());
+      Assert.NotEqual(Scenes, scenes);
+    }
+
     await using var session = new FaultSession(options =>
     {
       options.ResponseTimeout = Timeout;
@@ -66,15 +120,23 @@ public class RepeatedNotificationFaultTests
       Assert.Equal(sent, session.Notifications);
     }
 
+    // 通知の値は、送る時点で模擬機器が持つ値と一致させる。予定の値の求め方を誤ると、古い通知の試験が意味を失うため
+    void AssertCurrent(string payload) => Assert.True(session.Device.Value == ValueOf(payload), $"{payload} の値が、模擬機器の今の値 {session.Device.Value} と違う");
+
     // 通知を送り、届くまで待つ
     async Task NotifyAsync(string payload)
     {
+      AssertCurrent(payload);
       sent.Add(payload);
       await session.Device.SendAsync(payload);
       await ReceivedAsync();
     }
 
-    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}", () => $"送った通知: {string.Join(", ", sent)}\n処理した通知: {string.Join(", ", session.Notifications)}\n状態の更新: {state}");
+    var steps = new FaultSteps(
+        session,
+        $"FailPendingOnDisconnect={failPending}、長さを持つ形={lengthFramed}、{(seed is null ? "決まった順" : $"乱数の種 {seed}")}\n"
+        + $"場面の順: {string.Join(", ", scenes.Select(x => x.Kind))}",
+        () => $"送った通知: {string.Join(", ", sent)}\n処理した通知: {string.Join(", ", session.Notifications)}\n状態の更新: {state}");
     var polled = session.Next();
     using var poll = session.PollGet(polled, Every, _ => true, r => r.WithQueueTimeout(Timeout));
 
@@ -104,115 +166,45 @@ public class RepeatedNotificationFaultTests
       Assert.Equal(10, session.PollEvents[^1].Value);
     });
 
-    await steps.RunAsync("3. 照会の応答と同じ書き込みの通知", async () =>
+    // 予定の値。実際に届いた通知や照会の結果、試験側の状態からは更新しない。
+    // 誤った状態から通知の値を作ると、模擬機器も同じ誤りを送り、見つけられなくなるため
+    var expectedValue = 10;
+    var expectedPolls = new List<int?> { 0, 10 };
+    for (var i = 0; i < scenes.Length; i++)
     {
-      sent.Add("EVT 103 10");
-      var writing = session.Device.Of(DeviceEventKind.Writing, polled).Count;
-      session.Device.Inject(polled, new Fault(FaultKind.WithNotification, Notification: "EVT 103 10"));
-      await NextAsync(poll, _ => true);
-      Assert.Equal([ExpectedBytes.Written("EVT 103 10", lengthFramed) + ExpectedBytes.Written($"VAL {polled} 10", lengthFramed)], session.Device.Of(DeviceEventKind.Writing, polled).Skip(writing).Select(e => e.Text));
-      ApplyPolls();
-      Assert.Equal(10, session.PollEvents[^1].Value);
-      await ReceivedAsync();
-    });
+      var scene = scenes[i];
+      var before = expectedValue;
+      var after = scene.SetValue ?? before;
 
-    await steps.RunAsync("4. 設定の応答待ちに届く通知", async () =>
-    {
-      // 設定を実行の前で止め、その間に通知を送る。通知は届くが、設定はまだ終わらない
-      var number = session.Next();
-      var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-      sets.Add((number, 20, true));
-      session.Device.Inject(number, new Fault(FaultKind.Normal, Hold: hold.Task));
-      var set = session.SetAsync(20, number);
-      try
+      // 切断の後の通知だけは、設定を実行した後に送るので後の値。ほかは場面に入った時点の値
+      var payload = $"EVT {scene.NoticeNumber} {(scene.Kind == Kind.AfterDisconnect ? after : before)}";
+      await steps.RunAsync($"{i + 3}. {scene.Kind}(前の値 {before}、後の値 {after}、{payload})", async () =>
       {
-        await Wait.UntilAsync(() => session.Device.Of(DeviceEventKind.Faulted, number).Count == 1, "設定の受信");
-        await NotifyAsync("EVT 104 10");
-        Assert.False(set.IsCompleted, "通知を、設定の応答として受け付けた");
-      }
-      finally
-      {
-        hold.TrySetResult();
-      }
+        var count = session.PollEvents.Count;
+        await (scene.Kind switch
+        {
+          Kind.WithPoll => WithPollAsync(payload, before),
+          Kind.DuringSet => DuringSetAsync(payload, after),
+          Kind.BlockedNotification => BlockedNotificationAsync(payload, before, after),
+          Kind.AfterDisconnect => AfterDisconnectAsync(payload, after),
+          Kind.StaleNotification => StaleNotificationAsync(payload, before, after),
+          _ => throw new ArgumentOutOfRangeException(nameof(scene), scene.Kind, "進め方が決まっていない場面です。"),
+        });
 
-      Assert.Equal(OutcomeKind.Succeeded, (await set).Kind);
-      await NextAsync(poll, _ => true);
-      ApplyPolls();
-    });
-
-    await steps.RunAsync("5. 通知の処理を止めたままの設定と照会", async () =>
-    {
-      var gate = gates["EVT 105 20"] = new Gate();
-      try
-      {
-        await NotifyAsync("EVT 105 20");
-        await gate.Entered.Task.WaitAsync(Wait.Limit);
-        var set = await session.SetAsync(30);
-        sets.Add((set.Number, 30, true));
-        Assert.Equal(OutcomeKind.Succeeded, set.Kind);
-        await NextAsync(poll, _ => true);
+        // どの場面でも照会はちょうど 1 回成功し、値は後の値。
+        // 場面の最後の通知が処理を終えるまで待つ。照会の結果と通知のどちらを先に反映しても、状態は後の値になる
+        var polledEvent = Assert.Single(session.PollEvents.Skip(count));
+        Assert.Null(polledEvent.Error);
+        Assert.Equal(after, polledEvent.Value);
         ApplyPolls();
-        Assert.Equal(30, session.PollEvents[^1].Value);
-      }
-      finally
-      {
-        // 失敗したときも、止めた通知の処理を残さない
-        gate.Release.TrySetResult();
-      }
+        await Wait.UntilAsync(() => state.Processed(payload), $"{payload} の処理");
+        Assert.Equal(after, state.Value);
+      });
+      expectedPolls.Add(after);
+      expectedValue = after;
+    }
 
-      await Wait.UntilAsync(() => state.Processed("EVT 105 20"), "止めていた通知の処理");
-      Assert.False(state.WasTaken("EVT 105 20"), "照会の応答より前に受信した EVT 105 で状態を上書きした");
-    });
-
-    await steps.RunAsync("6. 切断の後の通知", async () =>
-    {
-      var number = session.Next();
-      sets.Add((number, 40, true));
-      session.Device.Inject(number, new Fault(FaultKind.DisconnectAfterExecute));
-      var outcome = await session.SetAsync(40, number);
-      Assert.Equal((OutcomeKind.Failed, DenbunFailure.ConnectionLost, DeliveryState.PossiblySent), (outcome.Kind, outcome.Reason, outcome.Delivery));
-      await NextAsync(poll, _ => true);
-      ApplyPolls();
-      Assert.Equal(40, session.PollEvents[^1].Value);
-      var old = session.Device.ConnectionOf(number)!.Value;
-      Assert.True(session.Device.Of(DeviceEventKind.Received, polled)[^1].Connection > old, $"照会が古い接続 {old} で送られた");
-      await Wait.UntilAsync(() => session.Device.IsClosed(old), $"古い接続 {old} が閉じられる");
-      session.AssertFaulted(number, FaultKind.DisconnectAfterExecute);
-      session.AssertDropped(number);
-      session.AssertNotAnswered(number);
-
-      // 開いている接続は新しい 1 本だけなので、通知は 1 回だけ届く
-      await NotifyAsync("EVT 106 40");
-    });
-
-    await steps.RunAsync("7. 古い通知の処理を新しい照会の後に進める", async () =>
-    {
-      var gate = gates["EVT 107 40"] = new Gate();
-      try
-      {
-        await NotifyAsync("EVT 107 40");
-        await gate.Entered.Task.WaitAsync(Wait.Limit);
-        var set = await session.SetAsync(50);
-        sets.Add((set.Number, 50, true));
-        Assert.Equal(OutcomeKind.Succeeded, set.Kind);
-        await NextAsync(poll, _ => true);
-        ApplyPolls();
-        Assert.Equal(50, state.Value);
-      }
-      finally
-      {
-        gate.Release.TrySetResult();
-      }
-
-      // 止めていた通知は照会の応答より前に受信したので、その値 40 で上書きしない
-      await Wait.UntilAsync(() => state.Processed("EVT 107 40"), "止めていた通知の処理");
-      var notice = session.Notices.Single(n => n.Payload == "EVT 107 40");
-      Assert.True(notice.Sequence < session.PollEvents[^1].Sequence, "通知が照会の応答より後に受信されている");
-      Assert.False(state.WasTaken("EVT 107 40"), "古い EVT 107 で状態を上書きした");
-      Assert.Equal(50, state.Value);
-    });
-
-    await steps.RunAsync("8. 最後の設定", async () =>
+    await steps.RunAsync($"{scenes.Length + 3}. 最後の設定", async () =>
     {
       var set = await session.SetAsync(60);
       sets.Add((set.Number, 60, true));
@@ -220,10 +212,18 @@ public class RepeatedNotificationFaultTests
       await NextAsync(poll, _ => true);
       ApplyPolls();
       poll.Dispose();
+      expectedPolls.Add(60);
     });
 
     await steps.RunAsync(FaultSteps.Overall, async () =>
     {
+      // 期待値と通知の値を組み立てる処理の誤りを見つけるため、決まった順では、手で書いた列とも比べる
+      if (seed is null)
+      {
+        Assert.Equal([0, 10, 10, 20, 30, 40, 50, 60], expectedPolls);
+        Assert.Equal(["EVT 101 0", "EVT 102 10", "EVT 103 10", "EVT 104 10", "EVT 105 20", "EVT 106 40", "EVT 107 40"], sent);
+      }
+
       // 送った通知が、送った順に 1 回ずつ処理された。捨てた通知はない
       Assert.Equal(sent, session.Notifications);
       Assert.All(sent, payload => Assert.True(state.Processed(payload), $"{payload} を処理していない"));
@@ -237,12 +237,122 @@ public class RepeatedNotificationFaultTests
 
       session.AssertExecutedInOrder();
       session.AssertEachPollMatches(polled);
-      Assert.Equal([0, 10, 10, 20, 30, 40, 50, 60], session.PollEvents.Select(e => e.Value));
+      Assert.Equal(expectedPolls, session.PollEvents.Select(e => e.Value));
       Assert.Equal(60, state.Value);
-      Assert.Equal([10, 20, 30, 40, 50, 60], sets.Select(s => s.Value));
+      Assert.Equal([10, 20, 30, 40, 50, 60], sets.Select(x => x.Value).Order());
       session.AssertSetsCarried(sets);
       await session.AssertAllRecordedAsync();
     });
+
+    // 照会の応答と同じ書き込みで通知を送る。照会の値は前の値のまま
+    async Task WithPollAsync(string payload, int before)
+    {
+      AssertCurrent(payload);
+      sent.Add(payload);
+      var writing = session.Device.Of(DeviceEventKind.Writing, polled).Count;
+      session.Device.Inject(polled, new Fault(FaultKind.WithNotification, Notification: payload));
+      await NextAsync(poll, _ => true);
+      Assert.Equal([ExpectedBytes.Written(payload, lengthFramed) + ExpectedBytes.Written($"VAL {polled} {before}", lengthFramed)], session.Device.Of(DeviceEventKind.Writing, polled).Skip(writing).Select(e => e.Text));
+      await ReceivedAsync();
+    }
+
+    // 設定を実行の前で止め、その間に通知を送る。通知は届くが、設定はまだ終わらない
+    async Task DuringSetAsync(string payload, int value)
+    {
+      var number = session.Next();
+      var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      sets.Add((number, value, true));
+      session.Device.Inject(number, new Fault(FaultKind.Normal, Hold: hold.Task));
+      var set = session.SetAsync(value, number);
+      try
+      {
+        await Wait.UntilAsync(() => session.Device.Of(DeviceEventKind.Faulted, number).Count == 1, "設定の受信");
+        await NotifyAsync(payload);
+        Assert.False(set.IsCompleted, "通知を、設定の応答として受け付けた");
+      }
+      finally
+      {
+        hold.TrySetResult();
+      }
+
+      Assert.Equal(OutcomeKind.Succeeded, (await set).Kind);
+      await NextAsync(poll, _ => true);
+    }
+
+    // 通知の処理を止めたまま、設定と照会を進める。止めていた通知は照会の応答より前に受信したので、状態を上書きしない
+    async Task BlockedNotificationAsync(string payload, int before, int after)
+    {
+      // 古い通知の値が新しい値と同じだと、上書きしても見分けられない
+      Assert.NotEqual(before, after);
+      var gate = gates[payload] = new Gate();
+      try
+      {
+        await NotifyAsync(payload);
+        await gate.Entered.Task.WaitAsync(Wait.Limit);
+        var set = await session.SetAsync(after);
+        sets.Add((set.Number, after, true));
+        Assert.Equal(OutcomeKind.Succeeded, set.Kind);
+
+        // 止めた通知より先に、照会の結果を状態に反映する
+        await NextAsync(poll, _ => true);
+        ApplyPolls();
+        Assert.Equal(after, state.Value);
+      }
+      finally
+      {
+        // 失敗したときも、止めた通知の処理を残さない
+        gate.Release.TrySetResult();
+      }
+
+      await Wait.UntilAsync(() => state.Processed(payload), "止めていた通知の処理");
+      Assert.False(state.WasTaken(payload), $"照会の応答より前に受信した {payload} で状態を上書きした");
+    }
+
+    // 設定の実行後に切断する。照会は作り直した接続で送り、その後の通知は新しい接続から 1 回だけ届く
+    async Task AfterDisconnectAsync(string payload, int value)
+    {
+      var number = session.Next();
+      sets.Add((number, value, true));
+      session.Device.Inject(number, new Fault(FaultKind.DisconnectAfterExecute));
+      var outcome = await session.SetAsync(value, number);
+      Assert.Equal((OutcomeKind.Failed, DenbunFailure.ConnectionLost, DeliveryState.PossiblySent), (outcome.Kind, outcome.Reason, outcome.Delivery));
+      await NextAsync(poll, _ => true);
+      var old = session.Device.ConnectionOf(number)!.Value;
+      Assert.True(session.Device.Of(DeviceEventKind.Received, polled)[^1].Connection > old, $"照会が古い接続 {old} で送られた");
+      await Wait.UntilAsync(() => session.Device.IsClosed(old), $"古い接続 {old} が閉じられる");
+      session.AssertFaulted(number, FaultKind.DisconnectAfterExecute);
+      session.AssertDropped(number);
+      session.AssertNotAnswered(number);
+      await NotifyAsync(payload);
+    }
+
+    // 通知の処理を止め、新しい照会の結果を反映した後に進める。止めていた通知は照会の応答より前に受信したので、その値で上書きしない
+    async Task StaleNotificationAsync(string payload, int before, int after)
+    {
+      Assert.NotEqual(before, after);
+      var gate = gates[payload] = new Gate();
+      try
+      {
+        await NotifyAsync(payload);
+        await gate.Entered.Task.WaitAsync(Wait.Limit);
+        var set = await session.SetAsync(after);
+        sets.Add((set.Number, after, true));
+        Assert.Equal(OutcomeKind.Succeeded, set.Kind);
+        await NextAsync(poll, _ => true);
+        ApplyPolls();
+        Assert.Equal(after, state.Value);
+      }
+      finally
+      {
+        gate.Release.TrySetResult();
+      }
+
+      await Wait.UntilAsync(() => state.Processed(payload), "止めていた通知の処理");
+      var notice = session.Notices.Single(n => n.Payload == payload);
+      Assert.True(notice.Sequence < session.PollEvents[^1].Sequence, "通知が照会の応答より後に受信されている");
+      Assert.False(state.WasTaken(payload), $"古い {payload} で状態を上書きした");
+      Assert.Equal(after, state.Value);
+    }
   }
 
   private static int ValueOf(string payload) => int.Parse(payload.Split(' ')[2], CultureInfo.InvariantCulture);
