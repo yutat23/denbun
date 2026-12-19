@@ -25,15 +25,49 @@ Exception messages, logs and XML documentation are in Japanese.
 
 The monitoring page, `Denbun.WebUI`, supports `net10.0` only.
 
-## Installation
+## Trying it out
+
+Run this from the repository root with the .NET 10 SDK. No device is required.
 
 ```bash
-dotnet add package Denbun
+dotnet run --project samples/Denbun.Sample
 ```
+
+The sample switches inputs and polls a simulated video switcher. For the last switch it drops the reply. Look for `切替は実行されていた` (the switch took effect). The client found out by querying the state after reconnecting without repeating the command. See [Samples](#samples) for more examples.
+
+## Installation
+
+If you do not have a package feed for denbun, build the packages from the repository root. Skip the second and third lines if you only need the core library. The last command creates a fresh console project for the examples below.
+
+```bash
+dotnet pack src/Denbun -c Release -o artifacts/packages
+dotnet pack src/Denbun.Emulator -c Release -o artifacts/packages
+dotnet pack src/Denbun.WebUI -c Release -o artifacts/packages
+dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
+```
+
+Save this as `artifacts/FirstDevice/NuGet.Config`. It adds the local packages alongside your existing sources for dependencies, such as NuGet.org.
+
+```xml
+<configuration>
+  <packageSources>
+    <add key="denbun-local" value="../packages" />
+  </packageSources>
+</configuration>
+```
+
+```bash
+cd artifacts/FirstDevice
+dotnet add package Denbun --version 0.2.0
+```
+
+For an existing application, add the absolute path of `artifacts/packages` as a package source and run `dotnet add package` in your application directory. Use the version of the package you built. Run subsequent commands that reference `samples/` from the repository root.
 
 ## Usage
 
 ### Connecting and querying
+
+Replace `Program.cs` in `FirstDevice` with this code, set the address, port and terminators for your device, then run `dotnet run`. A reply of `1;2;3#` to `P` prints the body and terminator on separate lines.
 
 ```csharp
 using System.Text;
@@ -210,15 +244,6 @@ Clients reconnect automatically by default. Choose the behavior for each client.
 - For a constant delay, set `ReconnectStrategy = ReconnectStrategy.Fixed` and choose the interval with `ReconnectInitialDelay`.
 
 The [settings reference](./docs/settings.md) lists all settings and defaults, including TCP KeepAlive timing, retry limits and behavior while offline.
-
-### Trying it out
-
-```bash
-dotnet run --project samples/Denbun.Sample
-```
-
-It runs without a device, against the included stub, and walks through switching, querying, polling, and handling a switch whose result is unknown.
-The other samples are listed under [Samples](#samples).
 
 ## Writing for how the device behaves
 
@@ -557,7 +582,9 @@ foreach (var failure in result.Failures)
 
 #### Terminals, control server and video switcher
 
-The [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) accepts requests from terminals A and B via `DenbunServer` and uses `DenbunClient` to control output 1 of a [simulated video switcher](./samples/Denbun.Sample/SwitcherStub.cs). Exit the standalone `server` above with `quit`. Run these commands in order, one per console.
+The [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) accepts requests from terminals A and B via `DenbunServer` and uses `DenbunClient` to control output 1 of a [simulated video switcher](./samples/Denbun.Sample/SwitcherStub.cs).
+
+If you ran the previous example, enter `quit` on A, B and then `server`. Leaving the terminals running lets them reconnect and claim the same IDs. Open four consoles and run these commands in order, one per console.
 
 ```sh
 dotnet run --project samples/Denbun.Sample.Terminals -- device
@@ -570,10 +597,9 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 
 1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `X1=3` to the switcher. Once the switcher replies with `#`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
 2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `P` and sends `!INPUT 8` to both terminals. It never retries the switch.
-3. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
-4. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
-
-After step 2, click the `操作 #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `この操作を保存` to export just this request and its related traffic.
+3. Inspect the history before restarting the controller. Click the `操作 #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `この操作を保存` to export just this request and its related traffic. Restarting clears the history.
+4. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
+5. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
 
 For manual switching, the terminal pins its request to the current controller connection. When the [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) starts handling `?SET`, it captures the switcher's connection number before asking the terminal for its ID. If the switcher reconnects during `?ID` or while the command is queued, `ForConnection` prevents the old command from reaching the new connection. If already reconnected, the controller replies `NOT_SENT` without broadcasting an outage. A `?GET` query is still useful after reconnection, so `WaitForConnection` allows up to 500 ms from submission to the switcher client until transmission starts. This excludes any earlier wait for the controller to finish another operation. A failed query returns `UNAVAILABLE` while connected and `OFFLINE` while disconnected.
 
@@ -754,8 +780,10 @@ Select a client or server and click [適用中の設定](./docs/images/webui-set
 
 ![Monitoring page](./docs/images/webui.png)
 
+Put all three packages from [Installation](#installation) in the same feed and run this in the application directory.
+
 ```bash
-dotnet add package Denbun.WebUI
+dotnet add package Denbun.WebUI --version 0.2.0
 ```
 
 ```csharp

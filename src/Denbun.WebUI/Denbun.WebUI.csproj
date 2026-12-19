@@ -9,7 +9,7 @@
     <Description>denbun の接続状態と電文のやり取りを、ブラウザで見るための画面</Description>
     <PackageTags>tcp;device-control;monitoring;denbun</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -24,7 +24,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="wwwroot/*" LogicalName="%(Filename)%(Extension)" />
-    <None Include="README.md" Pack="true" PackagePath="" />
+    <None Include="PACKAGE.md" Pack="true" PackagePath="" />
     <InternalsVisibleTo Include="Denbun.WebUI.Tests" />
   </ItemGroup>
 

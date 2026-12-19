@@ -1,0 +1,35 @@
+# Denbun
+
+Exchange framed TCP messages with a device or another application. Use one `DenbunClient` per device and reuse it across requests. `DenbunServer` accepts connections from terminals. The library targets .NET 10 and .NET Standard 2.0.
+
+## Query a device
+
+Replace the example address, port, encoding and terminators with those from the device manual. This example sends `P` followed by CR and expects `1;2;3#`.
+
+```csharp
+using System.Text;
+using Denbun;
+
+await using var client = new DenbunClient(new ClientOptions
+{
+    Host = "192.0.2.10",
+    Port = 5000,
+    // Append CR when sending. When receiving, a message ends with #, ? or !
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+});
+client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
+
+Frame frame = await client.RequestAsync("P");
+Console.WriteLine(frame.Text);       // "1;2;3" (without the terminator)
+Console.WriteLine(frame.Terminator); // "#"
+```
+
+`Start()` returns immediately. By default a request can wait up to 10 seconds for a connection and a turn to send, then up to 5 seconds for a response. Use `Request.Parse` to validate a device reply. Receiving a frame alone does not confirm that the device accepted a command.
+
+## Handle disconnects
+
+- The client reconnects automatically by default. Queued commands can move to the next connection within the original deadline. Choose `ConnectionPolicy.CurrentOnly` to prevent this, or `ConnectionPolicy.ForConnection(number)` to use the connection that supplied a particular frame.
+- Once sending starts, denbun never retries the command automatically. If `DenbunException.Delivery` is `PossiblySent`, check device state before repeating the command.
+- Use `Poll` for periodic queries. `Denbun.WebUI` adds a monitoring page and `Denbun.Emulator` simulates devices and faults.
+
+The source distribution includes English and Japanese guides, a settings reference and runnable samples under `samples/`.

@@ -1,6 +1,6 @@
 # Denbun.Emulator
 
-TCP 機器の代役を作るための [denbun](https://www.nuget.org/packages/Denbun) の追加パッケージです。.NET 10 と .NET Standard 2.0 に対応します。機器固有の処理を実行してから、指定した条件で返信を変えます。Web 画面なしでも利用できます。
+TCP 機器の代役を作るための `Denbun` の追加パッケージです。.NET 10 と .NET Standard 2.0 に対応します。機器固有の処理を実行してから、指定した条件で返信を変えます。Web 画面なしでも利用できます。
 
 ## 最初の機器
 

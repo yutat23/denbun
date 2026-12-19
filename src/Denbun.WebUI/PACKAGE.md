@@ -1,0 +1,23 @@
+# Denbun.WebUI
+
+denbun の接続状態、端末ごとの通信履歴、定期照会の結果をブラウザで確認できます。.NET 10 と ASP.NET Core ランタイムが必要です。
+
+## 専用ポートで開く
+
+既存の `DenbunClient` を `client` とします。アプリで用意した `ILoggerFactory` を `loggerFactory` に渡します。画面を使う間は `ui` を破棄せずに保持してください。
+
+```csharp
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8080 }, loggerFactory);
+ui.Add(client);
+await ui.StartAsync();
+client.Start();
+Console.ReadLine();
+```
+
+同じ PC で http://localhost:8080/ を開きます。ポートを使用できない場合は `StartAsync()` が `IOException` を投げます。専用ポートには閲覧の認証がありません。既定ではローカルからの閲覧だけを許可し、手動送信とエミュレータの操作は無効です。
+
+## 記録を扱うとき
+
+- 履歴はメモリ上にあり、アプリの終了時に消えます。必要な記録は画面から保存してください。
+- 既定では電文の内容と端末 ID も記録します。画面で伏せるには `RecordMessages = false`、機器ごとに本体ログでも伏せるには接続先の `SuppressMessageContent = true` を使います。
+- 定期照会の「正常」は直近の照会と結果処理の成功を示します。値が更新されているかは最終成功時刻と通信履歴で確認してください。

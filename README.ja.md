@@ -23,15 +23,49 @@
 
 監視画面の `Denbun.WebUI` は `net10.0` だけに対応します。
 
-## インストール
+## 動かしてみる
+
+.NET 10 SDK を使い、リポジトリのルートで実行します。実機は不要です。
 
 ```bash
-dotnet add package Denbun
+dotnet run --project samples/Denbun.Sample
 ```
+
+模擬の映像切替器に接続し、切替と定期照会を試します。最後に切替器が応答を返さない状況を再現します。再接続後の照会で `切替は実行されていた` と表示されれば、再送せずに結果を確認できました。[ほかのサンプル](#サンプル)も用意しています。
+
+## インストール
+
+配布済みのパッケージが手元にない場合は、リポジトリのルートでパッケージを作ります。本体だけ使う場合は 2、3 行目を省略できます。最後の行で、次の例を試すための新しいプロジェクトを作ります。
+
+```bash
+dotnet pack src/Denbun -c Release -o artifacts/packages
+dotnet pack src/Denbun.Emulator -c Release -o artifacts/packages
+dotnet pack src/Denbun.WebUI -c Release -o artifacts/packages
+dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
+```
+
+`artifacts/FirstDevice/NuGet.Config` に次の内容を保存します。依存パッケージを取得できる既存のソース（NuGet.org など）に、作成したパッケージの置き場所を追加します。
+
+```xml
+<configuration>
+  <packageSources>
+    <add key="denbun-local" value="../packages" />
+  </packageSources>
+</configuration>
+```
+
+```bash
+cd artifacts/FirstDevice
+dotnet add package Denbun --version 0.2.0
+```
+
+既存のアプリでは `artifacts/packages` の絶対パスをパッケージソースに追加し、アプリのフォルダで `dotnet add package` を実行します。バージョンは使うパッケージに合わせてください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
 
 ## 使い方
 
 ### つないで照会する
+
+`FirstDevice` の `Program.cs` を次のコードに置き換え、機器の IP アドレス、ポート、終端を指定して `dotnet run` を実行します。`P` に対して `1;2;3#` が返る機器なら、本文と終端が別々の行に表示されます。
 
 ```csharp
 using System.Text;
@@ -210,15 +244,6 @@ await switcher.SwitchAsync(output: 1, input: 3, policy: policy);
 - 常に同じ間隔で再接続する場合は `ReconnectStrategy = ReconnectStrategy.Fixed` にし、`ReconnectInitialDelay` に間隔を指定します。
 
 [設定リファレンス](./docs/settings.ja.md)に、TCP KeepAlive の有効・無効、間隔、再試行回数、未接続時の動作を含む全設定項目と既定値をまとめています。
-
-### 動かしてみる
-
-```bash
-dotnet run --project samples/Denbun.Sample
-```
-
-機器がなくても、同梱のスタブを相手に、切替、照会、定期照会、結果が分からない切替の扱いまで、一通り試せます。
-ほかのサンプルは[サンプル](#サンプル)の一覧にあります。
 
 ## 機器の動きに合わせた書き方
 
@@ -557,7 +582,9 @@ foreach (var failure in result.Failures)
 
 #### 3階層で切替器を操作する
 
-[制御サーバー](./samples/Denbun.Sample.Terminals/SwitchController.cs) は、端末 A・B からの要求を `DenbunServer` で受け、`DenbunClient` で[映像切替器](./samples/Denbun.Sample/SwitcherStub.cs)の出力 1 を操作します。実機は不要です。上の `server` は `quit` で終了し、4 つのコンソールで次のコマンドを上から 1 行ずつ起動してください。
+[制御サーバー](./samples/Denbun.Sample.Terminals/SwitchController.cs) は、端末 A・B からの要求を `DenbunServer` で受け、`DenbunClient` で[映像切替器](./samples/Denbun.Sample/SwitcherStub.cs)の出力 1 を操作します。実機は不要です。
+
+前の例を試した場合は、端末 A、端末 B、`server` の順に、それぞれのコンソールで `quit` を入力します。古い端末を残すと、自動再接続で同じ端末 ID が重複します。続いて 4 つのコンソールを開き、次のコマンドを上から 1 行ずつ実行します。
 
 ```sh
 dotnet run --project samples/Denbun.Sample.Terminals -- device
@@ -570,10 +597,9 @@ http://localhost:8080/ で「制御サーバー」を選ぶと端末側の通信
 
 1. 両端末に `現在 INPUT 1` が出たら、A に `3` を入力します。サーバーは A に ID を照会し、切替器に `X1=3` を送ります。切替器が `#` を返すと、両端末に `!INPUT 3`、A に `切替完了` が表示されます。同じ入力への切替では変更通知を省きます。
 2. 切替器のコンソールで `lose` と入力し、B で `8` を入力します。切替器は操作を実行し、応答だけを返しません。2 秒で応答期限が切れると B に結果不明、両端末に `!OFFLINE` が出ます。結果と通知の表示順は前後します。切替を再送せず、再接続後に `P` で状態を照会し、両端末に `!INPUT 8` を通知します。
-3. 制御サーバーだけを `quit` で終了して再起動すると、端末は再接続し、切替器が保持している入力 8 を取得します。端末だけを起動し直したときも現在の状態を照会します。
-4. 切替器を `quit` で終了すると、両端末に `!OFFLINE` が届きます。この間の操作は未送信と表示されます。切替器を起動し直すと、初期値の `!INPUT 1` が届きます。
-
-手順 2 のあと、監視画面で端末 B の `?SET 8` に付いた「操作 #番号」を押すと、[切替器から応答がなかったときの記録](./docs/images/webui-trace.png)を確認できます。端末 B で絞り込んだままでも、切替器への送信、端末 A・B への通知、B への返信が時系列で並びます。「この操作を保存」でその操作だけを書き出せます。
+3. 制御サーバーを再起動する前に履歴を確認します。監視画面で端末 B の `?SET 8` に付いた「操作 #番号」を押すと、[切替器から応答がなかったときの記録](./docs/images/webui-trace.png)を確認できます。端末 B で絞り込んだままでも、切替器への送信、端末 A・B への通知、B への返信が時系列で並びます。「この操作を保存」でその操作だけを書き出せます。再起動すると履歴は消えます。
+4. 制御サーバーだけを `quit` で終了して再起動すると、端末は再接続し、切替器が保持している入力 8 を取得します。端末だけを起動し直したときも現在の状態を照会します。
+5. 切替器を `quit` で終了すると、両端末に `!OFFLINE` が届きます。この間の操作は未送信と表示されます。切替器を起動し直すと、初期値の `!INPUT 1` が届きます。
 
 手動切替では、端末が指示を出すときは制御サーバーとの接続番号を、制御サーバーが `?SET` の処理を始めるときは切替器との接続番号を控えます。例えば `?ID` で端末を確認している間に切替器が再接続しても、[制御サーバー](./samples/Denbun.Sample.Terminals/SwitchController.cs)は `ForConnection` で元の接続だけに送信を限定します。復旧済みなら要求元に `NOT_SENT` を返し、ほかの端末に切断を通知しません。状態照会の `?GET` は復旧後の値も有効なので、`WaitForConnection` で切替器クライアントに渡してから送信開始まで最大 500 ミリ秒待ちます。端末の要求が制御サーバーで順番を待つ時間は含みません。接続中の照会失敗は `UNAVAILABLE`、切断中は `OFFLINE` と返します。
 
@@ -754,8 +780,10 @@ dotnet run --project samples/Denbun.Sample.Emulator
 
 接続先を選び「[適用中の設定](./docs/images/webui-settings.png)」を押すと、そのクライアントやサーバーで使っている設定を確認できます。
 
+[インストール](#インストール)で作った 3 つのパッケージを同じソースに置き、アプリのフォルダで実行します。
+
 ```bash
-dotnet add package Denbun.WebUI
+dotnet add package Denbun.WebUI --version 0.2.0
 ```
 
 ```csharp

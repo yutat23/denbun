@@ -28,6 +28,8 @@ dotnet run --project samples/Denbun.Sample.Emulator
 
 ## 外部アプリから使う
 
+先ほどのエミュレータが動いていれば Ctrl+C で終了し、リポジトリのルートで次のコマンドを実行します。
+
 ```sh
 dotnet run --project samples/Denbun.Sample.Emulator -- 15403 8081 ./artifacts/switcher.json --device-only
 ```
@@ -47,7 +49,7 @@ dotnet run --project samples/Denbun.Sample.Emulator -- 15403 8081 ./artifacts/sw
 
 ## 3 階層サンプルと組み合わせる
 
-上の `--device-only` の切替器を起動したまま、別のコンソールで順に実行します。
+上の `--device-only` の切替器を起動したまま、追加で 3 つのコンソールを開きます。ほかのサンプルの端末 A、端末 B、サーバーは先に `quit` で終了してください。次のコマンドを上から順に、各コンソールで 1 行ずつ実行します。
 
 ```sh
 dotnet run --project samples/Denbun.Sample.Terminals -- controller 15201 15403
@@ -55,7 +57,7 @@ dotnet run --project samples/Denbun.Sample.Terminals -- A 15201
 dotnet run --project samples/Denbun.Sample.Terminals -- B 15201
 ```
 
-1. A に `3` を入力すると、A と B に `!INPUT 3` が届きます。
+1. 両端末に現在の入力が表示されたら、A に `3` を入力します。A と B に `!INPUT 3` が届きます。前回の保存値がすでに 3 なら、代わりに `2` を入力して `!INPUT 2` を確認します。同じ入力への切替では変更通知は出ません。
 2. [機器側](http://localhost:8081/#s0)で「無応答」「操作のみ」「次の1回」「100%」を適用します。制御サーバーが 1 秒ごとに送る `P` は引き続き成功します。
 3. B に `8` を入力すると、B には切替結果不明、両端末には `!OFFLINE` が届きます。再接続後、切替を再送せずに照会して両端末に `!INPUT 8` が届きます。[制御サーバー側](http://localhost:8080/)では操作番号から通信を追跡できます。
 4. A に `9` を入力すると、切替器は操作を拒否し、入力 8 を維持します。
