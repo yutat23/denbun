@@ -53,6 +53,10 @@ internal static class ConfigurationReader
           break;
         case "PORT": options.Port = ReadInt(item); break;
         case "FRAMING": options.Framing = ReadFraming(item); break;
+        case "QUEUETIMEOUT": options.QueueTimeout = ReadTime(item); break;
+        case "RESPONSETIMEOUT": options.ResponseTimeout = ReadTime(item); break;
+        case "MAXQUEUEDOPERATIONS": options.MaxQueuedOperations = ReadInt(item); break;
+        case "MAXRESPONSEFRAMES": options.MaxResponseFrames = ReadInt(item); break;
         case "SENDTIMEOUT": options.SendTimeout = ReadTime(item); break;
         case "DISCONNECTGRACEPERIOD": options.DisconnectGracePeriod = ReadTime(item); break;
         case "MAXCONNECTIONS": options.MaxConnections = ReadInt(item); break;

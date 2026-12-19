@@ -20,6 +20,25 @@ public sealed class ServerOptions
   /// <summary>電文の組み立て方と切り出し方。必須。</summary>
   public Framing? Framing { get; set; }
 
+  /// <summary>
+  /// サーバーからも要求を送るとき、受信電文を分類する。応答は待っている要求へ直接渡し、要求と通知は受信順に Handle へ渡す。
+  /// 未指定なら従来どおりすべて Handle へ渡し、Session.RequestAsync は使えない。
+  /// </summary>
+  /// <remarks>指定時は相手が送信を閉じた時点で接続を終了する。処理待ちの上限を超えた場合も切断する。</remarks>
+  public Func<Frame, FrameKind>? Classify { get; set; }
+
+  /// <summary>サーバーからの要求が送信の順番を待てる時間。</summary>
+  public TimeSpan QueueTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+  /// <summary>サーバーからの要求の送信開始から応答がそろうまでの期限。</summary>
+  public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+  /// <summary>接続ごとに送信を待てるサーバーからの要求数。</summary>
+  public int MaxQueuedOperations { get; set; } = 1000;
+
+  /// <summary>サーバーからの要求 1 件に対して受け取れる応答電文数。</summary>
+  public int MaxResponseFrames { get; set; } = 1000;
+
   /// <summary>書き込みの期限。受信しない相手を待ち続けないよう、超えるとそのセッションを切断する。</summary>
   public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -77,6 +96,13 @@ public sealed class ServerOptions
     if (Framing is null)
     {
       throw new ArgumentException($"{nameof(Framing)} を指定してください。例: Framing.Delimited(Encoding.ASCII, \"\\r\")");
+    }
+
+    Timeouts.Validate(QueueTimeout, nameof(QueueTimeout));
+    Timeouts.Validate(ResponseTimeout, nameof(ResponseTimeout));
+    if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)
+    {
+      throw new ArgumentException("要求の待ち件数と応答電文数の上限は 1 以上にしてください。");
     }
 
     Timeouts.Validate(SendTimeout, nameof(SendTimeout));

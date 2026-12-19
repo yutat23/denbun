@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Denbun;
 
 /// <summary>サーバーに接続している相手 1 つ。</summary>
-public sealed class Session
+public sealed partial class Session
 {
   private readonly Wire _wire;
   private readonly ServerOptions _options;
@@ -32,6 +32,11 @@ public sealed class Session
     _options = options;
     _logger = logger;
     _trace = trace;
+    if (options.Classify is not null)
+    {
+      _requests = new SessionRequests(this, options, wire, logger, trace);
+    }
+
     _messageLevel = options.LogMessages ? LogLevel.Information : LogLevel.Debug;
   }
 
@@ -150,7 +155,18 @@ public sealed class Session
   {
     // 処理が長引いている間も相手の切断に気づけるよう、受信は処理と分ける
     var processing = ProcessAsync(handler);
-    await ReceiveAsync().ConfigureAwait(false);
+    if (_requests is null)
+    {
+      await ReceiveAsync().ConfigureAwait(false);
+    }
+    else
+    {
+      var result = await _requests.Connection.RunAsync(_closing.Token).ConfigureAwait(false);
+      _incompleteData = result.IncompleteData;
+      _disconnectReason = result.Reason.Message;
+      Disconnect();
+      _received.Writer.TryComplete();
+    }
 
     // 電文を送ってすぐに切断する相手もいるため、届いている分を処理する猶予を置く
     await processing.CompletesWithinAsync(_options.DisconnectGracePeriod, _closing.Token).ConfigureAwait(false);

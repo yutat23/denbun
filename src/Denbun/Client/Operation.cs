@@ -48,6 +48,27 @@ internal sealed class Operation
     }
   }
 
+  public static Operation FromRequest(
+      ClientOptions options,
+      Request request,
+      CancellationToken cancellationToken,
+      Connection? pollTarget = null,
+      TimeSpan? pollTimeout = null,
+      Func<Response, object?>? parse = null,
+      Delegate? parser = null)
+      => new(request.Messages, options.Framing!)
+      {
+        ExpectsResponse = true,
+        Parse = parse ?? (static response => response),
+        Parser = parser,
+        IsComplete = request.IsComplete,
+        IsPoll = pollTarget is not null,
+        Target = pollTarget,
+        QueueTimeout = request.QueueTimeout ?? pollTimeout ?? options.QueueTimeout,
+        ResponseTimeout = request.ResponseTimeout ?? options.ResponseTimeout,
+        CancellationToken = cancellationToken,
+      };
+
   /// <summary>記録で、送信と応答を対応付けるための番号。</summary>
   public long Id { get; } = Interlocked.Increment(ref _lastId);
 

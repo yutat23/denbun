@@ -20,13 +20,13 @@ public enum TraceKind
   /// <summary>電文を受信した。</summary>
   Received,
 
-  /// <summary>クライアントの操作が成功した。</summary>
+  /// <summary>クライアントまたはセッションの操作が成功した。</summary>
   Completed,
 
   /// <summary>機器が要求を拒否した。<see cref="DeviceException"/> が呼び出し側に届いた。</summary>
   Rejected,
 
-  /// <summary>クライアントの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>
+  /// <summary>クライアントまたはセッションの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>
   Failed,
 }
 
@@ -48,8 +48,8 @@ public sealed class TraceEventArgs : EventArgs
   public DateTimeOffset Timestamp { get; } = DateTimeOffset.UtcNow;
 
   /// <summary>
-  /// クライアントの操作の番号。同じ操作の送信、応答、結果は同じ番号になる。
-  /// 操作の応答ではない電文と、サーバーの出来事では null。
+  /// クライアントまたはセッションの操作の番号。同じ操作の送信、応答、結果は同じ番号になる。
+  /// 操作に属さない通知や返信では null。
   /// </summary>
   public long? OperationId { get; internal set; }
 
@@ -57,9 +57,9 @@ public sealed class TraceEventArgs : EventArgs
   public bool IsPoll { get; internal set; }
 
   /// <summary>
-  /// クライアントの操作で送る予定の電文数(<see cref="Request.PrecededBy(string[])"/> などで先に送る電文を含む)。
+  /// クライアントまたはセッションの操作で送る予定の電文数(<see cref="Request.PrecededBy(string[])"/> などで先に送る電文を含む)。
   /// 操作の <see cref="TraceKind.Sending"/>、<see cref="TraceKind.Completed"/>、<see cref="TraceKind.Rejected"/>、<see cref="TraceKind.Failed"/> に入る。
-  /// 受信、機器の要求への返信、サーバーの出来事では null。
+  /// 受信、相手の要求への返信、セッションからの通知では null。
   /// </summary>
   public int? PlannedMessages { get; internal set; }
 

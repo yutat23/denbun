@@ -63,7 +63,8 @@ internal sealed class Connection
   private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
   // すべてここを通して 1 つずつ書き込む。操作の電文の間に、要求への返信が入らない
-  private readonly SemaphoreSlim _writing = new(1, 1);
+  private readonly SemaphoreSlim _writing;
+  private readonly Session? _session;
 
   // 機器からの要求と、受信した時点で設定されていた処理。届いた順に 1 件ずつ処理する
   private readonly Channel<(Frame Frame, Func<Frame, CancellationToken, Task<Reply>> Handler)> _requests =
@@ -92,6 +93,7 @@ internal sealed class Connection
   /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
   /// <param name="initialized">接続直後の処理から引き継ぐ状態。処理がなければ null。</param>
+  /// <param name="session">受け付けた接続では、通知と要求をセッションの処理列に渡し、書き込みの権利を共有する。</param>
   public Connection(
       Wire wire,
       ClientOptions options,
@@ -101,8 +103,11 @@ internal sealed class Connection
       Action<Frame> onNotification,
       Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
       OperationSignature? suspect = null,
-      Initialization.State? initialized = null)
+      Initialization.State? initialized = null,
+      Session? session = null)
   {
+    _session = session;
+    _writing = session?.Writer ?? new SemaphoreSlim(1, 1);
     _wire = wire;
     _options = options;
     _queue = queue;
@@ -127,8 +132,13 @@ internal sealed class Connection
   public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken)
   {
     // 利用側の処理が戻らなくても、接続の終わりを待たせないよう、要求の処理は待たない
-    Task.Run(ProcessRequestsAsync, CancellationToken.None).Forget();
-    using (stoppingToken.Register(() => Close(new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。"))))
+    if (_session is null)
+    {
+      Task.Run(ProcessRequestsAsync, CancellationToken.None).Forget();
+    }
+    using (stoppingToken.Register(() => Close(_session is null
+        ? new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。")
+        : new CloseReason(DenbunFailure.ConnectionLost, "セッションを終了しました。"))))
     {
       await Task.WhenAll(Task.Run(ReceiveAsync, CancellationToken.None), ExecuteOperationsAsync()).ConfigureAwait(false);
     }
@@ -702,6 +712,19 @@ internal sealed class Connection
       return;
     }
 
+    if (_session is not null && !isResponse)
+    {
+      // 応答は Handle の完了を待たずに渡す。対応する要求がない応答を別の要求として処理しない。
+      if (kind == FrameKind.Response || !_session.TryPost(frame))
+      {
+        throw new DispatchException(kind == FrameKind.Response
+            ? "待っていない応答を受信しました。"
+            : "セッションの処理待ち件数が上限を超えました。");
+      }
+
+      return;
+    }
+
     if (kind == FrameKind.Request)
     {
       // 処理は受信した時点で決める。停止して別の処理を設定し直した後に、前の接続の要求が新しい処理へ渡るのを防ぐ
@@ -884,7 +907,7 @@ internal sealed class Connection
         isClosing = TryEnd(reason, exchange);
         return isClosing && _options.FailPendingOnDisconnect;
       }
-    });
+    }, permanent: _session is not null);
 
     if (isClosing)
     {
@@ -910,7 +933,7 @@ internal sealed class Connection
         // 停止では、残った操作は停止の理由で失敗する
         return isClosing && _options.FailPendingOnDisconnect && reason.Failure != DenbunFailure.Stopped;
       }
-    });
+    }, permanent: _session is not null);
 
     if (isClosing)
     {

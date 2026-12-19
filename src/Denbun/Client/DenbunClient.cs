@@ -190,7 +190,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   public async Task<Response> RequestAsync(Request request, CancellationToken cancellationToken = default)
       => (Response)(await ExecuteAsync(
           GetSupervisor(),
-          CreateOperation(request ?? throw new ArgumentNullException(nameof(request)), cancellationToken)).ConfigureAwait(false))!;
+          Operation.FromRequest(_options, request ?? throw new ArgumentNullException(nameof(request)), cancellationToken)).ConfigureAwait(false))!;
 
   /// <inheritdoc cref="RequestAsync(string, CancellationToken)"/>
   /// <summary>要求を 1 つの操作として実行し、応答を変換して返す。</summary>
@@ -312,92 +312,10 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <param name="pollTimeout">定期照会の場合の待ち期限。</param>
   internal Operation CreateOperation<T>(
       Request<T> request, CancellationToken cancellationToken, Connection? pollTarget = null, TimeSpan? pollTimeout = null)
-      => CreateOperation(request.Inner, cancellationToken, pollTarget, pollTimeout, request.ParseResponse, request.Parser);
+      => Operation.FromRequest(_options, request.Inner, cancellationToken, pollTarget, pollTimeout, request.ParseResponse, request.Parser);
 
-  private Operation CreateOperation(
-      Request request,
-      CancellationToken cancellationToken,
-      Connection? pollTarget = null,
-      TimeSpan? pollTimeout = null,
-      Func<Response, object?>? parse = null,
-      Delegate? parser = null)
-      => new(request.Messages, _options.Framing!)
-      {
-        ExpectsResponse = true,
-        Parse = parse ?? (static response => response),
-        Parser = parser,
-        IsComplete = request.IsComplete,
-        IsPoll = pollTarget is not null,
-        Target = pollTarget,
-        QueueTimeout = request.QueueTimeout ?? pollTimeout ?? _options.QueueTimeout,
-        ResponseTimeout = request.ResponseTimeout ?? _options.ResponseTimeout,
-        CancellationToken = cancellationToken,
-      };
-
-  /// <summary>操作を並べて結果を待つ。待つのをやめても、送信を始めた操作は接続側で続く。</summary>
-  internal static async Task<object?> ExecuteAsync(ConnectionSupervisor supervisor, Operation operation)
-  {
-    if (operation.CancellationToken.IsCancellationRequested)
-    {
-      var canceled = new DenbunCanceledException(DeliveryState.NotSent, operation.CancellationToken);
-      supervisor.Monitor.Failed(operation, canceled);
-      throw canceled;
-    }
-
-    var queue = supervisor.Queue;
-    try
-    {
-      queue.Enqueue(operation);
-    }
-    catch (DenbunException ex) when (ex.Reason == DenbunFailure.QueueFull)
-    {
-      supervisor.Monitor.Failed(operation, ex);
-      throw;
-    }
-
-    if (!operation.IsPoll)
-    {
-      supervisor.Wake();
-    }
-
-    void Expire()
-    {
-      if (!queue.TryWithdraw(operation))
-      {
-        return;
-      }
-
-      var connected = supervisor.Current is not null;
-      Fail(new DenbunException(
-          connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
-          DeliveryState.NotSent,
-          connected
-              ? $"接続していますが、{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に送信を始められませんでした。先に並んだ操作、送信の間隔、機器の要求への返信のいずれかを待っていました。"
-              : $"{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に接続できませんでした。",
-          supervisor.LastConnectError));
-    }
-
-    void Cancel()
-    {
-      var delivery = queue.TryWithdraw(operation) ? DeliveryState.NotSent : DeliveryState.PossiblySent;
-      Fail(new DenbunCanceledException(delivery, operation.CancellationToken));
-    }
-
-    void Fail(Exception exception)
-    {
-      // 送信した後のキャンセルは、呼び出し側が待つのをやめただけで、操作は続いている
-      if (operation.Fail(exception) && exception is not DenbunCanceledException { Delivery: DeliveryState.PossiblySent })
-      {
-        supervisor.Monitor.Failed(operation, exception);
-      }
-    }
-
-    using (new Timer(_ => Expire(), null, operation.QueueTimeout, Timeout.InfiniteTimeSpan))
-    using (operation.CancellationToken.Register(Cancel))
-    {
-      return await operation.Completion.ConfigureAwait(false);
-    }
-  }
+  internal static Task<object?> ExecuteAsync(ConnectionSupervisor supervisor, Operation operation)
+      => supervisor.Queue.ExecuteAsync(operation, supervisor.Monitor, supervisor);
 
   private static void Run(Poller poller, ConnectionSupervisor supervisor)
       => _ = Task.Run(() => poller.RunAsync(supervisor));

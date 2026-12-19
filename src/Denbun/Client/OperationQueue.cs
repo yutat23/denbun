@@ -28,6 +28,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   private readonly LinkedList<Operation> _polls = new();
   private TaskCompletionSource<bool>? _arrival;
   private bool _closed;
+  private bool _disconnected;
 
   public int Count
   {
@@ -52,10 +53,79 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     }
   }
 
+  /// <summary>操作を並べて結果を待つ。待つのをやめても、送信を始めた操作は接続側で続く。</summary>
+  public async Task<object?> ExecuteAsync(Operation operation, ClientMonitor monitor, ConnectionSupervisor? supervisor = null)
+  {
+    if (operation.CancellationToken.IsCancellationRequested)
+    {
+      var canceled = new DenbunCanceledException(DeliveryState.NotSent, operation.CancellationToken);
+      monitor.Failed(operation, canceled);
+      throw canceled;
+    }
+
+    try
+    {
+      Enqueue(operation);
+    }
+    catch (DenbunException ex) when (ex.Reason == DenbunFailure.QueueFull)
+    {
+      monitor.Failed(operation, ex);
+      throw;
+    }
+
+    if (!operation.IsPoll)
+    {
+      supervisor?.Wake();
+    }
+
+    void Expire()
+    {
+      if (!TryWithdraw(operation))
+      {
+        return;
+      }
+
+      var connected = supervisor is null || supervisor.Current is not null;
+      Fail(new DenbunException(
+          connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
+          DeliveryState.NotSent,
+          connected
+              ? $"接続していますが、{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に送信を始められませんでした。先に並んだ操作、送信の間隔、機器の要求への返信のいずれかを待っていました。"
+              : $"{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に接続できませんでした。",
+          supervisor?.LastConnectError));
+    }
+
+    void Cancel()
+    {
+      var delivery = TryWithdraw(operation) ? DeliveryState.NotSent : DeliveryState.PossiblySent;
+      Fail(new DenbunCanceledException(delivery, operation.CancellationToken));
+    }
+
+    void Fail(Exception exception)
+    {
+      // 送信した後のキャンセルは、呼び出し側が待つのをやめただけで、操作は続いている
+      if (operation.Fail(exception) && exception is not DenbunCanceledException { Delivery: DeliveryState.PossiblySent })
+      {
+        monitor.Failed(operation, exception);
+      }
+    }
+
+    using (new Timer(_ => Expire(), null, operation.QueueTimeout, Timeout.InfiniteTimeSpan))
+    using (operation.CancellationToken.Register(Cancel))
+    {
+      return await operation.Completion.ConfigureAwait(false);
+    }
+  }
+
   public void Enqueue(Operation operation)
   {
     lock (_gate)
     {
+      if (_disconnected)
+      {
+        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "この接続は終了しました。");
+      }
+
       if (_closed)
       {
         throw Stopped();
@@ -148,12 +218,19 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   /// 接続の終わりを確定する処理。初めて確定し、かつ待っている操作を失敗させる設定のときだけ true を返す。既に確定していたときは false。
   /// 接続のロックを取ってよい。
   /// </param>
+  /// <param name="permanent">接続を作り直さないセッションでは、この時点から新しい要求も受け付けない。</param>
   /// <returns>失敗させた操作。結果は確定済み。記録は、呼び出し側がロックの外で残す。</returns>
-  public IReadOnlyList<(Operation Operation, DenbunException Failure)> EndConnection(Func<bool> end)
+  public IReadOnlyList<(Operation Operation, DenbunException Failure)> EndConnection(Func<bool> end, bool permanent = false)
   {
     lock (_gate)
     {
-      if (!end() || _operations.Count == 0)
+      if (!end())
+      {
+        return [];
+      }
+
+      _disconnected |= permanent;
+      if (_operations.Count == 0)
       {
         return [];
       }

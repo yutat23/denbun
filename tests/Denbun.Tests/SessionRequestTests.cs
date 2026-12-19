@@ -1,0 +1,148 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Denbun.Tests;
+
+public class SessionRequestTests
+{
+  private static DenbunServer Server() => new(new ServerOptions
+  {
+    Address = IPAddress.Loopback,
+    Framing = Create.CrFraming,
+    Classify = frame => frame.Text[0] switch
+    {
+      '!' => FrameKind.Notification,
+      '?' => FrameKind.Request,
+      _ => FrameKind.Response,
+    },
+  });
+
+  [Fact]
+  public async Task 端末の要求を処理しながら同じ端末に照会でき_途中の通知は受信順で処理する()
+  {
+    await using var server = Server();
+    var handled = new ConcurrentQueue<string>();
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    server.Handle(async (session, frame, ct) =>
+    {
+      handled.Enqueue(frame.Text);
+      if (frame.Text != "?switch")
+      {
+        return Reply.None;
+      }
+
+      var status = await session.RequestAsync(Request.Create("?status").Parse(r => int.Parse(r.Last.Text)), ct);
+      return Reply.Text($"OK {status}");
+    });
+    await server.StartAsync();
+    await using var client = new DenbunClient(Create.Options(server.Port,
+        o => o.Classify = f => f.Text.StartsWith('?') ? FrameKind.Request : FrameKind.Response));
+    client.OnRequest((frame, _) => Task.FromResult(Reply.Raw("!1\r!2\r42\r")));
+    client.Start();
+
+    Assert.Equal("OK 42", (await client.RequestAsync("?switch").WaitAsync(Wait.Limit)).Text);
+    await Wait.UntilAsync(() => handled.Count >= 3, "通知");
+    Assert.Equal(["?switch", "!1", "!2"], handled);
+    var operation = traces.Where(e => e.OperationId.HasValue).ToList();
+    Assert.Equal([TraceKind.Sending, TraceKind.Received, TraceKind.Completed], operation.Select(e => e.Kind));
+    Assert.Single(operation.Select(e => e.OperationId).Distinct());
+    Assert.All(operation, e => Assert.Same(Assert.Single(server.Sessions), e.Session));
+  }
+
+  [Fact]
+  public async Task 送信後にキャンセルしても応答を読み終えるまで次を送らず_返信と通知は書ける()
+  {
+    await using var server = Server();
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text("ACK")));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    using var cancel = new CancellationTokenSource();
+    var a = session.RequestAsync("A", cancel.Token);
+    Assert.Equal("A", await link.ReadAsync());
+    cancel.Cancel();
+    var error = await Assert.ThrowsAsync<DenbunCanceledException>(() => a);
+    Assert.Equal(DeliveryState.PossiblySent, error.Delivery);
+
+    var b = session.RequestAsync(Request.Create("B").Until(f => f.Text == "END"));
+    await session.SendAsync("!alarm");
+    Assert.Equal("!alarm", await link.ReadAsync());
+    await link.WriteAsync("?ping\r");
+    Assert.Equal("ACK", await link.ReadAsync());
+    await link.WriteAsync("replyA\r");
+    Assert.Equal("B", await link.ReadAsync());
+    await link.WriteAsync("replyB\rEND\r");
+    Assert.Equal(["replyB", "END"], (await b.WaitAsync(Wait.Limit)).Frames.Select(f => f.Text));
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 期限切れや切断で未送信の要求も終了し_新しい接続に持ち越さない(bool timeout)
+  {
+    await using var server = Server();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    var a = session.RequestAsync(Request.Create("A").WithResponseTimeout(TimeSpan.FromMilliseconds(500)));
+    Assert.Equal("A", await link.ReadAsync());
+    var b = session.RequestAsync("B");
+    if (!timeout)
+    {
+      link.Dispose();
+    }
+
+    var first = await Assert.ThrowsAsync<DenbunException>(() => a.WaitAsync(Wait.Limit));
+    Assert.Equal(timeout ? DenbunFailure.ResponseTimeout : DenbunFailure.ConnectionLost, first.Reason);
+    Assert.Equal(DeliveryState.PossiblySent, first.Delivery);
+    var second = await Assert.ThrowsAsync<DenbunException>(() => b.WaitAsync(Wait.Limit));
+    Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (second.Reason, second.Delivery));
+    if (timeout)
+    {
+      Assert.Empty(await link.ReadToEndAsync());
+    }
+
+    await Wait.UntilAsync(() => server.Sessions.Count == 0, "切断");
+    using var fresh = await ConnectAsync(server);
+    var closed = await Assert.ThrowsAsync<DenbunException>(() => session.RequestAsync("old"));
+    Assert.Equal(DeliveryState.NotSent, closed.Delivery);
+    var next = Assert.Single(server.Sessions).RequestAsync("C");
+    Assert.Equal("C", await fresh.ReadAsync());
+    await fresh.WriteAsync("replyC\r");
+    Assert.Equal("replyC", (await next).Text);
+  }
+
+  [Fact]
+  public async Task 拒否なら接続を保ち_仕様外の応答なら閉じる()
+  {
+    await using var server = Server();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    var session = Assert.Single(server.Sessions);
+    var query = Request.Create("P").Parse(r => r.Last.Text == "NG"
+        ? throw new DeviceException("拒否") : int.Parse(r.Last.Text));
+    var first = session.RequestAsync(query);
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("NG\r");
+    await Assert.ThrowsAsync<DeviceException>(() => first);
+    var second = session.RequestAsync(query);
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("bad\r");
+    var failure = await Assert.ThrowsAsync<DenbunException>(() => second);
+    Assert.Equal(DenbunFailure.ProtocolViolation, failure.Reason);
+    await link.WaitForCloseAsync();
+  }
+
+  private static async Task<FakeDevice.Link> ConnectAsync(DenbunServer server)
+  {
+    var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port).WaitAsync(Wait.Limit);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    return new FakeDevice.Link(tcp);
+  }
+}

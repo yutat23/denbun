@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace Denbun;
 
 /// <summary>クライアントの統計とログ。送受信と状態変化は、必ずここを通る。</summary>
-internal sealed class ClientMonitor(ClientOptions options, ILogger logger, TraceSource trace)
+internal sealed class ClientMonitor(ClientOptions options, ILogger logger, TraceSource trace, Session? session = null)
 {
   private readonly object _gate = new();
   private ConnectionState _state;
@@ -288,6 +288,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     {
       trace.Publish(new TraceEventArgs(TraceKind.Received)
       {
+        Session = session,
         Frame = frame,
         IsIgnored = isIgnored,
         IsRequest = kind == FrameKind.Request,
@@ -318,9 +319,10 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  private static TraceEventArgs CreateTrace(TraceKind kind, Operation operation, TimeSpan? elapsed)
+  private TraceEventArgs CreateTrace(TraceKind kind, Operation operation, TimeSpan? elapsed)
       => new(kind)
       {
+        Session = session,
         OperationId = operation.Id,
         IsPoll = operation.IsPoll,
         PlannedMessages = operation.Messages.Count,
