@@ -494,6 +494,24 @@ foreach (var failure in result.Failures)
 - サーバーの `Classify` を省くと全電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知が `Handle` に届き、応答は待っている要求に直接届きます。各接続で同時に応答を待てるのは各方向 1 件ずつです。応答の期限切れで切断し、未送信の要求も新しい接続に引き継ぎません。
 - `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。
 
+#### 3階層で切替器を操作する
+
+[制御サーバー](./samples/Denbun.Sample.Terminals/SwitchController.cs) は、端末 A・B からの要求を `DenbunServer` で受け、`DenbunClient` で[映像切替器](./samples/Denbun.Sample/SwitcherStub.cs)の出力 1 を操作します。実機は不要です。上の `server` は `quit` で終了し、4 つのコンソールで次のコマンドを上から 1 行ずつ起動してください。
+
+```sh
+dotnet run --project samples/Denbun.Sample.Terminals -- device
+dotnet run --project samples/Denbun.Sample.Terminals -- controller
+dotnet run --project samples/Denbun.Sample.Terminals -- A
+dotnet run --project samples/Denbun.Sample.Terminals -- B
+```
+
+1. 両端末に `現在 INPUT 1` が出たら、A に `3` を入力します。サーバーは A に ID を照会し、切替器に `X1=3` を送ります。切替器が `#` を返すと、両端末に `!INPUT 3`、A に `切替完了` が表示されます。同じ入力への切替では変更通知を省きます。
+2. 切替器のコンソールで `lose` と入力し、B で `8` を入力します。切替器は操作を実行し、応答だけを返しません。2 秒で応答期限が切れると B に結果不明、両端末に `!OFFLINE` が出ます。結果と通知の表示順は前後します。切替を再送せず、再接続後に `P` で状態を照会し、両端末に `!INPUT 8` を通知します。
+3. 制御サーバーだけを `quit` で終了して再起動すると、端末は再接続し、切替器が保持している入力 8 を取得します。端末だけを起動し直したときも現在の状態を照会します。
+4. 切替器を `quit` で終了すると、両端末に `!OFFLINE` が届きます。この間の操作は未送信と表示されます。切替器を起動し直すと、初期値の `!INPUT 1` が届きます。
+
+制御サーバーは 1 秒ごとに切替器を照会します。接続先はすべて 127.0.0.1 です。ポートを変える場合は `device 15202`、`controller 15201 15202`、`A 15201`、`B 15201` のように指定します。
+
 #### 接続数と切断
 
 操作端末から接続されるサーバーでは、接続数を制限したり、受信が途絶えた接続を切ったりできます。
@@ -695,7 +713,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 ## サンプル
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、機器クラスの書き方、結果が分からない切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
-- [Denbun.Sample.Terminals](#操作端末と制御サーバー) で、端末 2 台とサーバーを起動し、双方向の照会、一斉通知、再接続を試せます。
+- [Denbun.Sample.Terminals](#操作端末と制御サーバー) で、端末 2 台とサーバーを起動し、双方向の照会、一斉通知、再接続を試せます。[切替器を加えた 3 階層の例](#3階層で切替器を操作する)では応答が消えた場合の動きも確認できます。
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): 長さと BCC を持つバイナリの電文、設定ファイルから読んだ接続先に機器の通信設定を加える書き方、同じ機種の 2 台の登録、状態の保持。`dotnet run --project samples/Denbun.Sample.Monitor` で、機器がなくても動きます。
 - [Denbun.Guide](./samples/Denbun.Guide): [機器クラスの書き方](./docs/device-guide.ja.md)に載せたコード。ログイン、通知、機器からの要求を扱う架空のミキサー。テストは [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests) にあります。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。

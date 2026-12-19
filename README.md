@@ -496,6 +496,24 @@ foreach (var failure in result.Failures)
 - Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction. A response timeout closes the connection. Queued requests never carry over to another connection.
 - `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
 
+#### Terminals, control server and video switcher
+
+The [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) accepts requests from terminals A and B via `DenbunServer` and uses `DenbunClient` to control output 1 of a [simulated video switcher](./samples/Denbun.Sample/SwitcherStub.cs). Exit the standalone `server` above with `quit`. Run these commands in order, one per console.
+
+```sh
+dotnet run --project samples/Denbun.Sample.Terminals -- device
+dotnet run --project samples/Denbun.Sample.Terminals -- controller
+dotnet run --project samples/Denbun.Sample.Terminals -- A
+dotnet run --project samples/Denbun.Sample.Terminals -- B
+```
+
+1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `X1=3` to the switcher. Once the switcher replies with `#`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
+2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `P` and sends `!INPUT 8` to both terminals. It never retries the switch.
+3. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
+4. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
+
+The controller checks the switcher once a second. All addresses are 127.0.0.1. To customize ports, use the argument order shown in `device 15202`, `controller 15201 15202`, `A 15201` and `B 15201`.
+
 #### Connection limits and disconnection
 
 For a server that operator terminals connect to, you can limit connections and close connections that have gone quiet.
@@ -697,7 +715,7 @@ If messages carry passwords or personal information, check where each kind of ou
 ## Samples
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host, configuration file, device stub, a device class, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
-- [Denbun.Sample.Terminals](#operator-terminals-and-control-server) demonstrates two-way requests, broadcasts and reconnection with two terminals and a control server.
+- [Denbun.Sample.Terminals](#operator-terminals-and-control-server) demonstrates two-way requests, broadcasts and reconnection with two terminals and a control server. [Add the video switcher](#terminals-control-server-and-video-switcher) to simulate a lost reply.
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): Binary messages with a length and a BCC, adding the settings a device needs to a connection read from the configuration file, registering two devices of the same model, and keeping the device state. Run it without a device using `dotnet run --project samples/Denbun.Sample.Monitor`.
 - [Denbun.Guide](./samples/Denbun.Guide): The code shown in the device class guide (in Japanese): a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
