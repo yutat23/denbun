@@ -8,6 +8,7 @@
     <Project Path="samples/Denbun.Sample/Denbun.Sample.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Denbun.Emulator/Denbun.Emulator.csproj" />
     <Project Path="src/Denbun.WebUI/Denbun.WebUI.csproj" />
     <Project Path="src/Denbun/Denbun.csproj" />
   </Folder>

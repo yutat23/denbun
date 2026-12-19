@@ -28,4 +28,5 @@ jobs:
       - name: Pack
         run: |
           dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts
+          dotnet pack src/Denbun.Emulator/Denbun.Emulator.csproj --configuration Release --no-build --output artifacts
           dotnet pack src/Denbun.WebUI/Denbun.WebUI.csproj --configuration Release --no-build --output artifacts

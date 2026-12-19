@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    <RootNamespace>Denbun</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);CA2007</WarningsAsErrors>
+    <PackageId>Denbun.Emulator</PackageId>
+    <Authors>yutat23</Authors>
+    <Description>denbun の TCP サーバーで機器の応答異常を再現し、機器の状態を保存・復元する</Description>
+    <PackageTags>tcp;device-control;emulator;denbun</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Denbun/Denbun.csproj" />
+    <Compile Include="../Denbun/Internal/IsExternalInit.cs" Link="Internal/IsExternalInit.cs" />
+    <None Include="README.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

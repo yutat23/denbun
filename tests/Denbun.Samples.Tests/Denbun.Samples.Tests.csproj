@@ -17,12 +17,14 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Denbun/Denbun.csproj" />
+    <ProjectReference Include="../../src/Denbun.Emulator/Denbun.Emulator.csproj" />
     <ProjectReference Include="../../samples/Denbun.Guide/Denbun.Guide.csproj" />
   </ItemGroup>
 
   <!-- サンプルの機器クラスとスタブを、そのまま取り込んで確かめる -->
   <ItemGroup>
     <Compile Include="../Denbun.Tests/TestHelpers.cs" Link="TestHelpers.cs" />
+    <Compile Include="../../samples/Denbun.Sample.Emulator/SwitcherEmulator.cs" Link="Samples/SwitcherEmulator.cs" />
     <Compile Include="../../samples/Denbun.Sample/Switcher.cs" Link="Samples/Switcher.cs" />
     <Compile Include="../../samples/Denbun.Sample/SwitcherStub.cs" Link="Samples/SwitcherStub.cs" />
     <Compile Include="../../samples/Denbun.Sample.Terminals/TerminalProtocol.cs" Link="Samples/TerminalProtocol.cs" />

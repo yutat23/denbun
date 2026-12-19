@@ -33,7 +33,8 @@ public sealed class Reply
   /// <summary>返信しない。</summary>
   public static Reply None { get; } = new(null);
 
-  internal RequestOutcome? Outcome { get; private init; }
+  /// <summary>WithOutcome で指定した機器の処理結果。未指定なら null。</summary>
+  public RequestOutcome? Outcome { get; private init; }
 
   /// <summary>
   /// サーバーの要求処理の記録に結果を付ける。元の返信は変更せず、送る電文の内容も変えない。
@@ -51,7 +52,8 @@ public sealed class Reply
   /// <summary>組み立て済みのバイト列。値があれば <see cref="Content"/> は使わない。</summary>
   internal byte[]? Data { get; }
 
-  internal bool IsNone => Content is null && Data is null;
+  /// <summary>返信しない指定か。処理結果だけを付けた Reply.None も含む。</summary>
+  public bool IsNone => Content is null && Data is null;
 
   /// <summary>電文を 1 件返す。</summary>
   /// <param name="text">本文。終端は自動で付くため含めない。終端だけを返す場合は空文字にする。</param>
