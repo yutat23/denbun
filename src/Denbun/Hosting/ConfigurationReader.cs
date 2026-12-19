@@ -73,6 +73,7 @@ internal static class ConfigurationReader
         case "REGISTRATIONTIMEOUT": options.RegistrationTimeout = ReadTime(item); break;
         case "SENDTIMEOUT": options.SendTimeout = ReadTime(item); break;
         case "DISCONNECTGRACEPERIOD": options.DisconnectGracePeriod = ReadTime(item); break;
+        case "MAXQUEUEDSENDS": options.MaxQueuedSends = ReadInt(item); break;
         case "MAXCONNECTIONS": options.MaxConnections = ReadInt(item); break;
         case "RECEIVEIDLETIMEOUT": options.ReceiveIdleTimeout = ReadTime(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;

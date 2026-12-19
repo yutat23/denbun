@@ -70,6 +70,7 @@ public class SettingsReferenceTests
     Assert.True(client.SuppressMessageContent && server.SuppressMessageContent);
     Assert.Null(server.TcpKeepAlive);
     Assert.Equal(10, server.MaxConnections);
+    Assert.Equal(50, server.MaxQueuedSends);
     Assert.False(provider.GetRequiredService<DenbunWebUI>().Options.RecordMessages);
   }
 

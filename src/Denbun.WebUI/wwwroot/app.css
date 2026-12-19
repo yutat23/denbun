@@ -263,7 +263,7 @@ button.peer { cursor: pointer; border-top: 1px solid var(--line); outline-offset
 button.peer[aria-pressed=false]:hover { background: var(--hover); }
 .peer[aria-pressed=true] { background: color-mix(in srgb, var(--focus) 11%, var(--raised)); box-shadow: inset 3px 0 var(--focus); }
 .peer[aria-pressed=true] strong { color: var(--focus); }
-.peer-state { display: flex; align-items: center; gap: .5rem; color: var(--muted); }
+.peer-state { white-space: normal; overflow-wrap: anywhere; display: flex; align-items: center; gap: .5rem; color: var(--muted); }
 .peer-state.online { color: var(--ok); }
 .peer-state .lamp { width: .625rem; height: .625rem; margin-left: .2rem; }
 .peer-remote { font: .8125rem var(--mono); color: var(--muted); }

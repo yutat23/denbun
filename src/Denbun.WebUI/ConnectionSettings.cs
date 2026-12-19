@@ -33,6 +33,7 @@ internal static class ConnectionSettings
       ["ポート指定"] = o.Port == 0 ? "自動選択" : o.Port.ToString(CultureInfo.InvariantCulture),
       ["同時接続数"] = o.MaxConnections is int max ? $"{max} 台" : "無制限",
       ["端末登録"] = o.RegisterAsync is null ? "なし" : $"あり（期限 {Duration(o.RegistrationTimeout)}）",
+      ["片道送信の待ち上限"] = $"{o.MaxQueuedSends} 件 / 接続",
       ["書き込みの期限"] = Duration(o.SendTimeout),
       ["切断後の処理猶予"] = o.Classify is null ? Duration(o.DisconnectGracePeriod) : "電文分類ありのため対象外",
     }),

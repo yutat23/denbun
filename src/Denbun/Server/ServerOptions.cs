@@ -48,6 +48,9 @@ public sealed class ServerOptions
   /// <summary>サーバーからの要求 1 件に対して受け取れる応答電文数。</summary>
   public int MaxResponseFrames { get; set; } = 1000;
 
+  /// <summary>1 接続で書き込みを待てる片道送信の件数。個別送信と一斉送信で共有する。書き込み中の 1 件、返信、要求は含まない。</summary>
+  public int MaxQueuedSends { get; set; } = 1000;
+
   /// <summary>書き込みの期限。受信しない相手を待ち続けないよう、超えるとそのセッションを切断する。</summary>
   public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -117,6 +120,11 @@ public sealed class ServerOptions
     if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)
     {
       throw new ArgumentException("要求の待ち件数と応答電文数の上限は 1 以上にしてください。");
+    }
+
+    if (MaxQueuedSends < 1)
+    {
+      throw new ArgumentException($"{nameof(MaxQueuedSends)} は 1 以上にしてください: {MaxQueuedSends}");
     }
 
     Timeouts.Validate(SendTimeout, nameof(SendTimeout));

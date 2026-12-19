@@ -56,7 +56,7 @@ internal sealed record PollStatus(
 
 /// <summary>接続 1 回分の状態。件数は、この接続の監視を始めてから数える。</summary>
 internal sealed record SessionStatus(
-    long Id, string? TerminalId, string Remote, DateTimeOffset ConnectedAt, long Sent, long Received, DateTimeOffset? LastActivity, PendingStatus? Pending = null);
+    long Id, string? TerminalId, string Remote, DateTimeOffset ConnectedAt, long Sent, long Received, DateTimeOffset? LastActivity, PendingStatus? Pending = null, int QueuedSends = 0);
 
 /// <summary>監視する接続先。出来事を記録し、今の状態を返す。</summary>
 internal abstract class Target(string id, History history, bool recordMessages, bool suppress) : IDisposable
@@ -317,7 +317,7 @@ internal sealed class ServerTarget : Target
     lock (traffic)
     {
       return new SessionStatus(session.Id, TerminalIdOf(session), session.RemoteEndPoint.ToString(),
-          session.ConnectedAt, traffic.Sent, traffic.Received, traffic.LastActivity, PendingOf(session.Pending, _framing));
+          session.ConnectedAt, traffic.Sent, traffic.Received, traffic.LastActivity, PendingOf(session.Pending, _framing), session.QueuedSends);
     }
   }
 

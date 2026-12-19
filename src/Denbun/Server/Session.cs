@@ -22,6 +22,7 @@ public sealed partial class Session
   private readonly CancellationTokenSource _handlerClosing = new();
   private readonly LogLevel _messageLevel;
   private int _closed;
+  private int _queuedSends;
   private int _receiving = 1;
   private string? _incompleteData;
   private string? _disconnectReason;
@@ -48,6 +49,9 @@ public sealed partial class Session
 
   /// <summary>受信中でまだ切り出せていない電文。なければ null。</summary>
   public PendingFrame? Pending => IsReceiving ? Decoder.Pending : null;
+
+  /// <summary>書き込みを待っている片道送信の件数。返信と要求を除く。</summary>
+  public int QueuedSends => Volatile.Read(ref _queuedSends);
 
   /// <summary>相手のアドレス。</summary>
   public IPEndPoint RemoteEndPoint => _wire.RemoteEndPoint;
@@ -112,9 +116,40 @@ public sealed partial class Session
     }
   }
 
+  private async Task AcquireWriterAsync(bool isReply, CancellationToken token)
+  {
+    // 返信は受信処理で直列化され、要求は別の待ち行列に上限がある。
+    if (isReply)
+    {
+      await _sending.WaitAsync(token).ConfigureAwait(false);
+      return;
+    }
+
+    if (_sending.Wait(0, token))
+    {
+      return;
+    }
+
+    var waiting = Interlocked.Increment(ref _queuedSends);
+    try
+    {
+      if (waiting > _options.MaxQueuedSends)
+      {
+        throw new DenbunException(DenbunFailure.QueueFull, DeliveryState.NotSent,
+            $"片道送信の待ち件数が上限の {_options.MaxQueuedSends} 件に達しています。");
+      }
+
+      await _sending.WaitAsync(token).ConfigureAwait(false);
+    }
+    finally
+    {
+      Interlocked.Decrement(ref _queuedSends);
+    }
+  }
+
   private async Task WriteAsync(byte[] data, string text, CancellationToken cancellationToken, bool isRaw, bool isReply, long? correlationId)
   {
-    await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+    await AcquireWriterAsync(isReply, cancellationToken).ConfigureAwait(false);
     try
     {
       if (!IsConnected)

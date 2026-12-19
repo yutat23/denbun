@@ -530,6 +530,7 @@ foreach (var failure in result.Failures)
 - In the terminal’s `InitializeAsync`, call `session.CompleteHandshake()` after verifying `READY`. The server can then send requests and notifications as soon as `SessionConnected` fires.
 - Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction. A response timeout closes the connection. Queued requests never carry over to another connection.
 - `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
+- `ServerOptions.MaxQueuedSends` limits one-way sends waiting per session (default 1,000). Overflow returns `QueueFull` / `NotSent` for the affected session. Broadcasts list it in `result.Failures`. Read `session.QueuedSends` for the current depth.
 
 #### Terminals, control server and video switcher
 

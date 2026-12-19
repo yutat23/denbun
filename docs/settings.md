@@ -45,6 +45,7 @@ Replace the host and port in this `appsettings.json` example with those of your 
     "Framing": { "Encoding": "ASCII", "Send": "\r" },
     "TcpKeepAlive": false,
     "SuppressMessageContent": true,
+    "MaxQueuedSends": 50,
     "MaxConnections": 10
   },
   "WebUI": { "Port": 8080, "RecordMessages": false }
@@ -134,6 +135,7 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 | `MaxConnections` | `null` | Concurrent connections including registrations. Omit for unlimited, otherwise at least 1. Excess new sessions are closed. |
 | `ReceiveIdleTimeout` | `null` | Close an idle session. Disabled by default. Paused reads due to handler backlog do not count. |
 | `TcpKeepAlive` | `true` | TCP probes on accepted connections. |
+| `MaxQueuedSends` | `1000` | One-way sends waiting per connection, at least 1. Text, raw and broadcast sends share this limit. Overflow returns `QueueFull` / `NotSent` for that connection only (in `Failures` for broadcasts). Excludes the active write and replies. Requests use `MaxQueuedOperations`. |
 | `SendTimeout` | `00:00:10` | Write deadline for replies and notifications. Timeout closes the session. |
 | `QueueTimeout` | `00:00:10` | Queue deadline for a server-initiated request. |
 | `ResponseTimeout` | `00:00:05` | Deadline from the start of a server request to its complete response. |

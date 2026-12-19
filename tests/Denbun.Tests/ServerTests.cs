@@ -26,6 +26,51 @@ public class ServerTests
   }
 
   [Fact]
+  public async Task 遅い端末の送信待ちだけを制限しキャンセル後は空いた枠を使う()
+  {
+    Assert.Throws<ArgumentException>(() => CreateServer(o => o.MaxQueuedSends = 0));
+    await using var server = CreateServer(o => o.MaxQueuedSends = 1);
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text("OK")));
+    await server.StartAsync();
+    using var slow = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "最初の端末");
+    var session = Assert.Single(server.Sessions);
+    using var fast = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 2, "次の端末");
+    Task queued;
+    // OS の送信バッファの大きさに依存せず、書き込み中を再現する。
+    await session.Writer.WaitAsync();
+    try
+    {
+      using var cancel = new CancellationTokenSource();
+      var pending = session.SendAsync("CANCEL", cancel.Token);
+      Assert.Equal(1, session.QueuedSends);
+      var failure = await Create.FailureAsync(session.SendRawAsync([65]));
+      Assert.Equal((DenbunFailure.QueueFull, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+      var result = await server.BroadcastAsync("ALL").WaitAsync(Wait.Limit);
+      Assert.Equal(1, result.Succeeded);
+      var rejected = Assert.Single(result.Failures);
+      Assert.Equal(session.Id, rejected.SessionId);
+      Assert.Equal(DenbunFailure.QueueFull, Assert.IsType<DenbunException>(rejected.Error).Reason);
+      Assert.Equal("ALL", await fast.ReadAsync("#"));
+      cancel.Cancel();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+      Assert.Equal(0, session.QueuedSends);
+      queued = session.SendAsync("NEXT");
+      await slow.WriteAsync("Q\r");
+    }
+    finally
+    {
+      session.Writer.Release();
+    }
+
+    await queued.WaitAsync(Wait.Limit);
+    Assert.Equal("NEXT", await slow.ReadAsync("#"));
+    Assert.Equal("OK", await slow.ReadAsync("#"));
+    Assert.Equal(0, session.QueuedSends);
+  }
+
+  [Fact]
   public async Task 送信を記録した後のキャンセルでは_記録どおり最後まで送る()
   {
     await using var server = CreateServer();

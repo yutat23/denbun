@@ -595,7 +595,7 @@ function renderTerminals(target, items) {
   const signature = JSON.stringify([formatDay(now()), selectedPeer, peers.map((p) => p.latest)]);
   setChildren(ui.peerRows, signature, () => peers.map(({ key, latest: s }) => {
     const online = !s.disconnectedAt;
-    const state = online ? '接続中' : '切断済み';
+    const state = !online ? '切断済み' : s.queuedSends ? '送信待ち ' + s.queuedSends + ' 件' : '接続中';
     const since = formatSince(new Date(s.disconnectedAt ?? s.connectedAt));
     const last = s.lastActivity ? formatSince(new Date(s.lastActivity)) : '—';
     return h('button', {
@@ -603,7 +603,7 @@ function renderTerminals(target, items) {
       onclick: () => choosePeer(key === selectedPeer ? '' : key),
     },
     h('strong', { title: peerLabel(key) }, peerLabel(key)),
-    h('span', { class: `peer-state ${online ? 'online' : ''}` }, h('i', { class: `lamp ${online ? 'connected' : ''}` }), state),
+    h('span', { title: state, class: `peer-state ${online ? 'online' : ''}` }, h('i', { class: `lamp ${online ? 'connected' : ''}` }), state),
     h('span', { class: 'peer-remote', title: s.remote }, `#${s.id}  ${s.remote}`),
     h('span', { class: 'peer-since' }, h('span', { class: 'narrow-label' }, online ? '接続 ' : '切断 '), since),
     h('span', { class: 'peer-last' }, h('span', { class: 'narrow-label' }, '最終通信 '), last),

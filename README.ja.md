@@ -530,6 +530,7 @@ foreach (var failure in result.Failures)
 - 端末では `InitializeAsync` で `READY` を確認したら `session.CompleteHandshake()` を呼びます。これでサーバーは `SessionConnected` の時点から照会や通知を送れます。
 - サーバーの `Classify` を省くと全電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知が `Handle` に届き、応答は待っている要求に直接届きます。各接続で同時に応答を待てるのは各方向 1 件ずつです。応答の期限切れで切断し、未送信の要求も新しい接続に引き継ぎません。
 - `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。
+- `ServerOptions.MaxQueuedSends` は端末ごとの片道送信待ちの上限です（既定 1,000 件）。超過した端末への送信は `QueueFull` / `NotSent` になり、一斉送信ではその端末が `result.Failures` に入ります。現在の待ち件数は `session.QueuedSends` で確認できます。
 
 #### 3階層で切替器を操作する
 

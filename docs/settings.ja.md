@@ -45,6 +45,7 @@
     "Framing": { "Encoding": "ASCII", "Send": "\r" },
     "TcpKeepAlive": false,
     "SuppressMessageContent": true,
+    "MaxQueuedSends": 50,
     "MaxConnections": 10
   },
   "WebUI": { "Port": 8080, "RecordMessages": false }
@@ -134,6 +135,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `MaxConnections` | `null` | 同時接続数。省略で無制限。1 以上を指定。登録中も数え、超えた新規接続を閉じる。 |
 | `ReceiveIdleTimeout` | `null` | 無受信で切断。省略で無効。処理待ちで受信を止めている時間を除く。 |
 | `TcpKeepAlive` | `true` | 受け付けた接続に適用する TCP の生存確認。 |
+| `MaxQueuedSends` | `1000` | 1 接続で書き込みを待てる片道送信の上限（1 以上）。個別・一斉送信、文字列・バイト列で共有。超過はその接続だけ `QueueFull` / `NotSent`。一斉送信では `Failures` に入る。書き込み中の 1 件と返信は除き、応答を待つ要求には `MaxQueuedOperations` が適用される。 |
 | `SendTimeout` | `00:00:10` | 返信・通知などの書き込み期限。超えるとその接続を閉じる。 |
 | `QueueTimeout` | `00:00:10` | サーバーからの要求が送信の順番を待てる時間。 |
 | `ResponseTimeout` | `00:00:05` | サーバーからの要求を送信し始めてから応答がそろうまで。 |
