@@ -23,6 +23,13 @@ public class RepeatedFaultTests
     Scene.Rejected(60, FaultKind.RejectBeforeExecute),
     Scene.Normal(70),
     Scene.Failed(80, FaultKind.DisconnectAfterExecute, DenbunFailure.ConnectionLost, executed: 1) with { Queued = 90 },
+    Scene.Failed(100, FaultKind.DisconnectBeforeExecute, DenbunFailure.ConnectionLost, executed: 0),
+    Scene.Failed(110, FaultKind.PartialThenDisconnect, DenbunFailure.ConnectionLost, executed: 1),
+    Scene.Failed(120, FaultKind.WrongKind, DenbunFailure.ProtocolViolation, executed: 1),
+    Scene.Failed(130, FaultKind.WrongNumberRejection, DenbunFailure.ProtocolViolation, executed: 0),
+    Scene.Succeeded(140, FaultKind.Delay, TimeSpan.FromMilliseconds(100)),
+    Scene.Succeeded(150, FaultKind.SplitTerminator, TimeSpan.FromMilliseconds(50)),
+    Scene.Failed(160, FaultKind.Unterminated, DenbunFailure.ProtocolViolation, executed: 1),
   ];
 
   [Theory]
@@ -90,6 +97,7 @@ internal enum NextLink
 /// 場面の後には必ず照会し、今の値を確かめる。場面どうしは独立していて、順序を入れ替えられる。
 /// </summary>
 /// <param name="Queued">指定すると、故障を起こす前に、この値を設定する操作を後ろに並べる。切断の故障と組み合わせる。</param>
+/// <param name="Delay">故障の待ち時間(<see cref="Fault.Delay"/>)。</param>
 internal sealed record Scene(
     string Name,
     int Value,
@@ -99,7 +107,8 @@ internal sealed record Scene(
     DeliveryState? Delivery,
     int Executed,
     NextLink Next,
-    int? Queued = null)
+    int? Queued = null,
+    TimeSpan Delay = default)
 {
   public static Scene Normal(int value)
       => new("正常", value, null, OutcomeKind.Succeeded, null, null, 1, NextLink.Same);
@@ -107,6 +116,10 @@ internal sealed record Scene(
   /// <summary>送った後に失敗する故障。結果は分からず、denbun は接続を替える。</summary>
   public static Scene Failed(int value, FaultKind fault, DenbunFailure reason, int executed)
       => new(fault.ToString(), value, fault, OutcomeKind.Failed, reason, DeliveryState.PossiblySent, executed, NextLink.New);
+
+  /// <summary>期限内に正しい応答が届く故障(遅れ、分かれた書き込みなど)。成功し、接続は替えない。</summary>
+  public static Scene Succeeded(int value, FaultKind fault, TimeSpan delay)
+      => new(fault.ToString(), value, fault, OutcomeKind.Succeeded, null, null, 1, NextLink.Same, Delay: delay);
 
   /// <summary>機器が拒否する故障。接続は替えない。</summary>
   public static Scene Rejected(int value, FaultKind fault)
@@ -164,7 +177,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
     var hold = scene.Queued is null ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     if (scene.Fault is { } kind)
     {
-      session.Device.Inject(number, new Fault(kind, Hold: hold?.Task));
+      session.Device.Inject(number, new Fault(kind, scene.Delay, hold?.Task));
     }
 
     var first = session.SetAsync(scene.Value, number, shape: scene.Reason == DenbunFailure.ResponseTimeout ? r => r.WithResponseTimeout(Short) : null);
@@ -210,7 +223,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
     // 回数と故障の跡は、古い接続が閉じた後に確かめる
     if (scene.Fault is { } fault)
     {
-      AssertFaultOccurred(fault, number);
+      AssertFaultOccurred(fault, scene, number);
     }
 
     AssertCarried(number, $"SET {number} {scene.Value}", scene.Executed == 1 ? $"SET {scene.Value}" : null);
@@ -231,7 +244,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
   }
 
   /// <summary>1. 指定した故障を取り出しただけでなく、その故障の処理を実際に行った。同じ結果になる別の故障と取り違えないため。</summary>
-  private void AssertFaultOccurred(FaultKind kind, int number)
+  private void AssertFaultOccurred(FaultKind kind, Scene scene, int number)
   {
     session.AssertFaulted(number, kind);
     switch (kind)
@@ -244,8 +257,33 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
         session.AssertDropped(number);
         session.AssertNotAnswered(number);
         break;
+      case FaultKind.DisconnectBeforeExecute:
+        session.AssertDropped(number);
+        session.AssertNotAnswered(number);
+        break;
+      case FaultKind.PartialThenDisconnect:
+        // 電文の最後の 1 バイトの手前まで書いて切った
+        session.AssertDropped(number);
+        Assert.Equal([Written($"OK {number}")[..^1]], Writings(number));
+        break;
       case FaultKind.WrongNumber:
         Assert.Equal([Written($"OK {number + 100}")], Writings(number));
+        break;
+      case FaultKind.WrongKind:
+        Assert.Equal([Written($"VAL {number} {scene.Value}")], Writings(number));
+        break;
+      case FaultKind.WrongNumberRejection:
+        Assert.Equal([Written($"NG {number + 100}")], Writings(number));
+        break;
+      case FaultKind.Delay:
+        session.AssertDelayed(number, scene.Delay);
+        Assert.Equal([Written($"OK {number}")], Writings(number));
+        break;
+      case FaultKind.SplitTerminator:
+        Assert.Equal(["OK " + number, "\r"], Writings(number));
+        break;
+      case FaultKind.Unterminated:
+        Assert.Equal([new string('X', 100)], Writings(number));
         break;
       case FaultKind.RejectBeforeExecute:
         Assert.Single(session.Device.Of(DeviceEventKind.Rejected, number));
