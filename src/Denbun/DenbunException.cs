@@ -6,7 +6,7 @@ public enum DenbunFailure
   /// <summary>開始していない、または停止した。</summary>
   Stopped,
 
-  /// <summary>期限内に接続できなかった。</summary>
+  /// <summary>期限内に接続できなかったか、<see cref="ClientOptions.FailIfNotConnected"/> により未接続時の送信を断った。</summary>
   NotConnected,
 
   /// <summary>接続していたが、期限内に送信を始められなかった。先に並んだ操作、送信の間隔、機器の要求への返信などを待っていた。</summary>
@@ -15,13 +15,13 @@ public enum DenbunFailure
   /// <summary>待っている操作が多すぎる。</summary>
   QueueFull,
 
-  /// <summary>期限内に応答がそろわなかった。接続は作り直される。</summary>
+  /// <summary>期限内に応答がそろわなかった。接続を閉じる。</summary>
   ResponseTimeout,
 
   /// <summary>送信を待っている間、または操作の途中で接続が切れた。送信を待っている間の切断でこの失敗になるのは、<see cref="ClientOptions.FailPendingOnDisconnect"/> が true の場合。</summary>
   ConnectionLost,
 
-  /// <summary>受信データを正しく解釈できなかった。接続は作り直される。</summary>
+  /// <summary>受信データを正しく解釈できなかった。接続を閉じる。</summary>
   ProtocolViolation,
 }
 

@@ -1,0 +1,182 @@
+# denbun settings reference
+
+[日本語](settings.ja.md) · [Usage](../README.md) · [Client](#clientoptions) · [Server](#serveroptions) · [TCP KeepAlive](#tcpkeepaliveoptions) · [Monitoring page](#webuioptions)
+
+## Common tasks
+
+| Goal | Set |
+|---|---|
+| Try connecting once and stop on failure or disconnection | `AutoReconnect = false` |
+| Retry up to three times, five seconds apart | `ReconnectStrategy = ReconnectStrategy.Fixed`, `ReconnectInitialDelay = TimeSpan.FromSeconds(5)`, `MaxReconnectAttempts = 3` |
+| Reject new commands while offline | `FailIfNotConnected = true` |
+| Also discard commands queued before a disconnect | Add `FailPendingOnDisconnect = true` |
+| Wait one interval before polling after each connection | `PollOnConnect = false` |
+| Disable TCP probes | `"TcpKeepAlive": false` in JSON, `TcpKeepAlive = null` in C# |
+
+Defaults apply when you omit a setting. `null` in the tables describes an unset C# property. Omit that key in JSON. Write durations as `"hh:mm:ss"`, for example `"00:00:00.500"` for 500 milliseconds. Ordinary timeouts and intervals accept 1 to 2,147,483,647 milliseconds. `SendInterval` also accepts zero. TCP probe settings use whole seconds.
+
+## Example
+
+Replace the host and port in this `appsettings.json` example with those of your switcher.
+
+```json
+{
+  "Denbun": {
+    "Clients": {
+      "Switcher": {
+        "Host": "192.0.2.10",
+        "Port": 5000,
+        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "AutoReconnect": true,
+        "MaxReconnectAttempts": 3,
+        "ReconnectStrategy": "Fixed",
+        "ReconnectInitialDelay": "00:00:05",
+        "FailIfNotConnected": true,
+        "FailPendingOnDisconnect": true,
+        "PollOnConnect": false,
+        "TcpKeepAlive": { "Time": "00:01:00", "Interval": "00:00:10", "RetryCount": 4 }
+      }
+    }
+  },
+  "TerminalServer": {
+    "Address": "127.0.0.1",
+    "Port": 15201,
+    "Framing": { "Encoding": "ASCII", "Send": "\r" },
+    "TcpKeepAlive": false,
+    "MaxConnections": 10
+  },
+  "WebUI": { "Port": 8080, "RecordMessages": false }
+}
+```
+
+Register the client, server and monitoring page with the Generic Host builder.
+
+```csharp
+builder.Services.AddDenbun(d => d.AddFromConfiguration(builder.Configuration.GetSection("Denbun")));
+builder.Services.AddSingleton(_ => new DenbunServer(
+    ServerOptions.FromConfiguration(builder.Configuration.GetSection("TerminalServer"))));
+builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
+```
+
+`AddFromConfiguration` uses each key under `Clients` as the name. A `Name` inside a client section is an error. To load just one client, use `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:Switcher"))`. The application registers a handler and starts and stops the server. See `ServerLifetime` in the [three-tier sample](../samples/Denbun.Sample.Terminals/Program.cs).
+
+Unknown option names and unreadable values fail at load time. Required fields and ranges are checked at construction. To apply file changes, reload the options and create a new instance. `client.GetOptions()` and `server.GetOptions()` return copies of the settings captured at construction.
+
+## ClientOptions
+
+| Setting | Default | Behavior and constraints |
+|---|---|---|
+| `Name` | `null` | Log and display name. Defaults to host and port, or the section name when read from configuration. |
+| `Host` | `""` | Required hostname or IP address. |
+| `Port` | `0` | Required destination port, 1 to 65535. |
+| `Framing` | `null` | Required at construction. See framing below. |
+| `ConnectTimeout` | `00:00:05` | Deadline per connection attempt, including DNS. |
+| `InitializeAsync` | `null` | Code only. Log in or initialize each connection before regular requests and polls. |
+| `InitializationTimeout` | `00:00:10` | Deadline for the entire initialization. |
+| `AutoReconnect` | `true` | Retry after a connection or initialization failure or a disconnect. |
+| `MaxReconnectAttempts` | `null` | Retries after the first attempt. Omit for unlimited retries, use 0 for none. |
+| `ReconnectStrategy` | `ExponentialBackoff` | Increases the delay on repeated failures. Choose `Fixed` for a constant delay. |
+| `ReconnectInitialDelay` | `00:00:01` | Initial delay. Used for every retry in fixed mode. |
+| `ReconnectMaxDelay` | `00:00:30` | Backoff limit, at least the initial delay. Unused in fixed mode. |
+| `FailIfNotConnected` | `false` | Immediately fail new sends and requests while disconnected or initializing. |
+| `FailPendingOnDisconnect` | `false` | Fail ordinary operations already waiting to send when an established connection drops. |
+| `PollOnConnect` | `true` | Poll immediately on connection, reconnection or registration while connected. |
+| `ReceiveIdleTimeout` | `null` | Close after this long without receiving data. Disabled when omitted. |
+| `TcpKeepAlive` | `true` | TCP probes, detailed below. C# creates an options object by default. |
+| `QueueTimeout` | `00:00:10` | From admission to start of sending, including connection waits. Reconnecting never extends it. |
+| `ResponseTimeout` | `00:00:05` | From start of sending to complete response, or write deadline for one-way sends. |
+| `SendInterval` | `00:00:00` | Minimum gap from the later of the last write completion and the response. Zero disables it. |
+| `MaxQueuedOperations` | `1000` | Maximum ordinary operations waiting to send, at least 1. Polls use a separate queue. |
+| `MaxResponseFrames` | `1000` | Maximum response frames per request, at least 1. |
+| `Classify` | `null` | Code only. Identify responses, notifications, requests and ignored frames. Otherwise all frames arriving while awaiting a response count toward it. |
+| `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
+
+### Reconnection and stopping
+
+- `Start()` begins connecting and returns immediately. With DI, `DenbunBuilder.StartWithHost` defaults to `true`. Set it to `false` in code to call `Start()` yourself. In both cases the host stops the clients on shutdown.
+- The default delay after consecutive failures is 1, 2, 4, 8, 16, then 30 seconds. A stable connection can reconnect immediately after a disconnect. Pending operations shorten a backoff to the initial delay, except after initialization failures. See the [detailed rules in Japanese](design.md#失敗時の契約).
+- `Fixed` always waits `ReconnectInitialDelay` between attempts, even after a stable connection or when operations are queued. Both strategies try the first connection immediately.
+- The example allows three retries after the first attempt, up to four attempts in total. Each attempt takes additional time. Initialization failure counts as an unsuccessful attempt. Successful initialization resets the retry count, so the next disconnect allows three retries again. `AutoReconnect = false` takes precedence over the limit.
+- When retries are disabled or exhausted, the client enters `Stopped`. Pending `WaitForConnectionAsync` calls and remaining queued operations fail with `Stopped` / `NotSent`. Check `GetSnapshot().LastError` and call `Start()` again on the same client when ready. Registered polls resume. Sending while stopped does not start the client.
+
+### When does a request enter the queue?
+
+| When | Default | With the option enabled |
+|---|---|---|
+| Submitting during initial connection, initialization or reconnection | Wait up to `QueueTimeout` | `FailIfNotConnected = true` immediately returns `NotConnected` / `NotSent` |
+| Accepted while connected and still queued at disconnect | Wait for the next connection within the remaining deadline | `FailPendingOnDisconnect = true` returns `ConnectionLost` / `NotSent` |
+| Response lost after sending started | No automatic resend because the command may have arrived | Both options leave this behavior unchanged |
+
+Reconnecting never replays a sent command. A response timeout always closes the connection to keep late replies away from subsequent requests. Query the device state before deciding whether to repeat an operation.
+
+### Per-request overrides and polling
+
+- In code, `Request.WithQueueTimeout` and `WithResponseTimeout` override the defaults for one request. `Until` defines when a response is complete, `Parse` interprets it and `PrecededBy` adds earlier messages. Only one request per direction on a connection can await a response at a time.
+- Register polls in code with an optional name, a request, an interval, a result handler and an optional error handler. Multiple registrations are supported. `PollOnConnect` controls the first run for all polls on a client. Each subsequent interval runs from the previous completion. Polls pause while offline and ordinary operations take priority.
+- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. A resumed poll runs immediately when connected. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
+
+## ServerOptions
+
+| Setting | Default | Behavior and constraints |
+|---|---|---|
+| `Name` | `null` | Display name. Defaults to address and port, or the configuration section name. |
+| `Address` | `0.0.0.0` | Listen address. Defaults to all IPv4 interfaces. |
+| `Port` | `0` | 0 selects a free port. Read `server.Port` after startup. |
+| `Framing` | `null` | Required framing at construction. |
+| `Classify` | `null` | Code only. Enables `Session.RequestAsync`. Otherwise all frames go to `Handle`. |
+| `RegisterAsync` | `null` | Code only. Register a terminal from its first frame. Refusal or duplicate ID closes the new session. |
+| `RegistrationTimeout` | `00:00:10` | Covers the first frame, registration and reply. |
+| `MaxConnections` | `null` | Concurrent connections including registrations. Omit for unlimited, otherwise at least 1. Excess new sessions are closed. |
+| `ReceiveIdleTimeout` | `null` | Close an idle session. Disabled by default. Paused reads due to handler backlog do not count. |
+| `TcpKeepAlive` | `true` | TCP probes on accepted connections. |
+| `SendTimeout` | `00:00:10` | Write deadline for replies and notifications. Timeout closes the session. |
+| `QueueTimeout` | `00:00:10` | Queue deadline for a server-initiated request. |
+| `ResponseTimeout` | `00:00:05` | Deadline from the start of a server request to its complete response. |
+| `MaxQueuedOperations` | `1000` | Maximum queued requests per connection, at least 1. |
+| `MaxResponseFrames` | `1000` | Maximum response frames per server request, at least 1. |
+| `DisconnectGracePeriod` | `00:00:05` | With no `Classify`, time to finish handling received frames after the peer disconnects. |
+| `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
+
+Servers accept connections. Configure reconnection on the client. Unsent requests never carry over from a disconnected server session to a new one. Use code for terminal identity and authentication, `Handle`, and outcomes set with `Reply.WithOutcome`.
+
+## TcpKeepAliveOptions
+
+| Setting | Default | Behavior and constraints |
+|---|---|---|
+| `Time` | `00:00:30` | Idle time before the first probe. |
+| `Interval` | `00:00:05` | Delay between unanswered probes. |
+| `RetryCount` | `3` | Probe retry count, at least 1. |
+
+Both clients and servers use these defaults when `TcpKeepAlive` is omitted or `true`. Use an object to override individual settings. Times must be at least one second and fractional seconds are truncated. The OS default applies for any detail the OS cannot set.
+
+TCP KeepAlive lets the OS check an idle connection. Use `Poll` to check whether a device can answer requests. For a device that sends periodic notifications, consider `ReceiveIdleTimeout`. Receiving even one byte resets this timer. Sending does not reset it. Leave it disabled for devices that can legitimately remain silent.
+
+## Framing
+
+| Configuration key | Default | Meaning |
+|---|---|---|
+| `Encoding` | `UTF-8` | Character encoding. Pass it explicitly to `Framing.Delimited` in C#. |
+| `Send` | Required | Outgoing terminator, for example `"\r"`. |
+| `Receive` | Same as `Send` | Incoming terminators, a string or an array. |
+| `MaxFrameBytes` | `65536` | Maximum payload bytes excluding the terminator, at least 1. |
+
+For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults to ASCII and counts the entire frame including headers. Supply `Classify` and `InitializeAsync` in code as well.
+
+## WebUIOptions
+
+| Setting | Default | Behavior and constraints |
+|---|---|---|
+| `Enabled` | `true` | Enable a registered Web UI. False disables both listening and recording. |
+| `Title` | `null` | Title. Defaults to the application name. |
+| `Port` | `null` | Omit to use ASP.NET Core with `MapDenbunWebUI`. Zero selects a free dedicated port. |
+| `Address` | `127.0.0.1` | Listen address for a dedicated port. Local access only by default. |
+| `RecordMessages` | `true` | False hides payloads, terminal IDs, terminators and device rejection details. Session numbers, times and outcomes remain. |
+| `HistoryCapacity` | `1000` | In-memory entries per target, at least 1. A round trip uses multiple entries. |
+| `AllowSend` | `false` | Allow sending to devices from the browser. |
+| `SendToken` | `null` | Token for sending. Configure access to the page separately. |
+
+Select a target and click `適用中の設定` to view its settings and the monitoring page's recording options. This view is read-only. It shows the configured defaults for the connection. Individual request overrides and values negotiated with the OS are outside its scope. The poll list shows current intervals and results.
+
+![Settings for the switcher in the monitoring page](images/webui-settings.png)
+
+`RecordMessages` and the library's `LogMessages` setting are independent. Poll names remain visible, so keep secrets out of them. History is lost on exit. At most 60 successful polls per target are retained. [Remote access and sending restrictions in Japanese](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

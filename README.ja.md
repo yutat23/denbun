@@ -1,6 +1,6 @@
 # denbun
 
-[English](./README.md) | 日本語
+[English](./README.md) | 日本語 | [設定一覧・既定値と設定例](./docs/settings.ja.md)
 
 機器の制御やアプリ間の通信で、TCP 接続を保ちながら短い電文をやり取りするための .NET ライブラリです。
 
@@ -159,6 +159,8 @@ catch (DenbunException ex)
 }
 ```
 
+以下は既定の接続設定での動作です。
+
 | 起きたこと | 呼び出し側に届くもの | 接続 |
 |---|---|---|
 | 期限内に送信を始められなかった | `DenbunException`(`NotConnected` / `QueueTimeout`)。電文は送らない | 変わらない |
@@ -169,18 +171,28 @@ catch (DenbunException ex)
 | 応答を解釈できなかった | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
 - 電文を自動で送り直すことはありません。
-- 接続が切れたとき、まだ送信を始めていない要求は、既定では `QueueTimeout` まで次の接続を待って送ります。つなぎ直した後に古い指示で機器が動くと困る場合は、`ClientOptions.FailPendingOnDisconnect` を `true` にします。すると、切れた時点で送信を待っていた要求は、`ConnectionLost` / `NotSent` で失敗します。その場合でも、切れた後に受け付けた要求と、まだ一度もつながっていない間に受け付けた要求は、次の接続を待ちます。
+- 接続が切れたとき、まだ送信を始めていない要求は、既定では `QueueTimeout` まで次の接続を待って送ります。つなぎ直した後に古い指示で機器が動くと困る場合は、`ClientOptions.FailPendingOnDisconnect` を `true` にします。すると、切れた時点で送信を待っていた要求は、`ConnectionLost` / `NotSent` で失敗します。切断後や初回接続前に受け付ける新しい要求の扱いは、別に `FailIfNotConnected` で選びます。
 - 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
 - つなぎ直した後も期限切れや解釈できない応答が続く場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
-- 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。
+- 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合と、`FailIfNotConnected = true` で未接続のため直ちに断った場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。
 - 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
 - `DenbunException.Message` に受信内容は入りませんが、`InnerException` と `ToString()` には入っていることがあります。
 
-失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(要求は待ち期限まで接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
+既定では失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(要求は待ち期限まで接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
 
 期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は要求を受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
 `QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方が含まれます。
 要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変えられます。
+
+### 再接続の設定
+
+既定ではクライアントは接続を失うと自動で再接続します。設定は接続先ごとに選べます。
+
+- 1 回だけ接続を試すには `AutoReconnect = false` にします。初回の失敗や切断で停止します。
+- 初回に加えて最大 3 回試すには `MaxReconnectAttempts = 3` を指定します。初期化まで成功すると回数を数え直します。停止後は `Start()` で再開できます。
+- 失敗時の待ち時間を固定するには `ReconnectStrategy = ReconnectStrategy.Fixed` にし、`ReconnectInitialDelay` に間隔を指定します。既定は `ExponentialBackoff` です。
+
+[設定リファレンス](./docs/settings.ja.md)に、TCP KeepAlive の有効・無効、間隔、再試行回数、未接続時の動作を含む全設定項目と既定値をまとめています。
 
 ### 動かしてみる
 
@@ -247,9 +259,9 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 });
 ```
 
-接続した直後と、その後は一定間隔で照会します。通常の要求を先に通し、応答がなければ接続を作り直すので、死活監視を兼ねます。
+既定では接続した直後と、その後は一定間隔で照会します。通常の要求を先に通し、応答がなければ接続を作り直すので、死活監視を兼ねます。
 
-`Poll` はクライアントを開始する前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。呼んだ時点でつながっていれば、すぐに 1 回照会します。切れている間は照会せず、つながるたびに間隔を待たずに照会します。間隔は、前回の処理が終わってから数えます。起動時の操作(電源を入れるなど)を最初の照会より先に済ませたい場合は、その操作を終えてから `Poll` を呼びます。
+`Poll` はクライアントを開始する前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。切断中は照会しません。`ClientOptions.PollOnConnect` は既定で `true` です。`false` にすると、初回接続・再接続・接続中の登録時も、指定した間隔を待ってから照会します。間隔は、前回の処理が終わってから数えます。起動時の操作(電源を入れるなど)を最初の照会より先に済ませたい場合は、その操作を終えてから `Poll` を呼びます。
 
 省略可能な引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさないでください。画面の更新やデータベースの処理の失敗は、結果の処理の中で扱います。`onError` を省略すると、失敗は警告ログに残ります。
 
@@ -259,7 +271,7 @@ client.Poll(GetRouting, TimeSpan.FromSeconds(30),
     onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
 
-DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。DI で指定した `Poll` はクライアントの開始前に登録されるため、接続した直後に照会します。起動時の操作を先に済ませたい場合は、DI の登録時には `Poll` を呼ばず、ホストを起動して操作を終えてから、`IDenbunClientRegistry` で取り出したクライアントの `Poll` を呼びます。どちらの方法で登録しても、つなぎ直した後も照会を続けます。
+DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。DI で指定した `Poll` はクライアントの開始前に登録されるため、既定では接続した直後に照会します。起動時の操作を先に済ませたい場合は、DI の登録時には `Poll` を呼ばず、ホストを起動して操作を終えてから、`IDenbunClientRegistry` で取り出したクライアントの `Poll` を呼びます。どちらの方法で登録しても、つなぎ直した後も照会を続けます。
 
 #### 定期照会の一覧と個別操作
 
@@ -693,13 +705,15 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 }
 ```
 
-要求は自分で接続を待つので、送る前に確かめる必要はありません。つながっていなければすぐに失敗させたい場合にだけ `IsConnected` を見てください。
+接続状態の表示には `IsConnected` を使います。未接続時の新しい指示をその場で断る場合は `FailIfNotConnected = true` を指定してください。送信待ちに加える時点で判定します。
 
 ### 監視画面(Web UI)
 
 `Denbun.WebUI` は、接続の状態と電文のやり取りをブラウザで見るための別パッケージです。画面が不要なら、入れる必要はありません。
 
 ![監視画面](./docs/images/webui.png)
+
+接続先を選び「[適用中の設定](./docs/images/webui-settings.png)」を押すと、そのクライアントやサーバーで使っている設定を確認できます。
 
 ```bash
 dotnet add package Denbun.WebUI

@@ -1,0 +1,182 @@
+# denbun 設定リファレンス
+
+[English](settings.md) · [使い方](../README.ja.md) · [クライアント](#clientoptions) · [サーバー](#serveroptions) · [TCP KeepAlive](#tcpkeepaliveoptions) · [監視画面](#webuioptions)
+
+## 何を変えたいか
+
+| 目的 | 指定する値 |
+|---|---|
+| 接続を 1 回だけ試して失敗や切断で停止 | `AutoReconnect = false` |
+| 初回に加えて 5 秒間隔で最大 3 回再試行 | `ReconnectStrategy = ReconnectStrategy.Fixed`、`ReconnectInitialDelay = TimeSpan.FromSeconds(5)`、`MaxReconnectAttempts = 3` |
+| 未接続のときに受けた新しい指示を後から実行させない | `FailIfNotConnected = true` |
+| 切断前に受け付け、まだ送信していない指示も破棄 | さらに `FailPendingOnDisconnect = true` |
+| 接続直後に照会せず、最初の 1 回も登録間隔を待つ | `PollOnConnect = false` |
+| TCP の生存確認を無効化 | JSON で `"TcpKeepAlive": false`、C# で `TcpKeepAlive = null` |
+
+表の既定値は設定を省略した場合の値です。`null` は C# での未指定を表します。JSON では省略してください。時間は `"時:分:秒"` で、500 ミリ秒なら `"00:00:00.500"` と書きます。通常の期限と待ち時間は 1～2,147,483,647 ミリ秒。`SendInterval` は 0 も指定できます。TCP KeepAlive の時間は秒単位です。
+
+## 設定例
+
+次は `appsettings.json` の例です。切替器のホスト名とポートは実際の機器に合わせます。
+
+```json
+{
+  "Denbun": {
+    "Clients": {
+      "Switcher": {
+        "Host": "192.0.2.10",
+        "Port": 5000,
+        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "AutoReconnect": true,
+        "MaxReconnectAttempts": 3,
+        "ReconnectStrategy": "Fixed",
+        "ReconnectInitialDelay": "00:00:05",
+        "FailIfNotConnected": true,
+        "FailPendingOnDisconnect": true,
+        "PollOnConnect": false,
+        "TcpKeepAlive": { "Time": "00:01:00", "Interval": "00:00:10", "RetryCount": 4 }
+      }
+    }
+  },
+  "TerminalServer": {
+    "Address": "127.0.0.1",
+    "Port": 15201,
+    "Framing": { "Encoding": "ASCII", "Send": "\r" },
+    "TcpKeepAlive": false,
+    "MaxConnections": 10
+  },
+  "WebUI": { "Port": 8080, "RecordMessages": false }
+}
+```
+
+Generic Host の `builder` でクライアントとサーバー、監視画面を登録します。
+
+```csharp
+builder.Services.AddDenbun(d => d.AddFromConfiguration(builder.Configuration.GetSection("Denbun")));
+builder.Services.AddSingleton(_ => new DenbunServer(
+    ServerOptions.FromConfiguration(builder.Configuration.GetSection("TerminalServer"))));
+builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
+```
+
+`AddFromConfiguration` は `Clients` のキーを名前として使います。各クライアントの中に `Name` を書くとエラーです。単独で読み込む場合は `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:Switcher"))` を使います。サーバーの `Handle` の登録と開始・停止はアプリで行います。[3 階層サンプル](../samples/Denbun.Sample.Terminals/Program.cs)の `ServerLifetime` が一例です。
+
+不明な設定名や読めない値は読み込み時に、必須項目の不足や範囲外の値はインスタンス作成時に検出します。ファイルを編集しても起動中の接続には反映されません。設定を読み直して作成し直します。`client.GetOptions()` と `server.GetOptions()` は作成時に確定した設定の写しを返します。
+
+## ClientOptions
+
+| 項目 | 既定値 | 動作と条件 |
+|---|---|---|
+| `Name` | `null` | ログと画面の名前。省略時はホスト名とポート。設定から読み込む場合はセクション名。 |
+| `Host` | `""` | 接続先のホスト名か IP アドレス。必須。 |
+| `Port` | `0` | 接続先ポート。1～65535 を指定。 |
+| `Framing` | `null` | 電文の形式。作成時に必須。下の電文設定を参照。 |
+| `ConnectTimeout` | `00:00:05` | 名前解決を含む接続 1 回の期限。 |
+| `InitializeAsync` | `null` | コードのみ。接続のたびにログインなどを実行。成功するまで通常の要求と Poll を送らない。 |
+| `InitializationTimeout` | `00:00:10` | 接続後の初期化全体の期限。 |
+| `AutoReconnect` | `true` | 接続失敗、初期化失敗、切断後に自動で再試行する。 |
+| `MaxReconnectAttempts` | `null` | 初回を除く再試行回数。省略で無制限、0 で再試行なし。 |
+| `ReconnectStrategy` | `ExponentialBackoff` | 待ち時間を延ばす方式。一定にするには `Fixed`。 |
+| `ReconnectInitialDelay` | `00:00:01` | 最初の待ち時間。固定間隔では毎回この時間。 |
+| `ReconnectMaxDelay` | `00:00:30` | 指数バックオフの上限。初期間隔以上にする。固定間隔では使わない。 |
+| `FailIfNotConnected` | `false` | 接続待ちや初期化中の新規送信・要求を即時失敗にする。 |
+| `FailPendingOnDisconnect` | `false` | 確立した接続が切れたとき、既に送信待ちの通常操作を失敗させる。 |
+| `PollOnConnect` | `true` | 接続・再接続・接続中の登録直後に初回の Poll を実行する。 |
+| `ReceiveIdleTimeout` | `null` | 無受信で接続を閉じるまでの時間。省略で無効。 |
+| `TcpKeepAlive` | `true` | TCP の生存確認。詳細は下の表。C# では既定で設定オブジェクトを生成する。 |
+| `QueueTimeout` | `00:00:10` | 通常操作の受付から送信開始まで。接続待ちを含み、再接続でも延長しない。 |
+| `ResponseTimeout` | `00:00:05` | 送信開始から応答がそろうまで。片道送信では書き込み期限。 |
+| `SendInterval` | `00:00:00` | 前回の書き込み完了と応答受信の遅い方から次の書き込みまで。0 は間隔なし。 |
+| `MaxQueuedOperations` | `1000` | 送信待ちの通常操作数。1 以上。Poll は別の列。 |
+| `MaxResponseFrames` | `1000` | 1 要求に対する応答の最大電文数。1 以上。 |
+| `Classify` | `null` | コードのみ。応答・通知・要求・無視を分類。省略すると応答待ち中の受信は応答扱い。 |
+| `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
+
+### 再接続と停止
+
+- `Start()` は初回接続を開始してすぐ戻ります。DI の `DenbunBuilder.StartWithHost` は既定で `true`。コードで `false` にすると、クライアントはアプリが `Start()` を呼ぶまで接続しません。どちらもホストの停止時には止まります。
+- 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切れた場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
+- `Fixed` では、安定後の切断でも、操作が待っていても、毎回 `ReconnectInitialDelay` を待ちます。最初の 1 回はどちらの方式でもすぐに試します。
+- 上の例では初回の失敗後、最大 3 回、合計最大 4 回接続を試します。接続の試行時間もかかります。初期化に失敗した場合も 1 回に数えます。初期化まで成功したら上限のカウントをリセットし、次の切断後には最大 3 回試します。`AutoReconnect = false` は回数の指定より優先します。
+- 再試行しない場合や上限に達した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。
+
+### 指示をいつ受け付けるか
+
+| タイミング | 既定 | 変更した場合 |
+|---|---|---|
+| 初回の接続待ち、初期化中、再接続待ちに新しい要求が来た | `QueueTimeout` まで待つ | `FailIfNotConnected = true` なら直ちに `NotConnected` / `NotSent` |
+| 接続中に受け付け、送信の順番を待っている間に切れた | 残りの待ち時間で次の接続を待つ | `FailPendingOnDisconnect = true` なら `ConnectionLost` / `NotSent` |
+| 送信を開始した後に応答が途絶えた | 届いた可能性があるので自動再送しない | どちらの設定でも変わらない |
+
+再接続は同じ要求を再送しません。応答期限を過ぎた接続は、遅い応答の取り違えを防ぐために必ず閉じます。アプリから機器の状態を照会してから再操作を判断してください。
+
+### 要求ごとの上書きと Poll
+
+- コードで `Request.WithQueueTimeout` と `WithResponseTimeout` を指定すると、その要求だけ接続先の期限に優先します。`Until` は応答の終了条件、`Parse` は応答の解釈、`PrecededBy` は直前に送る電文を指定します。同じ接続・同じ方向で応答を待つ要求は 1 件ずつです。
+- Poll はコードで名前、要求、間隔、結果処理、任意の失敗処理を登録します。複数登録できます。初回の動作は接続先単位の `PollOnConnect` で選び、以後は前回の処理完了から各間隔を数えます。切断中は実行しません。通常の操作が優先されます。
+- Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。再開時は接続中ならすぐ照会します。登録の戻り値を `Dispose` すると解除します。[コード例](../README.ja.md#定期照会の一覧と個別操作)
+
+## ServerOptions
+
+| 項目 | 既定値 | 動作と条件 |
+|---|---|---|
+| `Name` | `null` | ログと画面の名前。省略時はアドレスとポート。設定から読み込む場合はセクション名。 |
+| `Address` | `0.0.0.0` | 待ち受け IP アドレス。既定では全 IPv4 インターフェイス。 |
+| `Port` | `0` | 0 で空きポートを選ぶ。開始後に `server.Port` で確認。 |
+| `Framing` | `null` | 電文の形式。作成時に必須。 |
+| `Classify` | `null` | コードのみ。指定すると `Session.RequestAsync` が使える。省略時は全電文が `Handle` に届く。 |
+| `RegisterAsync` | `null` | コードのみ。最初の電文で端末を登録する。拒否・同一 ID の重複は新しい接続を閉じる。 |
+| `RegistrationTimeout` | `00:00:10` | 最初の電文待ち、登録処理、返信を含む期限。 |
+| `MaxConnections` | `null` | 同時接続数。省略で無制限。1 以上を指定。登録中も数え、超えた新規接続を閉じる。 |
+| `ReceiveIdleTimeout` | `null` | 無受信で切断。省略で無効。処理待ちで受信を止めている時間を除く。 |
+| `TcpKeepAlive` | `true` | 受け付けた接続に適用する TCP の生存確認。 |
+| `SendTimeout` | `00:00:10` | 返信・通知などの書き込み期限。超えるとその接続を閉じる。 |
+| `QueueTimeout` | `00:00:10` | サーバーからの要求が送信の順番を待てる時間。 |
+| `ResponseTimeout` | `00:00:05` | サーバーからの要求を送信し始めてから応答がそろうまで。 |
+| `MaxQueuedOperations` | `1000` | 接続ごとに送信待ちにできる要求数。1 以上。 |
+| `MaxResponseFrames` | `1000` | サーバーからの 1 要求に対する応答電文数の上限。1 以上。 |
+| `DisconnectGracePeriod` | `00:00:05` | `Classify` 省略時、相手が切断した後に受信済みの電文を処理できる時間。 |
+| `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
+
+サーバーは接続を受け付けます。再接続はクライアント側で指定します。切断したセッションの未送信要求は新しい接続に引き継ぎません。端末の登録と認証の判定、`Handle`、`Reply.WithOutcome` による操作結果の指定はコードで行います。
+
+## TcpKeepAliveOptions
+
+| 項目 | 既定値 | 動作と条件 |
+|---|---|---|
+| `Time` | `00:00:30` | 無通信になってから最初の確認まで。 |
+| `Interval` | `00:00:05` | 確認に応答がない場合の再確認間隔。 |
+| `RetryCount` | `3` | 再確認の回数。1 以上。 |
+
+クライアントとサーバーの両方で、`TcpKeepAlive` を省略するか `true` にすると上の値を使います。オブジェクト形式では指定した項目だけ上書きできます。時間は 1 秒以上で、秒未満を切り捨てます。詳細設定を OS が受け付けなければ、その項目には OS の既定値を使います。
+
+TCP KeepAlive は無通信時に OS が接続を確認します。機器が要求に応答できるかを調べるには `Poll` を使います。機器から定期的に通知が届くなら `ReceiveIdleTimeout` も使えます。1 バイトでも受信すると無受信時間を数え直し、こちらから送信しただけでは延びません。無通信でも正常な機器では無効のままにします。
+
+## Framing
+
+| 設定ファイルの項目 | 既定値 | 内容 |
+|---|---|---|
+| `Encoding` | `UTF-8` | 文字コード。C# の `Framing.Delimited` では明示する。 |
+| `Send` | 必須 | 送信終端。例は `"\r"`。 |
+| `Receive` | `Send` と同じ | 受信終端。文字列 1 個または配列。 |
+| `MaxFrameBytes` | `65536` | 1 以上。終端を除いた本文の最大バイト数。 |
+
+バイナリや長さフィールドには C# で `Framing.Custom` を使います。文字コードは既定で ASCII、最大サイズはヘッダーなどを含む電文全体です。`Classify` や `InitializeAsync` もコードで指定します。
+
+## WebUIOptions
+
+| 項目 | 既定値 | 動作と条件 |
+|---|---|---|
+| `Enabled` | `true` | Web UI を登録したときの有効・無効。false なら待ち受けも記録もしない。 |
+| `Title` | `null` | 画面の見出し。省略でアプリ名。 |
+| `Port` | `null` | 省略時は ASP.NET Core の `MapDenbunWebUI` で公開。0 は空きポートを自動選択。 |
+| `Address` | `127.0.0.1` | 専用ポートの待ち受け先。既定はローカルだけ。 |
+| `RecordMessages` | `true` | false で電文、端末 ID、終端、機器の拒否メッセージを伏せる。接続番号や時刻、結果は残る。 |
+| `HistoryCapacity` | `1000` | 接続先ごとのメモリ上の記録件数。1 以上。1 往復に複数件使う。 |
+| `AllowSend` | `false` | 画面から機器への送信を許可する。 |
+| `SendToken` | `null` | 送信時の合言葉。画面の閲覧認証は別途アプリ側で行う。 |
+
+接続先を選んで「適用中の設定」を押すと、接続先の設定と監視画面の記録設定を確認できます。ここで値は変更できません。要求ごとの期限の上書きや OS が実際に採用した値は表示しません。Poll ごとの現在の間隔と成否は定期照会の一覧に表示します。
+
+![監視画面の切替器に適用中の設定](images/webui-settings.png)
+
+`RecordMessages` と本体の `LogMessages` は独立しています。Poll の表示名は常に見えるので機密情報を含めないでください。履歴は終了時に消えます。成功した定期照会は接続先ごとに直近 60 回まで残ります。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

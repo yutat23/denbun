@@ -1,6 +1,6 @@
 # denbun
 
-English | [日本語](./README.ja.md)
+English | [日本語](./README.ja.md) | [Settings, defaults and example](./docs/settings.md)
 
 A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
 
@@ -171,18 +171,28 @@ catch (DenbunException ex)
 | The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Replaced |
 
 - Messages are never resent automatically.
-- By default, when the connection drops, requests not yet sent wait up to `QueueTimeout` for the next connection. If a device must not act on stale commands after reconnecting, set `ClientOptions.FailPendingOnDisconnect` to `true`. Requests waiting to be sent when the connection drops then fail with `ConnectionLost` / `NotSent`. Requests accepted after the drop, and requests accepted before the first connection, still wait for the next connection.
+- By default, when the connection drops, requests not yet sent wait up to `QueueTimeout` for the next connection. If a device must not act on stale commands after reconnecting, set `ClientOptions.FailPendingOnDisconnect` to `true`. Requests waiting to be sent when the connection drops then fail with `ConnectionLost` / `NotSent`. Use `FailIfNotConnected` separately for requests submitted after a drop or before the first connection.
 - After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
 - If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). However, while a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
-- The reason `NotConnected` means the client could not connect before `ClientOptions.QueueTimeout` elapsed; the reason `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
+- The reason `NotConnected` means the connection wait expired or `FailIfNotConnected = true` rejected a new operation while offline. The reason `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
 - Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
 - `DenbunException.Message` never contains received data, but `InnerException` and `ToString()` may.
 
-After a failure, keep sending requests through the same client. There is no need to wait for the reconnection (requests wait for the connection within their queue timeout). After a switch whose result is unknown, query the state to find out.
+With the defaults, you can keep sending requests through the same client after a failure. There is no need to wait for the reconnection (requests wait for the connection within their queue timeout). After a switch whose result is unknown, query the state to find out.
 
 Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) covers the time from when a request is queued until sending starts; `ResponseTimeout` (5 seconds by default) covers the time from when sending starts until the response is complete.
 `QueueTimeout` covers both waiting for the connection and waiting for earlier requests.
 Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
+
+### Reconnection settings
+
+Clients reconnect automatically by default. Choose the behavior for each client.
+
+- Set `AutoReconnect = false` for one attempt. The client stops on failure or disconnection.
+- Set `MaxReconnectAttempts = 3` for up to three retries after the initial attempt. Successful initialization resets the count. Call `Start()` to restart a stopped client.
+- Set `ReconnectStrategy = ReconnectStrategy.Fixed` to wait `ReconnectInitialDelay` between retries. The default is `ExponentialBackoff`.
+
+The [settings reference](./docs/settings.md) lists all settings and defaults, including TCP KeepAlive timing, retry limits and behavior while offline.
 
 ### Trying it out
 
@@ -249,9 +259,9 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 });
 ```
 
-Queries right after connecting and then at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
+By default the first poll runs on connection and subsequent polls run at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
 
-`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. While disconnected it does not query; after each reconnection it queries without waiting for the interval. The interval is counted from the end of the previous run. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
+`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. Polling pauses while disconnected. Set `ClientOptions.PollOnConnect = false` to wait one interval on initial connection, on reconnection and when registering a poll while connected. The default is `true`. The interval is counted from the end of the previous run. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
 
 The optional `onError` handler receives polling failures and exceptions thrown by the result handler (`UpdateScreenAsync` above). A callback error can occur even when the device replied successfully. Handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
 
@@ -261,7 +271,7 @@ client.Poll(GetRouting, TimeSpan.FromSeconds(30),
     onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
 
-When registering with dependency injection, each handler takes an `IServiceProvider` as its first argument (`(services, exception, token) => ...`). A `Poll` registered with dependency injection is set up before the client starts, so it queries right after connecting. To finish a startup operation first, do not call `Poll` at registration; start the host, finish the operation, then call `Poll` on the client taken from `IDenbunClientRegistry`. Either way, polling continues after reconnecting.
+When registering with dependency injection, each handler takes an `IServiceProvider` as its first argument (`(services, exception, token) => ...`). A `Poll` registered with dependency injection is set up before the client starts, so by default it queries right after connecting. To finish a startup operation first, do not call `Poll` at registration; start the host, finish the operation, then call `Poll` on the client taken from `IDenbunClientRegistry`. Either way, polling continues after reconnecting.
 
 #### Inspecting and managing polls
 
@@ -695,9 +705,11 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 }
 ```
 
-Requests wait for the connection by themselves, so there is no need to check first. Look at `IsConnected` only when you want to refuse immediately while disconnected.
+Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new commands while offline. The check runs when the operation enters the queue.
 
 ### Monitoring page (Web UI)
+
+Select a client or server and click [適用中の設定](./docs/images/webui-settings.png) to inspect its active settings.
 
 `Denbun.WebUI` is a separate package that shows connection states and traffic in a browser. Skip it if you do not need a page. The page itself is in Japanese.
 

@@ -93,7 +93,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   /// <summary>
   /// 接続しているか。画面表示や、つながっていなければすぐに失敗させたい場合に使う。
-  /// 送信や要求は自分で接続を待つため、送る前に確かめる必要はない。
+  /// 送信の受付時に未接続なら断るには <see cref="ClientOptions.FailIfNotConnected"/> を使う。
   /// </summary>
   public bool IsConnected => State == ConnectionState.Connected;
 
@@ -136,7 +136,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
   /// <summary>接続するまで待つ。期限は <paramref name="cancellationToken"/> で指定する。</summary>
   /// <remarks>
-  /// 送信や要求は内部で接続を待つため、先に呼ぶ必要はない。切断が確定した接続では完了せず、次の接続を待つ。
+  /// 送信や要求は既定では内部で接続を待つため、先に呼ぶ必要はない。切断が確定した接続では完了せず、次の接続を待つ。
   /// 接続を確保するものではないので、完了した直後に切れることがある。
   /// </remarks>
   /// <exception cref="DenbunException">開始していない、または待っている間に停止した場合。</exception>
