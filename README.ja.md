@@ -405,9 +405,7 @@ var options = new ClientOptions
 
 ### サーバー
 
-操作端末から `client.RequestAsync` で切替を依頼すると、制御サーバーは `server.Handle` で処理し、戻り値の `Reply` をその端末に返します。他の端末にも状態の変化を知らせるには、接続ごとに `session.SendAsync` で通知します。端末では `Classify` で通知と応答を分け、`OnNotification` で通知を受け取ります。
-
-`session.SendAsync` は書き込みが終わると完了します。サーバーから端末に要求を出して結果を待つ場合は、今のところサーバー側のアプリで要求と応答を対応付けます。
+操作端末から `client.RequestAsync` で切替を依頼すると、制御サーバーは `server.Handle` で処理し、戻り値の `Reply` をその端末に返します。その処理中に同じ接続で端末に照会するには `session.RequestAsync`、全端末への通知には `server.BroadcastAsync` を使います。[3 プロセスで試す手順](#操作端末と制御サーバー)もあります。
 
 次は機器の代わりに照会に応えるスタブの例です。
 
@@ -428,7 +426,7 @@ await server.StartAsync();
 
 `Reply.Text` は終端を自動で付けます。`"1;2;3#"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
 
-複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。接続している全員に送るには `server.Sessions` を使います。
+複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。
 
 ```csharp
 server.Handle(async (Session session, Frame frame, CancellationToken token) =>
@@ -440,12 +438,62 @@ server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 
     return Reply.Text("END");
 });
+```
 
-foreach (var session in server.Sessions)
+#### 操作端末と制御サーバー
+
+[Denbun.Sample.Terminals](./samples/Denbun.Sample.Terminals/Program.cs) を 3 つのコンソールで 1 行ずつ起動します。既定は 127.0.0.1 のポート 15201 です。
+
+```sh
+dotnet run --project samples/Denbun.Sample.Terminals -- server
+dotnet run --project samples/Denbun.Sample.Terminals -- A
+dotnet run --project samples/Denbun.Sample.Terminals -- B
+```
+
+両端末に `現在 INPUT 1` が出たら、A で `3` を入力します。サーバーが A に ID を照会し、A と B に `!INPUT 3` を通知すると、A に `切替完了` が出ます。B を `quit` で終了して A で別の番号に切り替え、B を起動し直すと、B が現在の入力を照会して表示します。サーバーで `A` と入力すると A だけに照会できます。
+
+この例では接続直後に端末が `HELLO A` か `HELLO B` を送り、`READY` を待ちます。サーバーでは次の設定を `new DenbunServer(options)` に渡します。
+
+```csharp
+var options = new ServerOptions
 {
-    await session.SendAsync("ALARM 01");
+    Address = System.Net.IPAddress.Loopback,
+    Port = 15201,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    RegisterAsync = (frame, _) => Task.FromResult(frame.Text is "HELLO A" or "HELLO B"
+        ? new TerminalRegistration(frame.Text[6..], Reply.Text("READY"))
+        : null),
+    Classify = frame => frame.Text switch
+    {
+        ['?', ..] => FrameKind.Request,
+        ['!', ..] => FrameKind.Notification,
+        _ => FrameKind.Response,
+    },
+};
+```
+
+端末でも同じ規則で `Classify` を設定し、`OnRequest` で `?ID` に返信し、`OnNotification` で通知を受け取ります。サーバーの起動後は次のように送れます。
+
+```csharp
+if (server.FindSession("A") is { } terminal)
+{
+    Console.WriteLine((await terminal.RequestAsync("?ID")).Text);
+}
+
+var result = await server.BroadcastAsync("!INPUT 3");
+Console.WriteLine($"{result.Succeeded}/{result.Total}");
+foreach (var failure in result.Failures)
+{
+    Console.WriteLine($"{failure.TerminalId} ({failure.SessionId}) {failure.Error.Message}");
 }
 ```
+
+- `RegisterAsync` は任意です。登録中の接続は `MaxConnections` に数えますが、登録が完了するまで接続イベント、一覧、一斉送信の対象から外します。`null`、時間切れ(既定 10 秒)、接続中の端末と同じ ID の場合は新しい接続を閉じます。登録電文と返信の内容はログやトレースに残しません。
+- 端末が `InitializeAsync` を使う場合、登録直後の電文は初期化中に捨てられることがあります。最初の照会は端末から通常の要求が届いてからにしてください。
+- サーバーの `Classify` を省くと全電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知が `Handle` に届き、応答は待っている要求に直接届きます。各接続で同時に応答を待てるのは各方向 1 件ずつです。応答の期限切れで切断し、未送信の要求も新しい接続に引き継ぎません。
+- `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。
+
+#### 接続数と切断
 
 操作端末から接続されるサーバーでは、接続数を制限したり、受信が途絶えた接続を切ったりできます。
 
@@ -463,7 +511,8 @@ var options = new ServerOptions
 - **`MaxConnections` を設定するなら、`ReceiveIdleTimeout` も設定してください。** 端末の電源断などで古い接続が残ると、それが切れるまで端末はつなぎ直せません。
 - `ReceiveIdleTimeout` は、何か受信するたびに数え直します。電文が途中まででも、1 バイト届けば数え直します。端末へ送信しても数え直しません。一定の間隔で何かを送ってくる端末に向いています。
 - 相手が切断した後、既に届いている電文を処理している間のセッションは、`MaxConnections` の数にも `server.Sessions` にも含めません。そのため、古いセッションの `SessionDisconnected` が、つなぎ直した新しいセッションの `SessionConnected` より後に届くことがあります。端末ごとの状態を管理するときは、`Session.Id` で見分けてください。
-- 相手が切断してから `DisconnectGracePeriod` が過ぎても残りの電文を処理していれば、処理に渡したトークンをキャンセルしますが、処理を打ち切るわけではありません。キャンセルを無視する処理があると、サーバーの停止もその処理が終わるまで待ちます。
+- `Classify` を指定すると、相手が送信を閉じたときや、処理待ちが 100 件を超えたときに切断します。
+- `Classify` を省いた場合、相手が切断してから `DisconnectGracePeriod` が過ぎても残りの電文を処理していれば、処理に渡したトークンをキャンセルしますが、処理を打ち切るわけではありません。キャンセルを無視する処理があると、サーバーの停止もその処理が終わるまで待ちます。
 
 ### 設定ファイルから 1 台につなぐ(DI を使わない場合)
 
@@ -640,11 +689,12 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 - **CR と CRLF**: `receive: ["\r", "\r\n"]` とすると、どちらで終わる電文も受け取れます。`Frame.Terminator` は常に短い方の CR になります。
 - **スレッド**: 通知、状態変化、定期照会の処理は、UI スレッドとは別のスレッドで呼ばれます。
 - **定期照会と通知の順序**: この 2 つの処理は同時に呼ばれることがあり、受信した順とは限りません。同じ状態を両方から更新する場合は、受信した順番(`Frame.Sequence`)を比べて、古い電文の内容で上書きしないようにしてください。定期照会の結果には、`Parse` の中で `response.Last.Sequence` を入れておきます。受信した時刻(`Frame.ReceivedAt`)は、同じ読み取りで届いた電文では同じ値になることがあるので、比較には使えません。通知の処理どうしは、受信した順に 1 件ずつ呼ばれます。
-- **暗号化と認証**: 通信は暗号化されず、サーバーは接続元を確かめません。信頼できるネットワークの中で使ってください。
+- **暗号化と認証**: 組み込みの暗号化と認証はありません。端末 ID の申告だけでは相手を確認できません。信頼できるネットワークの中で使ってください。
 
 ## サンプル
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、機器クラスの書き方、結果が分からない切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
+- [Denbun.Sample.Terminals](#操作端末と制御サーバー) で、端末 2 台とサーバーを起動し、双方向の照会、一斉通知、再接続を試せます。
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): 長さと BCC を持つバイナリの電文、設定ファイルから読んだ接続先に機器の通信設定を加える書き方、同じ機種の 2 台の登録、状態の保持。`dotnet run --project samples/Denbun.Sample.Monitor` で、機器がなくても動きます。
 - [Denbun.Guide](./samples/Denbun.Guide): [機器クラスの書き方](./docs/device-guide.ja.md)に載せたコード。ログイン、通知、機器からの要求を扱う架空のミキサー。テストは [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests) にあります。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。

@@ -407,9 +407,7 @@ var options = new ClientOptions
 
 ### Server
 
-An operator terminal can use `client.RequestAsync` to request a change. The control server handles it in `server.Handle` and returns a `Reply` to that terminal. To notify other terminals of the change, call `session.SendAsync` for each connection. On each terminal, use `Classify` to distinguish notifications from responses and `OnNotification` to receive them.
-
-`session.SendAsync` completes when the write finishes. If the server initiates a request and needs the result, the server application currently has to match the response to the request.
+When a terminal requests a change with `client.RequestAsync`, the control server handles it in `server.Handle` and returns a `Reply`. The handler can query the terminal over the same connection with `session.RequestAsync` and notify all terminals with `server.BroadcastAsync`. [Try it with three processes](#operator-terminals-and-control-server).
 
 Here is a stub that answers queries in place of a device.
 
@@ -430,7 +428,7 @@ await server.StartAsync();
 
 `Reply.Text` adds the terminator. To return a string that already includes it, such as `"1;2;3#"`, or a broken response without one, use `Reply.Raw`.
 
-To return several lines, send all but the last with `session.SendAsync`. Use `server.Sessions` to send to everyone connected.
+To return several lines, send all but the last with `session.SendAsync`.
 
 ```csharp
 server.Handle(async (Session session, Frame frame, CancellationToken token) =>
@@ -442,12 +440,62 @@ server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 
     return Reply.Text("END");
 });
+```
 
-foreach (var session in server.Sessions)
+#### Operator terminals and control server
+
+Run one line per console to start [Denbun.Sample.Terminals](./samples/Denbun.Sample.Terminals/Program.cs). It listens on 127.0.0.1 port 15201 by default.
+
+```sh
+dotnet run --project samples/Denbun.Sample.Terminals -- server
+dotnet run --project samples/Denbun.Sample.Terminals -- A
+dotnet run --project samples/Denbun.Sample.Terminals -- B
+```
+
+Wait for `現在 INPUT 1` on both terminals and enter `3` on A. The server asks A for its ID and sends `!INPUT 3` to both terminals. A prints `切替完了` when the switch succeeds. Exit B with `quit`, select another input on A and restart B. B queries the current input and displays it. Enter `A` on the server to query just A.
+
+Each terminal sends `HELLO A` or `HELLO B` on connection and waits for `READY`. Pass these settings to `new DenbunServer(options)`.
+
+```csharp
+var options = new ServerOptions
 {
-    await session.SendAsync("ALARM 01");
+    Address = System.Net.IPAddress.Loopback,
+    Port = 15201,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    RegisterAsync = (frame, _) => Task.FromResult(frame.Text is "HELLO A" or "HELLO B"
+        ? new TerminalRegistration(frame.Text[6..], Reply.Text("READY"))
+        : null),
+    Classify = frame => frame.Text switch
+    {
+        ['?', ..] => FrameKind.Request,
+        ['!', ..] => FrameKind.Notification,
+        _ => FrameKind.Response,
+    },
+};
+```
+
+Use the same `Classify` rules on the terminals. Answer `?ID` in `OnRequest` and receive notifications in `OnNotification`. Once the server is running, you can send messages like this.
+
+```csharp
+if (server.FindSession("A") is { } terminal)
+{
+    Console.WriteLine((await terminal.RequestAsync("?ID")).Text);
+}
+
+var result = await server.BroadcastAsync("!INPUT 3");
+Console.WriteLine($"{result.Succeeded}/{result.Total}");
+foreach (var failure in result.Failures)
+{
+    Console.WriteLine($"{failure.TerminalId} ({failure.SessionId}) {failure.Error.Message}");
 }
 ```
+
+- `RegisterAsync` is optional. Pending registrations count toward `MaxConnections`. Only registered connections appear in connection events, the session list and broadcasts when registration is enabled. Returning `null`, exceeding the deadline (10 seconds by default) or using an ID that is already connected closes the new connection. Logs and traces omit the registration message and reply.
+- If a terminal uses `InitializeAsync`, it can discard messages that arrive immediately after registration. Wait for the terminal's first ordinary request before querying it.
+- Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction. A response timeout closes the connection. Queued requests never carry over to another connection.
+- `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
+
+#### Connection limits and disconnection
 
 For a server that operator terminals connect to, you can limit connections and close connections that have gone quiet.
 
@@ -465,7 +513,8 @@ var options = new ServerOptions
 - **Set `ReceiveIdleTimeout` as well when you set `MaxConnections`.** If a terminal loses power, its old connection can remain, and the terminal cannot connect again until that connection is closed.
 - Only incoming data restarts the `ReceiveIdleTimeout` countdown, even a single byte of an unfinished message; sending to the terminal does not. It suits terminals that send something at regular intervals.
 - A session whose peer has disconnected is neither counted toward `MaxConnections` nor listed in `server.Sessions` while its remaining messages are being handled. So the old session's `SessionDisconnected` can come after the new session's `SessionConnected`; use `Session.Id` to tell them apart when you track each terminal.
-- If handling those remaining messages is still running when `DisconnectGracePeriod` has passed since the peer disconnected, the token given to the handler is canceled, but the handler is not stopped. Stopping the server waits for a handler that ignores the token.
+- With `Classify`, the server closes the connection when the peer closes its sending side or more than 100 frames await handling.
+- Without `Classify`, if handling those remaining messages is still running when `DisconnectGracePeriod` has passed since the peer disconnected, the token given to the handler is canceled, but the handler is not stopped. Stopping the server waits for a handler that ignores the token.
 
 ### Connecting to one device from a configuration file (without DI)
 
@@ -642,11 +691,12 @@ If messages carry passwords or personal information, check where each kind of ou
 - **CR and CRLF**: `receive: ["\r", "\r\n"]` accepts both. `Frame.Terminator` is always the shorter one, CR.
 - **Threads**: Notification, state change and polling callbacks do not run on the UI thread.
 - **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare the receive order (`Frame.Sequence`) so that an older message does not overwrite a newer one. For polling, include `response.Last.Sequence` in the result returned from `Parse`. Do not compare receive times (`Frame.ReceivedAt`): messages that arrive in the same read can have the same time. Notifications themselves are handled one at a time, in the order received.
-- **Security**: Traffic is not encrypted and the server does not authenticate peers. Use it inside a trusted network.
+- **Security**: There is no built-in encryption or authentication. A claimed terminal ID alone does not establish identity. Use it inside a trusted network.
 
 ## Samples
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host, configuration file, device stub, a device class, and handling a switch whose result is unknown. Run it without a device using `dotnet run --project samples/Denbun.Sample`.
+- [Denbun.Sample.Terminals](#operator-terminals-and-control-server) demonstrates two-way requests, broadcasts and reconnection with two terminals and a control server.
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): Binary messages with a length and a BCC, adding the settings a device needs to a connection read from the configuration file, registering two devices of the same model, and keeping the device state. Run it without a device using `dotnet run --project samples/Denbun.Sample.Monitor`.
 - [Denbun.Guide](./samples/Denbun.Guide): The code shown in the device class guide (in Japanese): a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
