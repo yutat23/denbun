@@ -24,7 +24,8 @@ public enum DenbunFailure
 
   /// <summary>
   /// 操作の途中で接続が切れた。または、次の接続に持ち越せない操作が送信を待っている間に切れた。
-  /// 持ち越すかどうかは要求の接続条件、指定がなければ <see cref="ClientOptions.FailPendingOnDisconnect"/> で決まる。
+  /// クライアントでは要求の接続条件に従い、省略時や default の場合は <see cref="ClientOptions.FailPendingOnDisconnect"/> に従う。
+  /// サーバーは別の接続には持ち越さない。
   /// </summary>
   ConnectionLost,
 

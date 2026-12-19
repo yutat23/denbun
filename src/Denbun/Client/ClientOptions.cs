@@ -42,7 +42,7 @@ public sealed class ClientOptions
 
   /// <summary>
   /// 送信を始めてから応答がそろうまでの期限。応答を待たない送信では、書き込みの期限になる。
-  /// 超えると、遅れて届いた応答の取り違えを防ぐため接続を作り直す。
+  /// 超えると、遅れて届いた応答の取り違えを防ぐため接続を閉じ、再接続の設定に従う。
   /// </summary>
   public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -70,7 +70,7 @@ public sealed class ClientOptions
   /// <summary>
   /// 未接続のときに新しく受けた送信と要求を、接続を待たず NotConnected / NotSent で失敗させる。
   /// 初期化中も未接続。接続中に受け付けた操作の扱いは <see cref="FailPendingOnDisconnect"/> で指定する。
-  /// 要求に <see cref="ConnectionPolicy"/> を明示した場合は、その指定を優先する。
+  /// 要求に <see cref="ConnectionPolicy"/> を指定すると、default の場合を除き、その指定を優先する。
   /// </summary>
   public bool FailIfNotConnected { get; set; }
 
@@ -116,11 +116,11 @@ public sealed class ClientOptions
   /// </remarks>
   public Func<InitializationSession, CancellationToken, Task>? InitializeAsync { get; set; }
 
-  /// <summary><see cref="InitializeAsync"/> の期限。過ぎると、処理が戻らなくても接続を閉じて作り直す。</summary>
+  /// <summary><see cref="InitializeAsync"/> の期限。過ぎると、処理が戻らなくても接続を閉じ、再接続の設定に従う。</summary>
   public TimeSpan InitializationTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
   /// <summary>
-  /// 何も受信しないまま、この時間が過ぎたら接続を作り直す。null(既定)は無効。
+  /// 何も受信しないままこの時間が過ぎたら接続を閉じ、再接続の設定に従う。null(既定)は無効。
   /// こちらから照会せず、機器が一定の間隔で送ってくる電文(生存確認の要求や通知)で、機器が動いていることを確かめる場合に使う。
   /// </summary>
   /// <remarks>
@@ -129,11 +129,11 @@ public sealed class ClientOptions
   /// こちらから送信しても数え直さない。
   /// </para>
   /// <para>
-  /// この時間が過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
+  /// 応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
   /// 送信待ちの操作は既定では <see cref="QueueTimeout"/> まで次の接続を待つ。
   /// 要求の接続条件や <see cref="FailPendingOnDisconnect"/> で持ち越さない場合は <see cref="DeliveryState.NotSent"/> で失敗する。
   /// </para>
-  /// <para>こちらから照会できる機器では、<c>DenbunClient.Poll</c> を使う。応答が届かなければ、それで接続を作り直す。</para>
+  /// <para>こちらから照会できる機器では、<c>DenbunClient.Poll</c> で無応答を検出できる。</para>
   /// </remarks>
   public TimeSpan? ReceiveIdleTimeout { get; set; }
 
@@ -154,7 +154,7 @@ public sealed class ClientOptions
   /// <para>
   /// true にすると、切断した時点で送信を待っていた操作は、<see cref="DenbunFailure.ConnectionLost"/>、<see cref="DeliveryState.NotSent"/> で失敗する。
   /// つながり直した後に、古い指示で機器が動くと困る場合に使う(カメラの移動など)。
-  /// 要求に <see cref="ConnectionPolicy"/> を明示した場合は、その指定を優先する。
+  /// 要求に <see cref="ConnectionPolicy"/> を指定すると、default の場合を除き、その指定を優先する。
   /// </para>
   /// <para>
   /// 切断後や初回接続前に新しく受け付ける操作の扱いは <see cref="FailIfNotConnected"/> で設定する。
@@ -170,7 +170,7 @@ public sealed class ClientOptions
   /// </summary>
   /// <remarks>
   /// 受信処理の中で、届いた電文ごとに呼ばれる。すぐに返すこと。
-  /// 例外を投げると、その電文は使われず、接続を作り直す。
+  /// 例外を投げると、その電文は使わずに接続を閉じ、再接続の設定に従う。
   /// </remarks>
   public Func<Frame, FrameKind>? Classify { get; set; }
 

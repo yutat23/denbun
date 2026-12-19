@@ -139,15 +139,14 @@ sealed class Switcher(DenbunClient client)
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
 
-    public Task SwitchAsync(int output, int input, ConnectionPolicy policy = default,
-        CancellationToken cancellationToken = default)
-        => client.RequestAsync(
-            Request.Create($"X{output}={input}").WithConnectionPolicy(policy)
-                .Parse(response => GetBody(response) is ""
-                    ? true
-                    // Query replies also end in #. A body here indicates an unexpected reply.
-                    : throw new FormatException("The switch response has a body")),
-            cancellationToken);
+    public static Request<long> Switch(int output, int input)
+        => Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+            ? response.Last.Sequence
+            // Query replies also end in #. A body here indicates an unexpected reply.
+            : throw new FormatException("The switch response has a body"));
+
+    public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+        => client.RequestAsync(Switch(output, input), cancellationToken);
 
     // The terminator decides the outcome: ? and ! are rejections, anything else is unexpected
     static string GetBody(Response response) => response.Last.Terminator switch
@@ -168,7 +167,7 @@ int[] routing = await switcher.GetRoutingAsync(); // Queries the state after swi
 
 A request completes on its first response by default. If the device responds to switch commands as well as queries, as this one does, send the switch and the query as separate requests, and wait for each response in turn.
 
-The [Switcher in the sample](./samples/Denbun.Sample/Switcher.cs) is this class with checks on the number of outputs and the input numbers.
+On success, `SwitchAsync` returns the `Sequence` of the switch response in receive order. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also validates the number of outputs and input numbers in query responses.
 A guide to writing device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
 
 ### When something fails
@@ -222,14 +221,14 @@ By default, queued requests can survive a brief disconnect so users do not have 
 | Switch only on the connection that supplied the displayed state | `ConnectionPolicy.ForConnection(number)` |
 | Let a query wait for recovery within its deadline | `ConnectionPolicy.WaitForConnection` |
 
-Use `frame` from the first query and `switcher` from the device class example. If the client has reconnected since that query, it will skip this switch.
+Use the connection number of `frame` from the first query to restrict the switch to that connection. If the client has reconnected since the query, it will skip this switch.
 
 ```csharp
 var policy = ConnectionPolicy.ForConnection(frame.ConnectionNumber);
-await switcher.SwitchAsync(output: 1, input: 3, policy: policy);
+await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPolicy(policy));
 ```
 
-- `WithConnectionPolicy` takes precedence over client settings. By default, `FailIfNotConnected` controls whether to reject new requests while offline and `FailPendingOnDisconnect` controls whether to discard queued requests at disconnect. Both default to `false`.
+- Pass a policy from the table to `WithConnectionPolicy` to override client settings for one request. Omitting the policy or passing `default` uses the client settings. `FailIfNotConnected` controls whether to reject new requests while offline and `FailPendingOnDisconnect` controls whether to discard queued requests at disconnect. Both default to `false`.
 - An unavailable connection at submission gives `NotConnected` when a specific or current connection is required. Losing that connection while queued gives `ConnectionLost`. Both report `NotSent`. A different connection number triggers `NotConnected` even if the client is connected.
 - `ClientOptions.QueueTimeout` (10 seconds by default) covers the time from submission to the start of sending, including waiting for a connection or earlier requests. Reconnecting does not extend it. Expiry gives `NotConnected` if offline or `QueueTimeout` if connected.
 - `ResponseTimeout` (5 seconds by default) covers sending through receipt of the entire response. Use `WithQueueTimeout` and `WithResponseTimeout` to override these limits per request.
@@ -659,7 +658,7 @@ Console.WriteLine((await client.RequestAsync("P")).Text);
 
 Reading the configuration checks unknown keys, unreadable values and delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese) shows how to keep framing in the device class.
 
-If the file omits `Framing` and you use `Framing.Custom`, call `ClientOptions.FromConfiguration`, set `Framing` and then call `AddClient`. See the [settings reference](./docs/settings.md#framing).
+If the file omits `Framing` and you use `Framing.Custom`, save the result of `ClientOptions.FromConfiguration` in `options`, set `options.Framing`, then call `new DenbunClient(options)`. With DI, register the configured options using `AddClient` as shown in the [settings reference](./docs/settings.md#framing).
 
 ### Dependency injection and configuration
 

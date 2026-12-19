@@ -89,8 +89,12 @@ public sealed class ReadmeTests
     var version = XDocument.Load(Path.Combine(Root, "Directory.Build.props")).Descendants("Version").Single().Value;
     var config = XDocument.Parse(Find("README.md", "xml", c => c.Contains("packageSources")));
     var source = config.Descendants("add").Single(e => (string?)e.Attribute("key") == "denbun-local");
-    var packageFolder = Path.GetFullPath(source.Attribute("value")!.Value, Path.Combine(Root, "artifacts", "FirstDevice"));
     var pack = Find("README.md", "bash", c => c.StartsWith("dotnet pack ", StringComparison.Ordinal));
+    var create = pack.Split('\n').Single(line => line.StartsWith("dotnet new console ", StringComparison.Ordinal));
+    var project = create.Split(" -o ").Last().Split(' ')[0];
+    var install = Find("README.md", "bash", c => c.Contains("dotnet add package Denbun "));
+    Assert.Equal($"cd {project}", install.Split('\n')[0]);
+    var packageFolder = Path.GetFullPath(source.Attribute("value")!.Value, Path.GetFullPath(project, Root));
     foreach (var name in new[] { "Denbun", "Denbun.Emulator", "Denbun.WebUI" })
     {
       var command = pack.Split('\n').Single(line => line.StartsWith($"dotnet pack src/{name} ", StringComparison.Ordinal));
@@ -143,7 +147,6 @@ public sealed class ReadmeTests
     await using var stub = await Stub.StartAsync();
     var change = Find(readme, "csharp", c => c.Contains("ConnectionPolicy.ForConnection(frame.ConnectionNumber)"));
     var program = Connect(First(readme), stub) + "\n" + $$"""
-        var switcher = new Switcher(client);
         async Task ChangeAsync()
         {
             {{change}}
@@ -167,6 +170,10 @@ public sealed class ReadmeTests
 
     Assert.Equal(["1;2;3", "#", "NotConnected / NotSent"], Lines(output));
     Assert.Equal(["P", "X1=3"], stub.Received);
+
+    // README と付属サンプルのどちらの Switcher にも、この接続条件の例を適用できる。
+    var sample = File.ReadAllText(Path.Combine(Root, "samples", "Denbun.Sample", "Switcher.cs"));
+    Compile(("Program.cs", "using Sample;\n" + program), ("Switcher.cs", sample));
   }
 
   [Theory]

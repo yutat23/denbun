@@ -119,7 +119,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 ### 要求ごとの上書きと Poll
 
 - コードで `Request.WithQueueTimeout` と `WithResponseTimeout` を指定すると、その要求だけ接続先の期限に優先します。`Until` は応答の終了条件、`Parse` は応答の解釈、`PrecededBy` は直前に送る電文を指定します。同じ接続・同じ方向で応答を待つ要求は 1 件ずつです。
-- `Request.WithConnectionPolicy` を指定すると、その要求では `FailIfNotConnected` と `FailPendingOnDisconnect` よりも指定した接続条件を優先します。
+- `Request.WithConnectionPolicy` に次の表の接続条件を指定すると、その要求だけ設定を上書きします。省略時や `default` の場合は `FailIfNotConnected` と `FailPendingOnDisconnect` の設定に従います。
 
 | 目的 | 接続条件 | 送信を開始できなかった場合 |
 |---|---|---|
@@ -186,7 +186,7 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 
 バイナリや長さフィールドには C# で `Framing.Custom` を使います。文字コードは既定で ASCII、最大サイズはヘッダーなどを含む電文全体です。`Classify` や `InitializeAsync` もコードで指定します。
 
-**電文形式をコードで決める場合**は、`ClientOptions.FromConfiguration` で接続先を読み、`options.Framing` を設定してから `AddClient` に渡します。`AddFromConfiguration` は登録時に `Framing` を検証するため、設定ファイルで省略すると、後から `ConfigureOptions` で補う前に例外になります。[モニターの設定読み込み](../samples/Denbun.Sample.Monitor/Program.cs)と[登録処理](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs)を参照してください。
+**電文形式をコードで決める場合**は、`ClientOptions.FromConfiguration` で接続先を読み、`options.Framing` を設定してから `new DenbunClient(options)` に渡します。DI を使う場合は設定済みの `options` を `AddClient` に渡します。`AddFromConfiguration` は登録時に `Framing` を検証するため、設定ファイルで省略すると、後から `ConfigureOptions` で補う前に例外になります。[モニターの設定読み込み](../samples/Denbun.Sample.Monitor/Program.cs)と[登録処理](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs)を参照してください。
 
 ## WebUIOptions
 

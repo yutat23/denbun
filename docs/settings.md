@@ -119,7 +119,7 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 ### Per-request overrides and polling
 
 - In code, `Request.WithQueueTimeout` and `WithResponseTimeout` override the defaults for one request. `Until` defines when a response is complete, `Parse` interprets it and `PrecededBy` adds earlier messages. Only one request per direction on a connection can await a response at a time.
-- `Request.WithConnectionPolicy` overrides both `FailIfNotConnected` and `FailPendingOnDisconnect` for that request.
+- Pass a policy from the table to `Request.WithConnectionPolicy` to override the client settings for one request. Omitting the policy or passing `default` uses `FailIfNotConnected` and `FailPendingOnDisconnect`.
 
 | Goal | Connection policy | Failure before sending |
 |---|---|---|
@@ -186,7 +186,7 @@ TCP KeepAlive lets the OS check an idle connection. Use `Poll` to check whether 
 
 For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults to ASCII and counts the entire frame including headers. Supply `Classify` and `InitializeAsync` in code as well.
 
-**To define framing in code**, load the endpoint with `ClientOptions.FromConfiguration`, set `options.Framing`, then call `AddClient`. `AddFromConfiguration` validates `Framing` during registration. Omitting it in the file causes registration to fail before `ConfigureOptions` can run. See how the monitor sample [loads settings](../samples/Denbun.Sample.Monitor/Program.cs) and [registers the device](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs).
+**To define framing in code**, load the endpoint with `ClientOptions.FromConfiguration`, set `options.Framing`, then call `new DenbunClient(options)`. With DI, pass the configured `options` to `AddClient`. `AddFromConfiguration` validates `Framing` during registration. Omitting it in the file causes registration to fail before `ConfigureOptions` can run. See how the monitor sample [loads settings](../samples/Denbun.Sample.Monitor/Program.cs) and [registers the device](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs).
 
 ## WebUIOptions
 

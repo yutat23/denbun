@@ -137,15 +137,14 @@ sealed class Switcher(DenbunClient client)
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
 
-    public Task SwitchAsync(int output, int input, ConnectionPolicy policy = default,
-        CancellationToken cancellationToken = default)
-        => client.RequestAsync(
-            Request.Create($"X{output}={input}").WithConnectionPolicy(policy)
-                .Parse(response => GetBody(response) is ""
-                    ? true
-                    // 照会の応答も # で終わる。本文があれば切替の応答ではない
-                    : throw new FormatException("切替の応答に本文があります")),
-            cancellationToken);
+    public static Request<long> Switch(int output, int input)
+        => Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+            ? response.Last.Sequence
+            // 照会の応答も # で終わる。本文があれば切替の応答ではない
+            : throw new FormatException("切替の応答に本文があります"));
+
+    public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+        => client.RequestAsync(Switch(output, input), cancellationToken);
 
     // 終端で成否を分ける。? と ! は機器の拒否、それ以外は想定外の応答
     static string GetBody(Response response) => response.Last.Terminator switch
@@ -166,7 +165,7 @@ int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会
 
 1 つの要求は、既定では最初の応答で完了します。この機器のように照会だけでなく切替にも応答が返る場合は、切替と照会を別の要求にして、1 つずつ送って応答を待ちます。
 
-[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) は、上の `Switcher` に出力の数や入力の番号の検査を加えたものです。
+`SwitchAsync` が正常に完了すると、切替の応答を受信した順序を表す `Sequence` が返ります。[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) では、状態照会時に出力の数や入力番号も検査します。
 バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで含めた書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)で順に説明しています。
 
 ### 失敗したとき
@@ -222,14 +221,14 @@ catch (DenbunException ex)
 | 画面に表示した状態と同じ接続でだけ切り替える | `ConnectionPolicy.ForConnection(number)` |
 | 復旧後でも有効な照会を期限内で待たせる | `ConnectionPolicy.WaitForConnection` |
 
-最初の照会で受け取った `frame` と、上の機器クラスの `switcher` を使う例です。照会後に再接続していたら、この切替は送りません。
+最初の照会で受け取った `frame` の接続番号を使い、切替要求に接続条件を指定します。照会後に再接続していたら、この切替は送りません。
 
 ```csharp
 var policy = ConnectionPolicy.ForConnection(frame.ConnectionNumber);
-await switcher.SwitchAsync(output: 1, input: 3, policy: policy);
+await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPolicy(policy));
 ```
 
-- `WithConnectionPolicy` の指定はクライアント全体の設定に優先します。省略時は、未接続時の新しい要求を断るかを `FailIfNotConnected`、切断時に送信待ちの要求を破棄するかを `FailPendingOnDisconnect` で選びます（既定はどちらも `false`）。
+- `WithConnectionPolicy` に表の接続条件を指定すると、その要求だけ設定を上書きします。省略時や `default` の場合はクライアントの設定に従います。未接続時の新しい要求を断るかは `FailIfNotConnected`、切断時に送信待ちの要求を破棄するかは `FailPendingOnDisconnect` で選びます（既定はどちらも `false`）。
 - 受付時に必要な接続がなければ `NotConnected`、接続を限定した要求が送信を待つ間に切れたら `ConnectionLost` です。どちらも `NotSent` です。接続中でも、指定した接続番号と異なれば `NotConnected` になります。
 - `ClientOptions.QueueTimeout`（既定 10 秒）は受付から送信開始までの制限時間です。接続待ちや順番待ちを含み、再接続しても延びません。期限切れ時に未接続なら `NotConnected`、接続中なら `QueueTimeout` です。
 - `ResponseTimeout`（既定 5 秒）は送信開始から応答がそろうまでの制限時間です。要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変更できます。
@@ -659,7 +658,7 @@ Console.WriteLine((await client.RequestAsync("P")).Text);
 
 設定の読み込み時に、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
 
-`Framing` をファイルに書かずに `Framing.Custom` を使う場合は、[設定一覧の手順](./docs/settings.ja.md#framing)に従い、`ClientOptions.FromConfiguration` → `Framing` の設定 → `AddClient` の順で登録します。
+`Framing` をファイルに書かずに `Framing.Custom` を使う場合は、`ClientOptions.FromConfiguration` の戻り値を `options` に格納し、`options.Framing` を設定してから `new DenbunClient(options)` に渡します。DI を使う場合は、[設定一覧の手順](./docs/settings.ja.md#framing)に従って `AddClient` で登録します。
 
 ### DI と設定ファイル
 
