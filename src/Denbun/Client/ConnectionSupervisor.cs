@@ -13,6 +13,7 @@ internal sealed class ConnectionSupervisor
   private readonly Action<Frame> _onNotification;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly CancellationTokenSource _stopping = new();
+  private readonly TaskCompletionSource<Task> _start = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
   private TaskCompletionSource<Connection> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private TaskCompletionSource<bool> _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -24,8 +25,7 @@ internal sealed class ConnectionSupervisor
       ClientMonitor monitor,
       Action<ConnectionStateChangedEventArgs> onStateChanged,
       Action<Frame> onNotification,
-      Func<Func<Frame, CancellationToken, Task<Reply>>?> getRequestHandler,
-      Task previous)
+      Func<Func<Frame, CancellationToken, Task<Reply>>?> getRequestHandler)
   {
     _options = options;
     _monitor = monitor;
@@ -34,12 +34,18 @@ internal sealed class ConnectionSupervisor
     _getRequestHandler = getRequestHandler;
     Queue = new OperationQueue(options.MaxQueuedOperations, operation => _monitor.Failed(operation, OperationQueue.Stopped()));
     Stopping = _stopping.Token;
+    Running = RunAsync();
+  }
+
+  /// <summary>開始通知から停止を呼べるよう、クライアントがこのインスタンスを保持してから呼ぶ。</summary>
+  public void Start(Task previous)
+  {
     if (previous.IsCompleted)
     {
       ChangeState(ConnectionState.Connecting);
     }
 
-    Running = Task.Run(() => RunAsync(previous));
+    _start.SetResult(previous);
   }
 
   /// <summary>切断まで含めて終わると完了する。失敗にはならない。</summary>
@@ -90,8 +96,9 @@ internal sealed class ConnectionSupervisor
     return Running;
   }
 
-  private async Task RunAsync(Task previous)
+  private async Task RunAsync()
   {
+    var previous = await _start.Task.ConfigureAwait(false);
     RequestTrace.Clear();
     // 待ち時間は短い接続が続いても延ばす。再試行の上限は初期化まで成功するたびに数え直す。
     var failures = 0;

@@ -7,6 +7,27 @@ namespace Denbun.Tests;
 
 public class ClientTests
 {
+  [Fact]
+  public async Task 初回の接続開始通知で停止したら_停止完了後に接続が残らない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var stop = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+    client.StateChanged += (_, e) =>
+    {
+      if (e.Current == ConnectionState.Connecting)
+      {
+        stop.TrySetResult(client.StopAsync());
+      }
+    };
+
+    client.Start();
+    var stopping = await stop.Task.WaitAsync(Wait.Limit);
+    await stopping.WaitAsync(Wait.Limit);
+    Assert.Equal(ConnectionState.Stopped, client.State);
+    Assert.True(client.Supervisor!.Running.IsCompleted);
+  }
+
   private static int GetUnusedPort()
   {
     using var device = new FakeDevice();

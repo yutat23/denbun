@@ -115,13 +115,14 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
         return;
       }
 
+      var previous = _supervisor?.Running ?? Task.CompletedTask;
       _supervisor = new ConnectionSupervisor(
           _options,
           _monitor,
           _stateChanges.Post,
           _notifications.Post,
-          () => _requestHandler,
-          _supervisor?.Running ?? Task.CompletedTask);
+          () => _requestHandler);
+      _supervisor.Start(previous);
       foreach (var poller in _pollers)
       {
         Run(poller, _supervisor);
@@ -293,7 +294,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>次回から照会を止める。既に順番待ちや実行中の 1 回は最後まで処理する。未登録なら false。</summary>
   public bool PausePoll(long id) => UpdatePoll(id, paused: true);
 
-  /// <summary>一時停止していた照会を再開する。接続中であれば間隔を待たずに照会する。未登録なら false。</summary>
+  /// <summary>一時停止していた照会を再開する。接続中なら、実行中の回の処理が終わり次第、間隔を待たずに照会する。未登録なら false。</summary>
   public bool ResumePoll(long id) => UpdatePoll(id, paused: false);
 
   /// <summary>照会の間隔を変える。次回を待っている場合は前回の処理完了から数え直す。未登録なら false。</summary>

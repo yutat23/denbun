@@ -7,6 +7,33 @@ public class PollTests
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
   [Fact]
+  public async Task 結果の処理中に停止と再開をしても_完了後すぐに一度だけ照会する()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var poll = client.Poll(Status, TimeSpan.FromMinutes(1), (_, token) =>
+    {
+      entered.TrySetResult();
+      return release.Task.WaitAsync(token);
+    });
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("OK\r");
+    await entered.Task.WaitAsync(Wait.Limit);
+    var id = Assert.Single(client.GetPolls()).Id;
+    Assert.True(client.PausePoll(id));
+    Assert.True(client.ResumePoll(id));
+    await link.AssertSilentAsync();
+    release.SetResult();
+    Assert.Equal("P", await link.ReadAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+    await link.WriteAsync("OK\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == 2, "再開後の照会");
+    await link.AssertSilentAsync();
+  }
+
+  [Fact]
   public async Task 送信待ちの照会があるときに自動停止してもエラーにせず_再開できる()
   {
     using var device = new FakeDevice();

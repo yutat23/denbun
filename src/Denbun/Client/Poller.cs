@@ -10,6 +10,7 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
 
   private readonly object _gate = new();
   private readonly Stopwatch _sinceCompletion = new();
+  private bool _resumePending;
   private PollSnapshot _snapshot = initial;
   private TaskCompletionSource<bool> _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -36,7 +37,8 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
 
       if (_snapshot.IsPaused && !next.IsPaused)
       {
-        _sinceCompletion.Reset();
+        // 実行中の回がこの後で完了しても、次の照会まで待たせない。
+        _resumePending = true;
       }
 
       _snapshot = next;
@@ -100,6 +102,7 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
         {
           // 接続ごとに一度だけ待ち始める。間隔の変更で待ち始めの時刻をずらさない。
           previous = connection;
+          _resumePending = false;
           _sinceCompletion.Restart();
         }
 
@@ -110,8 +113,9 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
         else
         {
           var delay = _snapshot.Interval - _sinceCompletion.Elapsed;
-          if (previous != connection || !_sinceCompletion.IsRunning || delay <= TimeSpan.Zero)
+          if (_resumePending || previous != connection || !_sinceCompletion.IsRunning || delay <= TimeSpan.Zero)
           {
+            _resumePending = false;
             return (connection, _snapshot.Interval);
           }
 
