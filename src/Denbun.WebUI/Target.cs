@@ -36,8 +36,15 @@ internal sealed record TargetStatus
 
   public long Connections { get; init; }
 
+  public PollStatus[]? Polls { get; init; }
+
   public SessionStatus[]? Sessions { get; init; }
 }
+
+/// <summary>電文や例外の内容を含めず、登録ごとの集計と失敗の種類だけを送る。</summary>
+internal sealed record PollStatus(
+    long Id, string Name, double IntervalMs, bool IsPaused, long SuccessCount, long FailureCount, long ConsecutiveFailures,
+    DateTimeOffset? LastSuccessAt, DateTimeOffset? LastFailureAt, PollFailure? LastFailure, string? LastFailureReason);
 
 /// <summary>接続 1 回分の状態。件数は、この接続の監視を始めてから数える。</summary>
 internal sealed record SessionStatus(
@@ -156,6 +163,9 @@ internal sealed class ClientTarget : Target
       Queued = snapshot.QueuedOperations,
       Dropped = snapshot.DroppedNotifications,
       Connections = snapshot.ConnectionCount,
+      Polls = [.. _client.GetPolls().Select(static p => new PollStatus(
+          p.Id, p.Name, p.Interval.TotalMilliseconds, p.IsPaused, p.SuccessCount, p.FailureCount, p.ConsecutiveFailures,
+          p.LastSuccessAt, p.LastFailureAt, p.LastFailure, p.LastFailureReason?.ToString()))],
     };
   }
 

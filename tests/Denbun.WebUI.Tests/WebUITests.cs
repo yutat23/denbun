@@ -18,6 +18,47 @@ namespace Denbun.Tests;
 public class WebUITests
 {
   [Fact]
+  public async Task 定期照会の集計と設定変更が電文を記録しなくても届き_例外の内容は出ない()
+  {
+    await using var site = await Site.StartAsync(o => o.RecordMessages = false);
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    Assert.Empty((await stream.ReadAsync()).Data.GetProperty("targets")[0].GetProperty("polls").EnumerateArray());
+    var request = Request.Create("PRIVATE").Parse(response => response.Last.Text);
+    using var ok = site.Client.Poll("状態", request, TimeSpan.FromMinutes(1), (_, _) => Task.CompletedTask);
+    using var failed = site.Client.Poll(request, TimeSpan.FromSeconds(30), (_, _) => throw new Exception("SECRET"));
+    JsonElement polls;
+    do
+    {
+      var data = (await stream.ReadAsync()).Data;
+      Assert.DoesNotContain("PRIVATE", data.GetRawText());
+      Assert.DoesNotContain("SECRET", data.GetRawText());
+      polls = data.GetProperty("targets")[0].GetProperty("polls");
+    }
+    while (polls.GetArrayLength() != 2 || !polls[0].TryGetProperty("lastSuccessAt", out _) || !polls[1].TryGetProperty("lastFailureAt", out _));
+
+    Assert.Equal("状態", polls[0].GetProperty("name").GetString());
+    Assert.Equal(1, polls[0].GetProperty("successCount").GetInt32());
+    Assert.Equal("resultHandler", polls[1].GetProperty("lastFailure").GetString());
+    Assert.Equal(1, polls[1].GetProperty("consecutiveFailures").GetInt32());
+    var id = polls[1].GetProperty("id").GetInt64();
+    Assert.Equal($"Poll #{id}", polls[1].GetProperty("name").GetString());
+
+    site.Client.PausePoll(id);
+    site.Client.ChangePollInterval(id, TimeSpan.FromMilliseconds(250));
+    ok.Dispose();
+    do
+    {
+      polls = (await stream.ReadAsync()).Data.GetProperty("targets")[0].GetProperty("polls");
+    }
+    while (polls.GetArrayLength() != 1);
+    Assert.True(polls[0].GetProperty("isPaused").GetBoolean());
+    Assert.Equal(250, polls[0].GetProperty("intervalMs").GetInt32());
+    failed.Dispose();
+    Assert.Empty((await stream.ReadAsync()).Data.GetProperty("targets")[0].GetProperty("polls").EnumerateArray());
+  }
+
+  [Fact]
   public async Task 画面を開くと_接続先の状態とこれまでの記録が届き_その後は増えた分だけが届く()
   {
     await using var site = await Site.StartAsync();

@@ -66,7 +66,7 @@ else
       Console.WriteLine($"通知 {frame.Text}");
       return Task.CompletedTask;
     })
-    .Poll(Request.Create("?GET").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, state, _) =>
+    .Poll("映像切替状態", Request.Create("?GET").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, state, _) =>
     {
       // 再接続時にも照会する。切断中の通知は届かない。
       Console.WriteLine($"現在 {state}");

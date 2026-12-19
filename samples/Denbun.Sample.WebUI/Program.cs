@@ -21,6 +21,11 @@ builder.Services.AddSingleton(_ =>
       return Reply.Text(string.Join(';', routing));
     }
 
+    if (frame.Text == "TEMP")
+    {
+      return Reply.Text("36");
+    }
+
     var parts = frame.Text.TrimStart('X').Split('=');
     if (parts.Length == 2 && int.TryParse(parts[0], out var output) && output is >= 1 and <= 4 && int.TryParse(parts[1], out var input))
     {
@@ -36,7 +41,8 @@ builder.Services.AddSingleton(_ =>
 builder.Services.AddDenbun(denbun =>
 {
   denbun.AddClient("映像切替器", new ClientOptions { Host = "127.0.0.1", Port = 15401, Framing = framing, ResponseTimeout = TimeSpan.FromSeconds(2) })
-      .Poll(Request.Create("P").Parse(response => response.Last.Text), TimeSpan.FromSeconds(3), (_, _, _) => Task.CompletedTask);
+      .Poll("映像切替状態", Request.Create("P").Parse(response => response.Last.Text), TimeSpan.FromSeconds(3), (_, _, _) => Task.CompletedTask)
+      .Poll("機器温度", Request.Create("TEMP").Parse(response => response.Last.Text), TimeSpan.FromSeconds(10), (_, _, _) => Task.CompletedTask);
 
   // 電源が入っていない機器。つながらないときの見え方が分かる
   denbun.AddClient("照明", new ClientOptions { Host = "127.0.0.1", Port = 15402, Framing = framing });

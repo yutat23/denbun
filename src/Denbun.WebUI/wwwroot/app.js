@@ -19,7 +19,7 @@ const STATES = { connected: '接続中', connecting: '接続しています', fa
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
   ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'overview', 'stats', 'chart',
-    'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
+    'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
     'send-text', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
     .map((id) => [id.replace(/-(.)/g, (_, c) => c.toUpperCase()), $(id)]));
@@ -587,6 +587,51 @@ function renderTerminals(target, items) {
   return current?.connections;
 }
 
+/* ---- 定期照会 ---- */
+
+function pollState(p, state, since) {
+  if (p.isPaused) return '一時停止';
+  if (state === 'stopped') return '停止中';
+  if (state !== 'connected') return '接続待ち';
+  if (p.consecutiveFailures) return '失敗';
+  if (!p.lastSuccessAt || new Date(p.lastSuccessAt) < new Date(since)) return '初回待ち';
+  return '正常';
+}
+
+function pollFailure(p) {
+  if (p.lastFailure === 'resultHandler') return '結果処理の失敗';
+  if (p.lastFailure === 'rejected') return '機器が拒否';
+  return REASONS[p.lastFailureReason] ?? '照会失敗';
+}
+
+function pollInterval(ms) {
+  if (ms < 1000) return `${ms} ms`;
+  if (ms % 60000 === 0) return `${ms / 60000}分`;
+  return `${ms / 1000}秒`;
+}
+
+function renderPolls(target) {
+  ui.polls.hidden = !target?.polls?.length;
+  if (ui.polls.hidden) return;
+  const signature = JSON.stringify([formatDay(now()), target.id, target.state, target.since, target.polls]);
+  setChildren(ui.pollRows, signature, () => target.polls.map((p) => {
+    const state = pollState(p, target.state, target.since);
+    const tone = state === '正常' ? 'connected' : state === '失敗' ? 'failing' : '';
+    const failure = p.lastFailureAt ? `${formatSince(new Date(p.lastFailureAt))} ${pollFailure(p)}` : '';
+    const count = (label, n) => h('td', { 'data-label': label }, (n ?? 0).toLocaleString());
+    return h('tr', null,
+      h('th', { scope: 'row' }, h('small', null, `#${p.id}`), ' ', p.name),
+      h('td', { 'data-label': '間隔' }, pollInterval(p.intervalMs)),
+      h('td', { class: 'poll-state' },
+        h('span', { class: tone }, h('i', { class: `lamp ${tone}` }), state),
+        p.consecutiveFailures ? h('small', { class: 'bad' }, failure) : null),
+      h('td', { 'data-label': '最終成功' }, p.lastSuccessAt ? formatSince(new Date(p.lastSuccessAt)) : '—'),
+      count('成功', p.successCount),
+      h('td', { 'data-label': '失敗', title: failure || null }, (p.failureCount ?? 0).toLocaleString()),
+      count('連続失敗', p.consecutiveFailures));
+  }));
+}
+
 /* ---- 接続先と要点 ---- */
 
 function targetNote(target) {
@@ -649,6 +694,7 @@ function renderHead() {
 
   const items = logs.get(selected)?.items ?? [];
   ui.hidePolls.parentElement.hidden = target?.kind === 'server';
+  renderPolls(target);
   const connections = renderTerminals(target, items);
   ui.overview.hidden = !target;
   if (!target) return;

@@ -9,6 +9,22 @@ public class AppScriptTests
 {
   private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "app.js")));
 
+  [Fact]
+  public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
+  {
+    var engine = Load("REASONS", "pollState", "pollFailure", "pollInterval");
+    engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'};");
+    Assert.Equal("初回待ち", engine.Evaluate("pollState({}, 'connected', 500)").AsString());
+    Assert.Equal("正常", engine.Evaluate("pollState(p, 'connected', 500)").AsString());
+    Assert.Equal("接続待ち", engine.Evaluate("pollState(p, 'failing', 1500)").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("pollState(p, 'connected', 2000)").AsString());
+    Assert.Equal("失敗", engine.Evaluate("pollState({...p, consecutiveFailures: 2}, 'connected', 500)").AsString());
+    Assert.Equal("一時停止", engine.Evaluate("pollState({...p, isPaused: true}, 'connected', 500)").AsString());
+    Assert.Equal("結果処理の失敗", engine.Evaluate("pollFailure(p)").AsString());
+    Assert.Equal("応答なし", engine.Evaluate("pollFailure({lastFailureReason: 'ResponseTimeout'})").AsString());
+    Assert.Equal("250 ms,1.5秒,1分", engine.Evaluate("[250,1500,60000].map(pollInterval).join(',')").AsString());
+  }
+
   /// <summary>送信の記録。planned は送る予定の電文数。</summary>
   private static object Sent(int planned, params string[] messages) => new { kind = "sending", planned, messages };
 
