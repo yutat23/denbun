@@ -77,6 +77,39 @@ public sealed class ReadmeTests
   }
 
   [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task 照会と同じ接続でだけ切り替える例は_再接続後に古い指示を送らない(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var change = Find(readme, "csharp", c => c.Contains("ConnectionPolicy.ForConnection(frame.ConnectionNumber)"));
+    var program = Connect(First(readme), stub) + "\n" + $$"""
+        var switcher = new Switcher(client);
+        async Task ChangeAsync()
+        {
+            {{change}}
+        }
+
+        await ChangeAsync();
+        await client.StopAsync();
+        client.Start();
+        await client.WaitForConnectionAsync();
+        try
+        {
+            await ChangeAsync();
+        }
+        catch (DenbunException ex)
+        {
+            Console.WriteLine($"{ex.Reason} / {ex.Delivery}");
+        }
+        """;
+
+    var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
+
+    Assert.Equal(["1;2;3", "#", "NotConnected / NotSent"], Lines(output));
+    Assert.Equal(["P", "X1=3"], stub.Received);
+  }
+
+  [Theory]
   [InlineData("README.ja.md", Mode.Normal, "")]
   [InlineData("README.md", Mode.Normal, "")]
   [InlineData("README.ja.md", Mode.Reject, "拒否されました: 機器が拒否しました")]

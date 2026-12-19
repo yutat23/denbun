@@ -105,12 +105,14 @@ sealed class Switcher(DenbunClient client)
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
 
-    public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+    public Task SwitchAsync(int output, int input, ConnectionPolicy policy = default,
+        CancellationToken cancellationToken = default)
         => client.RequestAsync(
-            Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
-                ? true
-                // A query response also ends with #. If there is a body, this is not the switch response
-                : throw new FormatException("The switch response has a body")),
+            Request.Create($"X{output}={input}").WithConnectionPolicy(policy)
+                .Parse(response => GetBody(response) is ""
+                    ? true
+                    // Query replies also end in #. A body here indicates an unexpected reply.
+                    : throw new FormatException("The switch response has a body")),
             cancellationToken);
 
     // The terminator decides the outcome: ? and ! are rejections, anything else is unexpected
@@ -170,20 +172,33 @@ catch (DenbunException ex)
 | The device rejected the request | The `DeviceException` thrown in `Parse` | Kept |
 | The response could not be interpreted | `DenbunException` (`ProtocolViolation`). The original exception is `InnerException` | Replaced |
 
-- Messages are never resent automatically.
-- By default, when the connection drops, requests not yet sent wait up to `QueueTimeout` for the next connection. If a device must not act on stale commands after reconnecting, set `ClientOptions.FailPendingOnDisconnect` to `true`. Requests waiting to be sent when the connection drops then fail with `ConnectionLost` / `NotSent`. Use `FailIfNotConnected` separately for requests submitted after a drop or before the first connection.
-- Use `Request.Create("ON").WithConnectionPolicy(ConnectionPolicy.CurrentOnly)` for controls. They fail immediately with `NotConnected` when offline or `ConnectionLost` if disconnected while queued, both with `NotSent`. Use `ConnectionPolicy.WaitForConnection` for queries that can wait for a connection within their deadline. Omitting the policy keeps `FailIfNotConnected` and `FailPendingOnDisconnect` in effect.
-- After a response timeout the connection is replaced, so that a late response is never taken as the response to the next request.
-- If timeouts or uninterpretable responses continue after reconnecting, the reconnect delay grows up to `ReconnectMaxDelay` (30 seconds by default). However, while a request is waiting to be sent, the delay is shortened to `ReconnectInitialDelay` (1 second by default).
-- The reason `NotConnected` means the connection wait expired or `FailIfNotConnected = true` rejected a new operation while offline. The reason `QueueTimeout` means it was connected but could not start sending in time (for example, while waiting for earlier requests, the send interval, or a reply to a device request).
-- Canceling after sending has started only stops the caller from waiting. The response is still received and checked in the background, so a timeout or an uninterpretable response still replaces the connection.
+- **Once sending starts, denbun never automatically resends the command.** The device may have executed it. If the outcome of a switch is unknown, query the state with the same client.
+- A response timeout closes the connection so a late reply cannot be mistaken for the next response.
+- Canceling after sending starts ends the caller's wait. denbun continues to check the response and record the outcome. A timeout or an uninterpretable response closes the connection.
 - Custom length or type checks can expose received values in `DenbunException.Message`. Treat `InnerException` and `ToString()` as sensitive too.
 
-With the defaults, you can keep sending requests through the same client after a failure. There is no need to wait for the reconnection (requests wait for the connection within their queue timeout). After a switch whose result is unknown, query the state to find out.
+### Choosing a queue timeout and connection policy
 
-Timeouts are set in `ClientOptions`. `QueueTimeout` (10 seconds by default) covers the time from when a request is queued until sending starts; `ResponseTimeout` (5 seconds by default) covers the time from when sending starts until the response is complete.
-`QueueTimeout` covers both waiting for the connection and waiting for earlier requests.
-Use `WithQueueTimeout` and `WithResponseTimeout` to change them per request.
+By default, queued requests can survive a brief disconnect so users do not have to repeat their actions. Choose **how long to wait** and **which connection to use** independently.
+
+| Goal | Per-request setting |
+|---|---|
+| Allow reconnection if sending starts within two seconds | `WithQueueTimeout(TimeSpan.FromSeconds(2))` and `ConnectionPolicy.WaitForConnection` |
+| Limit a manual switch to the connection active at submission | `ConnectionPolicy.CurrentOnly` |
+| Switch only on the connection that supplied the displayed state | `ConnectionPolicy.ForConnection(number)` |
+| Let a query wait for recovery within its deadline | `ConnectionPolicy.WaitForConnection` |
+
+Use `frame` from the first query and `switcher` from the device class example. If the client has reconnected since that query, it will skip this switch.
+
+```csharp
+var policy = ConnectionPolicy.ForConnection(frame.ConnectionNumber);
+await switcher.SwitchAsync(output: 1, input: 3, policy: policy);
+```
+
+- `WithConnectionPolicy` takes precedence over client settings. By default, `FailIfNotConnected` controls whether to reject new requests while offline and `FailPendingOnDisconnect` controls whether to discard queued requests at disconnect. Both default to `false`.
+- An unavailable connection at submission gives `NotConnected` when a specific or current connection is required. Losing that connection while queued gives `ConnectionLost`. Both report `NotSent`. A different connection number triggers `NotConnected` even if the client is connected.
+- `ClientOptions.QueueTimeout` (10 seconds by default) covers the time from submission to the start of sending, including waiting for a connection or earlier requests. Reconnecting does not extend it. Expiry gives `NotConnected` if offline or `QueueTimeout` if connected.
+- `ResponseTimeout` (5 seconds by default) covers sending through receipt of the entire response. Use `WithQueueTimeout` and `WithResponseTimeout` to override these limits per request.
 
 ### Reconnection settings
 
@@ -191,7 +206,8 @@ Clients reconnect automatically by default. Choose the behavior for each client.
 
 - Set `AutoReconnect = false` for one attempt. The client stops on failure or disconnection.
 - Set `MaxReconnectAttempts = 3` for up to three retries after the initial attempt. Successful initialization resets the count. Call `Start()` to restart a stopped client.
-- Set `ReconnectStrategy = ReconnectStrategy.Fixed` to wait `ReconnectInitialDelay` between retries. The default is `ExponentialBackoff`.
+- The default `ExponentialBackoff` increases the delay after repeated failures up to `ReconnectMaxDelay` (30 seconds by default). Pending requests shorten the delay to `ReconnectInitialDelay` (one second by default), except after an initialization failure.
+- For a constant delay, set `ReconnectStrategy = ReconnectStrategy.Fixed` and choose the interval with `ReconnectInitialDelay`.
 
 The [settings reference](./docs/settings.md) lists all settings and defaults, including TCP KeepAlive timing, retry limits and behavior while offline.
 
@@ -262,7 +278,11 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 By default the first poll runs on connection and subsequent polls run at the given interval. Ordinary requests go first. If there is no response the connection is replaced, so polling also works as a health check.
 
-`Poll` can be called before or after the client starts. Dispose the returned object to stop polling. Polling pauses while disconnected. Set `ClientOptions.PollOnConnect = false` to wait one interval on initial connection, on reconnection and when registering a poll while connected. The default is `true`. The interval is counted from the end of the previous run. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
+Call `Poll` before or after starting the client. Dispose the returned registration to stop polling.
+
+- By default a poll runs immediately upon connection, reconnection or registration while connected. Set `ClientOptions.PollOnConnect = false` to wait one interval before the first query.
+- The interval starts when the previous run finishes processing its result. Polls pause while offline.
+- To turn on the device before the first query, finish that operation before calling `Poll`.
 
 A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
 
@@ -309,7 +329,7 @@ var options = new ClientOptions
 ```
 
 - The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it.
-- Only the connection is replaced. A request waiting for its response fails with `PossiblySent`; requests not yet sent wait up to `QueueTimeout` for the next connection (or fail with `NotSent` if `FailPendingOnDisconnect` is `true`).
+- A request waiting for a reply fails with `PossiblySent`. Depending on the [connection policy](#choosing-a-queue-timeout-and-connection-policy), queued requests wait for the next connection or fail with `NotSent`.
 - The idle time counts from the last receive, not from sending, so it is independent of the response timeout. For example, with `ReceiveIdleTimeout` at 90 seconds and `ResponseTimeout` at 5 seconds, a request sent 89 seconds after the last receive sees the connection replaced after about 1 second and fails with `ConnectionLost` / `PossiblySent`.
 
 ### Notifications from the device
@@ -425,20 +445,20 @@ var options = new ClientOptions
 };
 ```
 
-- Until it returns, the state stays `Connecting`. Requests wait in the queue.
+- The state remains `Connecting` until initialization finishes. By default, ordinary requests wait in the queue.
 - `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
 - Do not call normal operations such as `RequestAsync` on the same client here. They wait for this step to finish, so they would not proceed until the time limit passes.
 - **Read the result before returning.** What arrives after it returns is logged as usual, and can be mistaken for the response to the first request. For a device that sends nothing after a successful login, you may return right after sending, but you cannot tell whether the login succeeded.
 - Include any trailing symbols and spaces of the prompt in the text passed to `ReceiveUntilAsync`. Whatever follows the match is left for the next receive.
 - Pass `token` to your own waits and reads in the handler as well. A handler that does not return after the timeout keeps running after the reconnect.
 - Time spent on the login counts toward a request's `QueueTimeout`.
-- Nothing sent or received here appears in logs, traces or the Web UI, even with `LogMessages` (which logs message contents at Information level). Only the direction and byte count are logged, at Debug level.
+- Data sent or read by initialization operations is excluded from logs, traces and the Web UI even with `LogMessages` enabled. Only the direction and byte count are logged at Debug level.
 - When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
-- A `DeviceException` message goes to the warning log. If this was the last connection failure, it is also in the `InnerException` of `NotConnected` for operations that timed out waiting for the connection. It is kept out of `GetSnapshot().LastError` and the trace `Error`, and given separately in `LastDeviceMessage` and `DeviceMessage`. The monitoring page shows it only when `RecordMessages` is `true`.
+- A `DeviceException` during initialization produces a warning. If this was the latest connection failure, its message is also in the `InnerException` of `NotConnected` on queue expiry or immediate rejection while offline. The snapshot stores the message in `LastDeviceMessage` separately from `LastError`. The trace stores it in `DeviceMessage` separately from `Error`. The monitoring page shows it only when `RecordMessages` is active for that target.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
 - By default, denbun drops frames containing unread bytes from initialization or bytes immediately available on the socket when the callback returns. It does not log their contents.
-- **If normal messages can follow the registration reply immediately**, call `session.CompleteHandshake()` after validating the final reply and return. Normal classification and logging start at the first unread byte, including partial frames. Use this only if no credentials remain in the unread data. Further initialization I/O is disabled. Failed initialization never forwards unread data.
-- If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
+- **If notifications or requests follow the login or registration reply immediately**, call `session.CompleteHandshake()` after validating the final reply and return. On success, normal classification and logging start at the first unread byte, including partial frames. Use this only if no credentials remain in the unread data. Further initialization I/O is disabled. Failed initialization never forwards unread data.
+- An exception or expiry of `InitializationTimeout` closes the connection. If the [reconnection settings](#reconnection-settings) allow retries, the default delay doubles up to the limit. `Fixed` keeps the delay constant. Pending requests never shorten this delay, to avoid submitting a wrong password in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
 ### Server
@@ -530,7 +550,8 @@ foreach (var failure in result.Failures)
 
 - `RegisterAsync` is optional. Pending registrations count toward `MaxConnections`. Only registered connections appear in connection events, the session list and broadcasts when registration is enabled. Returning `null`, exceeding the deadline (10 seconds by default) or using an ID that is already connected closes the new connection. Logs and traces omit the registration message and reply.
 - In the terminal’s `InitializeAsync`, call `session.CompleteHandshake()` after verifying `READY`. The server can then send requests and notifications as soon as `SessionConnected` fires.
-- Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction. A response timeout closes the connection. Queued requests never carry over to another connection.
+- Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction.
+- An unmatched response closes the server connection with `ProtocolViolation`. The server discards an extra partial response if it knows the frame began during a previous operation. A response timeout also closes the connection. Queued requests never carry over to another connection.
 - `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
 - `ServerOptions.MaxQueuedSends` limits one-way sends waiting per session (default 1,000). Overflow returns `QueueFull` / `NotSent` for the affected session. Broadcasts list it in `result.Failures`. Read `session.QueuedSends` for the current depth.
 
@@ -610,7 +631,9 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("P")).Text);
 ```
 
-It can hold the endpoint, timeouts, the send interval, delimiters and so on. `Classify`, `InitializeAsync` and `Framing.Custom` are set in code. Unknown keys and unreadable values throw when the configuration is read; missing required settings and out-of-range values throw when the client is created. To keep the message format (`Framing`, `Classify`) in a device class instead, see chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese).
+Reading the configuration checks unknown keys, unreadable values and delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese) shows how to keep framing in the device class.
+
+If the file omits `Framing` and you use `Framing.Custom`, call `ClientOptions.FromConfiguration`, set `Framing` and then call `AddClient`. See the [settings reference](./docs/settings.md#framing).
 
 ### Dependency injection and configuration
 
@@ -762,13 +785,15 @@ With `SendInterval` set and `PrecededBy` in use, a single operation emits a `Tra
 
 Set `ClientOptions.SuppressMessageContent` or `ServerOptions.SuppressMessageContent` to `true` for sensitive connections. This withholds exception objects and payloads from library logs and applies `RecordMessages = false` to that target in the monitoring page, regardless of log level. Application exceptions, `Traced` and your own logs are unaffected. The table describes the default (`false`).
 
+The application controls log destinations, levels and retention. Supply a logger or configure logging through DI to enable output.
+
 | Output | What it keeps | How to keep message content out |
 |---|---|---|
 | Message logs (client and server) | Message content, at Information when `LogMessages` is `true`, otherwise at Debug | Set `LogMessages` to `false` and log at Information or above |
 | Warnings and errors (uninterpretable replies, unterminated received data, device requests that could not be handled, notifications with no handler) | The received content, regardless of `LogMessages`, so it can be compared with the specification | `SuppressMessageContent = true` |
 | Exceptions | Custom length or type checks can expose received values in `DenbunException.Message`. Treat `InnerException` and `ToString()` as sensitive too. | Restrict storage if you log whole exceptions |
-| `DeviceException` messages | The text you write in `Parse` or during initialization. It reaches the caller, the logs and the monitoring page | Do not put received data or credentials in it |
-| Initialization (`InitializeAsync`) | Direction and byte counts (Debug), where it failed and the exception type. A `DeviceException` message is kept in the warning log and in the `InnerException` of waiting operations | Do not put received data or credentials in `DeviceException` messages |
+| `DeviceException` from `Parse` on an ordinary request | The caller receives the exception and the `Rejected` trace carries its message. A rejection alone does not generate a warning. | Keep received content and credentials out of messages |
+| Initialization (`InitializeAsync`) | Direction and byte counts (Debug), failing step and exception type. A `DeviceException` message goes to the warning logger and may appear in the `InnerException` of `NotConnected`. | Keep credentials out of messages. Unread data handed off by `CompleteHandshake()` follows normal recording rules. |
 | `Traced` events | Message content | Up to the subscriber |
 | Monitoring page history and connection status | Message content, terminal IDs and `DeviceException` messages | Set `RecordMessages` to `false` to hide these. Session numbers, addresses, timestamps, lengths, result types and counts remain visible |
 | Log and result of sends from the monitoring page | Sender, target and result, plus the content when `RecordMessages` is `true` | Set `RecordMessages` to `false`. The length is logged instead of the content, and characters that could not be encoded are not shown |

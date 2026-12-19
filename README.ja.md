@@ -7,7 +7,7 @@
 ## 向いている用途
 
 映像切替器、電源制御器、計測器など、`P` + CR を送ると `1;2;3#` が返るような機器に向いています。
-終端の付け外し、要求と応答の対応付け、再接続、期限(タイムアウト)の管理を引き受けます。
+送信時に終端を付け、受信時に終端で電文を区切ります。要求と応答の対応付け、再接続、タイムアウトの管理も行います。
 
 - 操作端末に `DenbunClient`、制御サーバーに `DenbunServer` を使えます。機器の代わりに応答するスタブも書けます。
 - 区切り文字で終わる電文、長さを書いた欄を持つ電文、バイナリの電文を扱えます。
@@ -103,12 +103,14 @@ sealed class Switcher(DenbunClient client)
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
 
-    public Task SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
+    public Task SwitchAsync(int output, int input, ConnectionPolicy policy = default,
+        CancellationToken cancellationToken = default)
         => client.RequestAsync(
-            Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
-                ? true
-                // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
-                : throw new FormatException("切替の応答に本文があります")),
+            Request.Create($"X{output}={input}").WithConnectionPolicy(policy)
+                .Parse(response => GetBody(response) is ""
+                    ? true
+                    // 照会の応答も # で終わる。本文があれば切替の応答ではない
+                    : throw new FormatException("切替の応答に本文があります")),
             cancellationToken);
 
     // 終端で成否を分ける。? と ! は機器の拒否、それ以外は想定外の応答
@@ -170,20 +172,33 @@ catch (DenbunException ex)
 | 機器が拒否した | `Parse` の中で投げた `DeviceException` | そのまま |
 | 応答を解釈できなかった | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
 
-- 電文を自動で送り直すことはありません。
-- 接続が切れたとき、まだ送信を始めていない要求は、既定では `QueueTimeout` まで次の接続を待って送ります。つなぎ直した後に古い指示で機器が動くと困る場合は、`ClientOptions.FailPendingOnDisconnect` を `true` にします。すると、切れた時点で送信を待っていた要求は、`ConnectionLost` / `NotSent` で失敗します。切断後や初回接続前に受け付ける新しい要求の扱いは、別に `FailIfNotConnected` で選びます。
-- 同じクライアントで操作と照会を使い分けるには、操作に `Request.Create("ON").WithConnectionPolicy(ConnectionPolicy.CurrentOnly)` を指定します。未接続なら直ちに `NotConnected`、送信待ちに切れたら `ConnectionLost` になり、どちらも `NotSent` です。照会を期限内で次の接続まで待たせるには `ConnectionPolicy.WaitForConnection` を指定します。指定しなければ `FailIfNotConnected` と `FailPendingOnDisconnect` の設定に従います。
-- 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
-- つなぎ直した後も期限切れや解釈できない応答が続く場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
-- 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合と、`FailIfNotConnected = true` で未接続のため直ちに断った場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。
-- 送信を始めた後にキャンセルすると、待つのだけをやめます。機器の応答は裏で受け取って確かめるので、期限切れや解釈できない応答なら、接続を作り直します。
+- **送信を開始した電文は自動で送り直しません。** 機器が操作を実行した可能性があるためです。切替の結果が分からないときは、同じクライアントで状態を照会してください。
+- 応答の期限を過ぎると接続を閉じます。遅れて届いた応答を、次の要求の応答と取り違えないためです。
+- 送信開始後にキャンセルすると、呼び出し元の待機は終わります。denbun は応答の検査と結果の記録を続けます。応答が期限内にそろわない場合や、応答を解釈できない場合は接続を閉じます。
 - 独自の長さや種別の判定で受信値が `DenbunException.Message` に含まれる場合があります。`InnerException` や `ToString()` にも注意してください。
 
-既定では失敗の後も、同じクライアントにそのまま要求を出せます。つなぎ直すのを待つ必要はありません(要求は待ち期限まで接続を待ちます)。結果が分からない切替の後は、状態を照会して確かめます。
+### 送信までの期限と接続条件を選ぶ
 
-期限は `ClientOptions` で決めます。`QueueTimeout`(既定 10 秒)は要求を受け付けてから送信を始めるまで、`ResponseTimeout`(既定 5 秒)は送信を始めてから応答がそろうまでです。
-`QueueTimeout` には、接続を待つ時間と、先に並んだ要求を待つ時間の両方が含まれます。
-要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変えられます。
+短い瞬断のたびに操作をやり直さずに済むよう、既定では送信待ちの要求を次の接続に持ち越します。**待てる時間**と**どの接続で送ってよいか**は別々に指定できます。
+
+| 目的 | 要求に指定する設定 |
+|---|---|
+| 2 秒以内に送信を始められればよい。再接続も許可する | `WithQueueTimeout(TimeSpan.FromSeconds(2))` と `ConnectionPolicy.WaitForConnection` |
+| 手動切替を、要求を受け付けた時点の接続に限る | `ConnectionPolicy.CurrentOnly` |
+| 画面に表示した状態と同じ接続でだけ切り替える | `ConnectionPolicy.ForConnection(number)` |
+| 復旧後でも有効な照会を期限内で待たせる | `ConnectionPolicy.WaitForConnection` |
+
+最初の照会で受け取った `frame` と、上の機器クラスの `switcher` を使う例です。照会後に再接続していたら、この切替は送りません。
+
+```csharp
+var policy = ConnectionPolicy.ForConnection(frame.ConnectionNumber);
+await switcher.SwitchAsync(output: 1, input: 3, policy: policy);
+```
+
+- `WithConnectionPolicy` の指定はクライアント全体の設定に優先します。省略時は、未接続時の新しい要求を断るかを `FailIfNotConnected`、切断時に送信待ちの要求を破棄するかを `FailPendingOnDisconnect` で選びます（既定はどちらも `false`）。
+- 受付時に必要な接続がなければ `NotConnected`、接続を限定した要求が送信を待つ間に切れたら `ConnectionLost` です。どちらも `NotSent` です。接続中でも、指定した接続番号と異なれば `NotConnected` になります。
+- `ClientOptions.QueueTimeout`（既定 10 秒）は受付から送信開始までの制限時間です。接続待ちや順番待ちを含み、再接続しても延びません。期限切れ時に未接続なら `NotConnected`、接続中なら `QueueTimeout` です。
+- `ResponseTimeout`（既定 5 秒）は送信開始から応答がそろうまでの制限時間です。要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変更できます。
 
 ### 再接続の設定
 
@@ -191,7 +206,8 @@ catch (DenbunException ex)
 
 - 1 回だけ接続を試すには `AutoReconnect = false` にします。初回の失敗や切断で停止します。
 - 初回に加えて最大 3 回試すには `MaxReconnectAttempts = 3` を指定します。初期化まで成功すると回数を数え直します。停止後は `Start()` で再開できます。
-- 失敗時の待ち時間を固定するには `ReconnectStrategy = ReconnectStrategy.Fixed` にし、`ReconnectInitialDelay` に間隔を指定します。既定は `ExponentialBackoff` です。
+- 既定の `ExponentialBackoff` では、失敗が続くと再接続までの時間を `ReconnectMaxDelay`（既定 30 秒）まで延ばします。送信待ちの要求があると `ReconnectInitialDelay`（既定 1 秒）まで短縮しますが、初期化の失敗後は短縮しません。
+- 常に同じ間隔で再接続する場合は `ReconnectStrategy = ReconnectStrategy.Fixed` にし、`ReconnectInitialDelay` に間隔を指定します。
 
 [設定リファレンス](./docs/settings.ja.md)に、TCP KeepAlive の有効・無効、間隔、再試行回数、未接続時の動作を含む全設定項目と既定値をまとめています。
 
@@ -262,7 +278,11 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 既定では接続した直後と、その後は一定間隔で照会します。通常の要求を先に通し、応答がなければ接続を作り直すので、死活監視を兼ねます。
 
-`Poll` はクライアントを開始する前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。切断中は照会しません。`ClientOptions.PollOnConnect` は既定で `true` です。`false` にすると、初回接続・再接続・接続中の登録時も、指定した間隔を待ってから照会します。間隔は、前回の処理が終わってから数えます。起動時の操作(電源を入れるなど)を最初の照会より先に済ませたい場合は、その操作を終えてから `Poll` を呼びます。
+`Poll` はクライアントの開始前でも開始後でも登録できます。登録時の戻り値を `Dispose` すると解除できます。
+
+- 初回接続時、再接続時、接続中に登録したときは、既定ではすぐに照会します。`ClientOptions.PollOnConnect = false` にすると、最初の照会も指定した間隔だけ待ちます。
+- 次の照会までの間隔は、前回の結果処理が終わった時点から数えます。切断中は照会しません。
+- 電源を入れてから最初の照会を行う場合は、電源を入れる操作を終えてから `Poll` を呼びます。
 
 切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
 
@@ -309,7 +329,7 @@ var options = new ClientOptions
 ```
 
 - 接続直後の処理が終わってから数え、何か受信するたびに数え直します。電文の途中まででも、1 バイト届けば数え直します。こちらから送信しても数え直しません。
-- 作り直すのは接続だけです。応答を待っていた要求は `PossiblySent` で失敗し、まだ送っていない要求は `QueueTimeout` まで次の接続を待ちます(`FailPendingOnDisconnect` が `true` なら、`NotSent` で失敗します)。
+- 応答を待っていた要求は `PossiblySent` で失敗します。まだ送っていない要求は、[接続条件](#送信までの期限と接続条件を選ぶ)に従って次の接続を待つか、`NotSent` で失敗します。
 - 無受信の時間は最後の受信から数えるので、応答の期限とは起点が違います。たとえば `ReceiveIdleTimeout` が 90 秒、`ResponseTimeout` が 5 秒で、最後の受信から 89 秒後に要求を送ると、約 1 秒で接続を作り直し、その要求は `ConnectionLost` / `PossiblySent` で失敗します。
 
 ### 機器からの通知
@@ -405,7 +425,7 @@ client.Start();
 
 ### 接続直後の処理(ログインなど)
 
-接続するとパスワードを求める機器では、`InitializeAsync` を設定します。接続するたびに、要求も定期照会も送る前に実行します。
+接続するたびにログインが必要な機器では、接続直後の処理（初期化）を `InitializeAsync` に設定します。通常の要求や定期照会を送る前に実行します。
 
 ```csharp
 var options = new ClientOptions
@@ -425,20 +445,20 @@ var options = new ClientOptions
 };
 ```
 
-- 終わるまで、状態は `Connecting` のままです。要求は列で待ちます。
+- 初期化が終わるまで接続状態は `Connecting` です。通常の要求は既定では送信を待ちます。
 - `session` でできるのは、`SendAsync`、`SendRawAsync`、`ReceiveAsync`(1 電文)、`ReceiveUntilAsync`(指定した文字列が現れるまで)です。1 つずつ `await` してください。電文は `Classify` を通しません。
 - `InitializeAsync` の中で、同じクライアントの `RequestAsync` などの通常の操作を呼ばないでください。通常の操作は接続直後の処理が終わるのを待つので、期限が切れるまで進みません。
 - **結果まで読んでから戻ってください。** 戻った後に届いたものは通常どおりログに残り、最初の要求の応答に見えることもあります。認証の後に何も返さない機器では、送るだけで戻って構いませんが、認証が通ったかは確かめられません。
 - `ReceiveUntilAsync` に渡す文字列には、プロンプトの末尾の記号や空白も含めてください。一致した文字列より後ろは、次の受信に残ります。
 - 処理の中で自分で書く待ちや読み込みにも、`token` を渡してください。期限が切れても戻らない処理は、つなぎ直した後も残ります。
 - 接続直後の処理を待つ時間も、要求の `QueueTimeout` に含みます。
-- 接続直後の処理で送受信した内容は、電文を Information レベルで記録する `LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。デバッグログに、送信か受信かとバイト数だけを残します。
+- 初期化用の操作で送った内容と読み取った内容は、`LogMessages` を有効にしてもログ、トレース、監視画面に表示しません。Debug レベルで送受信の方向とバイト数だけを記録します。
 - 失敗したときは、何番目の処理で失敗したかと、例外の型だけを記録します。メッセージを残すのは `DeviceException` だけで、その `InnerException` は、ログに出さず、呼び出し側にも渡しません。
-- `DeviceException` のメッセージは、警告ログに入ります。直近の接続がこの例外で失敗していた場合、接続を待つ間に期限切れになった操作に届く `NotConnected` の `InnerException` にも入ります。`GetSnapshot().LastError` とトレースの `Error` には含めず、それぞれ `LastDeviceMessage` と `DeviceMessage` に別に入れます。監視画面には、`RecordMessages` が `true` のときだけ出ます。
+- 初期化で投げた `DeviceException` のメッセージは警告ログの対象です。直近の接続失敗がこの例外なら、接続待ちの期限切れや未接続による即時拒否で返す `NotConnected` の `InnerException` にも含めます。接続状態では `LastError` と分けて `LastDeviceMessage` に、トレースでは `Error` と分けて `DeviceMessage` に格納します。監視画面には対象の `RecordMessages` が有効な場合だけ表示します。
 - 送受信が失敗すると、その時点で接続を閉じます。例外を捕まえて正常に戻っても、失敗として扱います。
 - 既定では、初期化中に読み残した電文と、処理が戻った時点でソケットからすぐに読み取れる分を含む電文は、内容を記録せずに捨てます。
-- **登録成功と同時に通常の通知や要求が届く場合**は、最後の応答を確認してから `session.CompleteHandshake()` を呼んで戻ります。最後に読んだ位置の続きから、途中まで届いた電文も含めて通常の分類と記録の対象になります。未読部分に認証情報がないときだけ使ってください。呼び出し後は初期化用の送受信はできません。初期化が失敗したら未読分は渡しません。
-- 例外を投げるか `InitializationTimeout` を過ぎると、接続を閉じて作り直します。待ち時間は失敗のたびに倍になり、要求が待っていても短縮しません。誤ったパスワードを短い間隔で送り続けないためです。
+- **ログインや端末登録の完了と同時に通知や要求が届く場合**は、最後の応答を確認してから `session.CompleteHandshake()` を呼んで戻ります。初期化に成功すると、途中まで届いた電文も含めて未読部分から通常の分類と記録を始めます。未読部分に認証情報が残らない場合だけ使ってください。呼び出した後は初期化用の送受信はできません。初期化が失敗した場合は未読分を引き継ぎません。
+- 例外や `InitializationTimeout` の期限切れで接続を閉じます。[再接続の設定](#再接続の設定)に従って再試行する場合、既定では上限まで待ち時間が倍になり、`Fixed` では一定です。誤ったパスワードを短い間隔で送り続けないよう、要求が待っていても間隔は短縮しません。
 - DI では、`denbun.Client("名前").OnInitialize((services, session, token) => ...)` で設定します。パスワードの保管先などのサービスを、接続のたびに `services` から取り出せます。`InitializeAsync` と一緒には設定できません。
 
 ### サーバー
@@ -530,7 +550,8 @@ foreach (var failure in result.Failures)
 
 - `RegisterAsync` は任意です。登録中の接続は `MaxConnections` に数えますが、登録が完了するまで接続イベント、一覧、一斉送信の対象から外します。`null`、時間切れ(既定 10 秒)、接続中の端末と同じ ID の場合は新しい接続を閉じます。登録電文と返信の内容はログやトレースに残しません。
 - 端末では `InitializeAsync` で `READY` を確認したら `session.CompleteHandshake()` を呼びます。これでサーバーは `SessionConnected` の時点から照会や通知を送れます。
-- サーバーの `Classify` を省くと全電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知が `Handle` に届き、応答は待っている要求に直接届きます。各接続で同時に応答を待てるのは各方向 1 件ずつです。応答の期限切れで切断し、未送信の要求も新しい接続に引き継ぎません。
+- サーバーの `Classify` を省くと、すべての電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知は `Handle` に、応答は待っている要求に直接届きます。同時に応答を待てるのは接続ごとに各方向 1 件です。
+- 対応する要求のない応答を受信すると、サーバーは `ProtocolViolation` で切断します。前の操作中に届き始めたと分かる余分な分割応答は破棄します。応答の期限切れでも切断し、未送信の要求も次の接続に引き継ぎません。
 - `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。
 - `ServerOptions.MaxQueuedSends` は端末ごとの片道送信待ちの上限です（既定 1,000 件）。超過した端末への送信は `QueueFull` / `NotSent` になり、一斉送信ではその端末が `result.Failures` に入ります。現在の待ち件数は `session.QueuedSends` で確認できます。
 
@@ -610,7 +631,9 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("P")).Text);
 ```
 
-接続先、各種の期限、送信の間隔、区切り文字などを書けます。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。不明な項目や読み取れない値は設定を読むときに例外になります。必須の項目の不足や値の範囲の誤りは、クライアントを作るときに例外になります。電文の形(`Framing` や `Classify`)を機器クラスに持たせる書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章にあります。
+設定の読み込み時に、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
+
+`Framing` をファイルに書かずに `Framing.Custom` を使う場合は、[設定一覧の手順](./docs/settings.ja.md#framing)に従い、`ClientOptions.FromConfiguration` → `Framing` の設定 → `AddClient` の順で登録します。
 
 ### DI と設定ファイル
 
@@ -762,13 +785,15 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 電文を残せない接続先では、`ClientOptions.SuppressMessageContent` または `ServerOptions.SuppressMessageContent` を `true` にしてください。以下の表は既定値 `false` の場合です。`true` なら `LogMessages` や `RecordMessages` にかかわらず、本体ログは例外と電文内容を伏せ、監視画面でもその接続先を `RecordMessages = false` として扱います。アプリで受け取る例外や `Traced`、独自のログは対象外です。
 
+ログの出力先、レベル、保存期間はアプリで設定します。ログを出力するには、ロガーを渡すか DI でログ出力を構成してください。
+
 | 出力先 | 残るもの | 内容を残さないようにするには |
 |---|---|---|
 | 送受信の電文のログ(クライアントとサーバー) | 電文の内容。`LogMessages` が `true` なら Information、`false` なら Debug | `LogMessages` を `false` にし、ログの出力レベルを Information 以上にする |
 | 警告・エラーのログ(解釈できない応答、終端のない受信データ、処理できなかった機器からの要求、処理が設定されていない通知) | 受信した内容。仕様書と見比べられるよう、`LogMessages` に関係なく残る | `SuppressMessageContent = true` |
 | 例外 | 独自の長さや種別の判定で受信値が `DenbunException.Message` に含まれる場合があります。`InnerException` や `ToString()` にも注意してください。 | ログに例外を丸ごと書く場合は、保管先を制限する |
-| `DeviceException` のメッセージ | `Parse` や接続直後の処理の中で書いた文。呼び出し側、ログ、監視画面に届く | 受信内容や認証情報を入れない |
-| 接続直後の処理(`InitializeAsync`) | 送受信の向きとバイト数(Debug)。失敗した場所と例外の型。`DeviceException` のメッセージは、警告ログと、待っていた操作の `InnerException` に残る | `DeviceException` のメッセージに受信内容や認証情報を入れない |
+| 通常の要求の `Parse` で投げた `DeviceException` | 呼び出し元に例外、`Rejected` のトレースにメッセージ。拒否だけでは警告ログは出ない | メッセージに受信内容や認証情報を入れない |
+| 初期化（`InitializeAsync`） | 送受信の方向とバイト数（Debug）、失敗箇所と例外の型。`DeviceException` のメッセージは警告ログの対象で、`NotConnected` の `InnerException` にも含まれる場合がある | メッセージに認証情報を入れない。`CompleteHandshake()` で引き継いだ未読分は通常の電文として扱う |
 | `Traced` イベント | 電文の内容 | 受け取る側で扱いを決める |
 | 監視画面の記録と接続先の状態 | 電文の内容、端末 ID、`DeviceException` のメッセージ | `RecordMessages` を `false` にするとこれらを伏せる。接続番号、アドレス、時刻、長さ、結果の種類、件数は残る |
 | 監視画面からの送信のログと結果 | 送信元、送信先、結果。`RecordMessages` が `true` なら内容も | `RecordMessages` を `false` にする。内容の代わりに長さが残り、文字コードで表せなかった文字も示さない |
