@@ -115,7 +115,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 }
 
 .lamp.connected, .lamp.running { border-color: var(--ok); background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
-.lamp.failing { border-color: var(--bad); background: linear-gradient(45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%); }
+.lamp.failing, .lamp.reconnectStopped { border-color: var(--bad); background: linear-gradient(45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%); }
 .lamp.connecting { border-color: var(--warn); background: var(--warn); animation: blink 1.2s steps(2, jump-none) infinite; }
 .stale .lamp { border-color: var(--muted); background: none; box-shadow: none; animation: none; }
 .stale :is(.targets-list, .state, .stats, .peer-list, .polls) { opacity: .55; }
@@ -521,6 +521,7 @@ dialog footer { border-top: 1px solid var(--line); background: var(--panel); }
 .send textarea::placeholder { font-family: var(--text); }
 .send-side { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; align-self: end; }
 .send-side input[type=password] { width: 8rem; }
+#send-warning { grid-column: 1 / -1; margin: 0; color: var(--warn); }
 .send-result { margin: 0; padding: .5rem 1.25rem; border-top: 1px solid var(--line); background: var(--ground); overflow-wrap: anywhere; }
 .send-result.bad { color: var(--bad); }
 .send-result.warn { color: var(--warn); }

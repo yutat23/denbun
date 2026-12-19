@@ -117,6 +117,7 @@ internal sealed class ConnectionSupervisor
         {
           if (!CanReconnect(attempts))
           {
+            _autoStopping = true;
             _monitor.ReconnectStopped(attempts);
             break;
           }
@@ -204,7 +205,7 @@ internal sealed class ConnectionSupervisor
       // 自動停止でも Poll の待機を解除し、同じクライアントを Start し直せるようにする。
       _monitor.Cancel(_stopping);
       Queue.Close();
-      ChangeState(ConnectionState.Stopped);
+      ChangeState(ConnectionState.Stopped, stoppedByReconnectPolicy: _autoStopping);
       _connected.TrySetException(OperationQueue.Stopped());
       _connected.Task.Forget();
     }
@@ -217,9 +218,9 @@ internal sealed class ConnectionSupervisor
     Action? OnClosing(CloseReason reason)
     {
       Volatile.Write(ref _connected, new TaskCompletionSource<Connection>(TaskCreationOptions.RunContinuationsAsynchronously));
-      _autoStopping = !CanReconnect(0);
+      _autoStopping = !CanReconnect(0) && !Stopping.IsCancellationRequested && reason.Failure != DenbunFailure.Stopped;
       var stopping = IsStopping;
-      closing = _monitor.ChangeState(stopping ? ConnectionState.Stopped : ConnectionState.Connecting, reason);
+      closing = _monitor.ChangeState(stopping ? ConnectionState.Stopped : ConnectionState.Connecting, reason, _autoStopping);
       if (!stopping)
       {
         return null;
@@ -299,9 +300,9 @@ internal sealed class ConnectionSupervisor
         : TimeSpan.FromMilliseconds(milliseconds);
   }
 
-  private void ChangeState(ConnectionState state)
+  private void ChangeState(ConnectionState state, bool stoppedByReconnectPolicy = false)
   {
-    if (_monitor.ChangeState(state) is { } change)
+    if (_monitor.ChangeState(state, stoppedByReconnectPolicy: stoppedByReconnectPolicy) is { } change)
     {
       _onStateChanged(change);
     }

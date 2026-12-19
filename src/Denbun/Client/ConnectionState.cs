@@ -39,6 +39,9 @@ public sealed class ConnectionSnapshot
   /// <summary>接続の状態。</summary>
   public ConnectionState State { get; internal set; }
 
+  /// <summary>接続失敗や切断後、再接続の無効化または再試行上限により停止したか。再開時に解除する。</summary>
+  public bool StoppedByReconnectPolicy { get; internal set; }
+
   /// <summary>現在の接続が確立した時刻。接続していなければ null。</summary>
   public DateTimeOffset? ConnectedAt { get; internal set; }
 

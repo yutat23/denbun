@@ -1107,6 +1107,34 @@ public class WebUITests
     return http.SendAsync(request);
   }
 
+  [Fact]
+  public async Task 自動停止では機器の説明を伏せて理由を残し_再開後の手動停止では警告しない()
+  {
+    await using var site = await Site.StartAsync(o => o.RecordMessages = false);
+    var options = CreateOptions(site.DevicePort);
+    options.Name = "停止確認";
+    options.MaxReconnectAttempts = 1;
+    options.ReconnectInitialDelay = TimeSpan.FromMilliseconds(20);
+    var reject = true;
+    options.InitializeAsync = (_, _) => reject ? throw new DeviceException("SECRET") : Task.CompletedTask;
+    await using var client = new DenbunClient(options);
+    site.UI.Add(client);
+    TargetStatus Status() => site.UI.GetStatuses().Single(t => t.Name == client.Name);
+    Assert.Equal("stopped", Status().State);
+    client.Start();
+    await Assert.ThrowsAsync<DenbunException>(() => client.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+    Assert.Equal("reconnectStopped", Status().State);
+    Assert.NotNull(Status().Problem);
+    Assert.DoesNotContain("SECRET", Status().Problem);
+    reject = false;
+    client.Start();
+    await client.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    Assert.Equal("connected", Status().State);
+    await client.StopAsync();
+    Assert.Equal("stopped", Status().State);
+    Assert.Null(Status().Problem);
+  }
+
   private static ClientOptions CreateOptions(int port) => new()
   {
     Host = "127.0.0.1",

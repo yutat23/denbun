@@ -82,11 +82,15 @@ public class ConnectionSettingsTests
     Assert.Equal(expected, failures);
     Assert.Equal(ConnectionState.Stopped, client.State);
     Assert.NotNull(client.GetSnapshot().LastError);
+    Assert.True(client.GetSnapshot().StoppedByReconnectPolicy);
     using var device = new FakeDevice(port);
     client.Start();
     using var link = await device.AcceptAsync();
     await client.SendAsync("NEW");
     Assert.Equal("NEW", await link.ReadAsync());
+    Assert.False(client.GetSnapshot().StoppedByReconnectPolicy);
+    await client.StopAsync();
+    Assert.False(client.GetSnapshot().StoppedByReconnectPolicy);
   }
 
   [Fact]
@@ -129,6 +133,7 @@ public class ConnectionSettingsTests
       }
 
       await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "切断で停止");
+      Assert.True(client.GetSnapshot().StoppedByReconnectPolicy);
       Assert.False(device.HasPendingConnection);
     }
   }

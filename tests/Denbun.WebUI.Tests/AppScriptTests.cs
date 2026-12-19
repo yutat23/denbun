@@ -15,7 +15,7 @@ public class AppScriptTests
         const a = {id:'c0',kind:'client',name:'A',address:'local'};
         const b = {...a,id:'c1'};
         const c = {...a,id:'c2',name:'C'};
-        const ui = {sendText:{value:'a',focus(){}},restoreDraft:{},settings:{},faults:{}};
+        const ui = {sendText:{value:'a',focus(){}},sendWait:{checked:false},restoreDraft:{},settings:{},faults:{}};
         const history = {replaceState(){}}, location = {}, PAGE = 400;
         const drafts = new Map(), previousDrafts = new Map();
         let selected = 'c0', selectedPeer, selectedSession, runs, following, unseen, limit;
@@ -23,13 +23,16 @@ public class AppScriptTests
         function render() {}
         select('c1');
         """);
+    Assert.True(engine.Evaluate("ui.sendWait.checked").AsBoolean());
     Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
     engine.Execute("ui.sendText.value = 'b'; select('c0');");
     Assert.Equal("a", engine.Evaluate("ui.sendText.value").AsString());
     engine.Execute("""
+        ui.sendWait.checked = false;
         drafts.set('c2', 'c');
         setTarget(prepareDrafts([a,b,c], [a,{...c,id:'c1'}]));
         """);
+    Assert.True(engine.Evaluate("ui.sendWait.checked").AsBoolean());
     Assert.Equal("", engine.Evaluate("ui.sendText.value").AsString());
     Assert.Equal("", engine.Evaluate("selected").AsString());
     Assert.Equal("c", engine.Evaluate("previousDrafts.get('c1')").AsString());
@@ -150,6 +153,51 @@ public class AppScriptTests
   private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "app.js")));
 
   [Fact]
+  public void 再試行を終えた機器は手動停止と区別し_タブに警告を残す()
+  {
+    var engine = Load("STATES", "targetNote", "needsAttention", "problemText", "renderTargets");
+    engine.Execute("""
+        const t = {id:'c0',kind:'client',state:'reconnectStopped',problem:'切断'};
+        const targets = [t], selected = '', title = '監視', lastMessageAt = 1;
+        const ui = {appTitle:{},appSummary:{},targets:{dataset:{},replaceChildren(){}},
+          icon:{getAttribute(){},setAttribute(key, value){ this[key] = value; }}};
+        const document = {}, isOffline = () => false, h = () => ({});
+        renderTargets();
+        """);
+    Assert.Equal("✕1 監視", engine.Evaluate("document.title").AsString());
+    Assert.Contains("bf2d27", engine.Evaluate("ui.icon.href").AsString());
+    Assert.Contains("要再開", engine.Evaluate("targetNote(t)").AsString());
+    Assert.Contains("切断", engine.Evaluate("problemText(t)").AsString());
+    Assert.DoesNotContain("自動でつなぎ直しています", engine.Evaluate("problemText(t)").AsString());
+    engine.Execute("t.state = 'stopped'; renderTargets();");
+    Assert.Equal("監視", engine.Evaluate("document.title").AsString());
+  }
+
+  [Fact]
+  public void 監視が途切れたら再接続後の更新まで送信を止める()
+  {
+    var engine = Load("isOffline", "nameOf", "canSendTo", "renderSend", "sendOne");
+    engine.Execute("""
+        let streamReady = true, calls = 0;
+        const source = {readyState:1}, EventSource = {OPEN:1}, sending = false;
+        const targets = [{id:'c0',kind:'client',canSendText:true,state:'connected',name:'A'}];
+        const selected = 'c0', previousDrafts = new Map(), sendMode = 'local';
+        const ui = {sendWait:{checked:false},sendWarning:{},sendButton:{},send:{},sendToken:{},restoreDraft:{}};
+        const fetch = () => { calls++; };
+        renderSend();
+        """);
+    Assert.False(engine.Evaluate("ui.sendWarning.hidden || ui.sendButton.disabled").AsBoolean());
+    engine.Execute("source.readyState = 0; renderSend();");
+    Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
+    engine.Evaluate("sendOne({},'X')").UnwrapIfPromise();
+    Assert.Equal(0, engine.Evaluate("calls").AsNumber());
+    engine.Execute("streamReady = false; source.readyState = 1; renderSend();");
+    Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
+    engine.Execute("streamReady = true; ui.sendWait.checked = true; renderSend();");
+    Assert.True(engine.Evaluate("ui.sendWarning.hidden && !ui.sendButton.disabled").AsBoolean());
+  }
+
+  [Fact]
   public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
   {
     var engine = Load("REASONS", "POLL_STATES", "pollState", "pollFailure", "pollInterval");
@@ -160,6 +208,7 @@ public class AppScriptTests
     Assert.Equal("初回待ち", engine.Evaluate("pollState({}, {state:'connected', since:500}).label").AsString());
     Assert.Equal("正常", engine.Evaluate("pollState(p, {state:'connected', since:500}).label").AsString());
     Assert.Equal("接続待ち", engine.Evaluate("pollState(p, {state:'failing', since:1500}).label").AsString());
+    Assert.Equal("停止中", engine.Evaluate("pollState(p, {state:'reconnectStopped'}).label").AsString());
     Assert.Equal("初回待ち", engine.Evaluate("pollState(p, {state:'connected', since:2000}).label").AsString());
     Assert.Equal("失敗", engine.Evaluate("pollState({...p, consecutiveFailures: 2}, {state:'connected', since:500}).label").AsString());
     Assert.Equal("一時停止", engine.Evaluate("pollState({...p, isPaused: true}, {state:'connected', since:500}).label").AsString());
@@ -298,6 +347,7 @@ public class AppScriptTests
         "nameOf", "OUTCOMES", "isDelivered", "readSendResult", "sendResultText", "sendSummary", "sendTone", "showResult", "sendAll", "sendOne", "canSendTo", "renderSend", "send");
     engine.Execute($$"""
         const previousDrafts = new Map();
+        const isOffline = () => false;
         var sending = false, instance = 'i1', selected = 'c0', sendMode = 'token', following = false;
         var targets = [{ id: 'c0', name: '機器A', connections: 5 }, { id: 'c1', name: '機器B', state: 'connected' }];
         var ui = {
@@ -307,6 +357,7 @@ public class AppScriptTests
           sendResult: { hidden: true, textContent: '', className: '' },
           sendText: { value: 'X\nY\nZ' },
           sendWait: { checked: true },
+          sendWarning: {},
           sendToken: { value: 't1', focus() {} },
         };
         var replies = [{{string.Join(", ", replies.Select(static r => r == "throw" ? "'throw'" : r))}}];

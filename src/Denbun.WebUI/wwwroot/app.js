@@ -12,7 +12,7 @@ const REASONS = {
   ConnectionLost: '接続が切れた',
   ProtocolViolation: '解釈できない受信データ',
 };
-const STATES = { connected: '接続中', connecting: '接続しています', failing: 'つながっていません', stopped: '停止中', running: '待ち受け中' };
+const STATES = { connected: '接続中', connecting: '接続しています', failing: 'つながっていません', stopped: '停止中', reconnectStopped: '自動停止・要再開', running: '待ち受け中' };
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
@@ -24,7 +24,7 @@ const ui = Object.fromEntries(
     'show-settings', 'settings', 'settings-target', 'settings-groups',
     'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
-    'send-text', 'restore-draft', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
+    'send-text', 'restore-draft', 'send-token', 'send-wait', 'send-warning', 'send-button', 'send-result', 'tip', 'icon']
     .map((id) => [id.replace(/-(.)/g, (_, c) => c.toUpperCase()), $(id)]));
 
 let title = '';
@@ -634,7 +634,7 @@ const POLL_STATES = {
 function pollState(p, target) {
   const { state, since, connections } = target;
   if (p.isPaused) return POLL_STATES.paused;
-  if (state === 'stopped') return POLL_STATES.stopped;
+  if (state === 'stopped' || state === 'reconnectStopped') return POLL_STATES.stopped;
   if (state !== 'connected') return POLL_STATES.waiting;
   // 処理完了の時刻だけでは、再接続をまたいで完了した結果を区別できない。
   const source = p.consecutiveFailures ? p.lastFailureConnection : p.lastSuccessConnection;
@@ -686,8 +686,17 @@ function targetNote(target) {
   return STATES[target.state];
 }
 
+const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped';
+
+function problemText(t) {
+  if (t.state === 'reconnectStopped') {
+    return `再接続の設定により停止しました。${t.problem ?? ''} 復旧後にアプリから接続を再開してください。`;
+  }
+  return `${formatSince(new Date(t.since))} からつながっていません。${t.problem ?? ''} 自動でつなぎ直しています。`;
+}
+
 function renderTargets() {
-  const down = targets.filter((t) => t.state === 'failing');
+  const down = targets.filter(needsAttention);
   const clients = targets.filter((t) => t.kind === 'client');
   const servers = targets.filter((t) => t.kind === 'server');
   const connected = clients.filter((t) => t.state === 'connected').length;
@@ -712,7 +721,7 @@ function renderTargets() {
     ...targets.map((t) => h('li', null,
       h('button', { type: 'button', class: 'target', 'data-target': t.id, 'aria-current': selected === t.id && 'true', onclick: () => select(t.id) },
         h('span', { class: `lamp ${t.state}` }), h('strong', null, t.name),
-        h('small', null, t.address), h('small', { class: t.state === 'failing' && 'bad' }, targetNote(t))))));
+        h('small', null, t.address), h('small', { class: needsAttention(t) && 'bad' }, targetNote(t))))));
   if (focused !== undefined) ui.targets.querySelector(`[data-target="${CSS.escape(focused)}"]`)?.focus();
 }
 
@@ -774,12 +783,12 @@ function renderHead() {
   const state = target ? `${targetNote(target)}${target.state === 'connected' ? `(${formatSpan(since)})` : ''}` : '';
   setChildren(ui.state, `${target?.state} ${state}`, () => target ? [h('span', { class: `lamp ${target.state}` }), state] : []);
 
-  const failing = target ? target.state === 'failing' && [target] : targets.filter((t) => t.state === 'failing');
-  ui.problem.hidden = !failing || !failing.length;
+  const failing = (target ? [target] : targets).filter(needsAttention);
+  ui.problem.hidden = !failing.length;
   if (!ui.problem.hidden) {
-    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.since, t.problem])), () => failing.map((t) =>
+    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, t.problem])), () => failing.map((t) =>
       h('span', { class: 'line' }, h('span', { class: 'arrow fail' }, '✕'),
-        `${target ? '' : `${t.name}: `}${formatSince(new Date(t.since))} からつながっていません。${t.problem ?? ''}${target ? ' 自動でつなぎ直しています。' : ''}`)));
+        `${target ? '' : `${t.name}: `}${problemText(t)}`)));
   }
 
   const items = logs.get(selected)?.items ?? [];
@@ -972,7 +981,8 @@ const canSendTo = (id) => sendMode !== 'off' && targets.some((t) => t.id === id 
 let sending = false;
 
 function renderSend() {
-  ui.sendButton.disabled = sending || !targets.some((t) => t.id === selected && t.state === 'connected');
+  ui.sendWarning.hidden = ui.sendWait.checked;
+  ui.sendButton.disabled = sending || isOffline() || !targets.some((t) => t.id === selected && t.state === 'connected');
   ui.send.hidden = !canSendTo(selected);
   ui.sendToken.hidden = sendMode !== 'token';
   ui.restoreDraft.hidden = !previousDrafts.has(selected) || !!ui.sendText.value;
@@ -981,7 +991,7 @@ function renderSend() {
 
 async function send(event) {
   event.preventDefault();
-  if (ui.sendButton.disabled) return;
+  if (ui.sendButton.disabled || isOffline()) return;
   // 送り始めた時点の設定で最後まで送る。途中で送信先や合言葉、応答を待つかどうかを変えても、残りの行の送り方は変えない。
   // アプリが再起動したら、番号が別の機器を指すかもしれないので、アプリ側で断られる
   const plan = {
@@ -1025,6 +1035,7 @@ async function sendAll(plan, sendOne) {
 }
 
 async function sendOne(plan, message) {
+  if (isOffline()) return { outcome: 'notSent', error: '監視画面の接続が切れたため送信を中止しました。' };
   try {
     const response = await fetch('api/send', {
       method: 'POST',
@@ -1220,7 +1231,9 @@ function exportLines(e) {
 
 /* ---- 全体 ---- */
 
-const isOffline = () => !source || source.readyState !== EventSource.OPEN;
+// 再接続直後も、最新の機器と接続番号が届くまで操作を受け付けない。
+let streamReady = false;
+const isOffline = () => !streamReady || source.readyState !== EventSource.OPEN;
 
 function render() {
   renderTargets();
@@ -1292,6 +1305,7 @@ function setTarget(id) {
   selectedPeer = '';
   selectedSession = null;
   ui.sendText.value = drafts.get(id) ?? '';
+  ui.sendWait.checked = true;
   runs = new WeakMap();
   history.replaceState(null, '', id ? `#${id}` : location.pathname + location.search);
   limit = PAGE;
@@ -1326,8 +1340,9 @@ function resetHistory() {
 let source;
 function connect() {
   source = new EventSource('api/stream');
-  source.onopen = renderOffline;
   source.onerror = () => {
+    streamReady = false;
+    renderSend();
     renderOffline();
     // 中継サーバーのエラーなどで、ブラウザがつなぎ直すのをやめた場合
     if (source.readyState === EventSource.CLOSED) {
@@ -1337,6 +1352,7 @@ function connect() {
   };
   source.onmessage = (event) => {
     const update = JSON.parse(event.data);
+    streamReady = true;
     clockOffset = new Date(update.now) - Date.now();
     lastMessageAt = update.now;
     const nextInstance = event.lastEventId.split(':')[0];
@@ -1406,6 +1422,7 @@ ui.faultDisconnect.addEventListener('click', () => controlEmulator('disconnect')
 ui.showSettings.addEventListener('click', showSettings);
 ui.traceSave.addEventListener('click', () => saveEntries(traceEntries(traceId), traceId));
 ui.send.addEventListener('submit', send);
+ui.sendWait.addEventListener('change', renderSend);
 ui.restoreDraft.addEventListener('click', () => {
   if (previousDrafts.has(selected) && !ui.sendText.value) fillDraft(previousDrafts.get(selected));
 });

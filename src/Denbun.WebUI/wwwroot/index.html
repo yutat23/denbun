@@ -99,9 +99,10 @@
     <div class="send-side">
       <button id="restore-draft" type="button" class="quiet" hidden>前回の下書きを復元</button>
       <input id="send-token" type="password" placeholder="合言葉" aria-label="合言葉" autocomplete="off" hidden>
-      <label class="check"><input id="send-wait" type="checkbox" checked> 応答を待つ</label>
+      <label class="check"><input id="send-wait" type="checkbox" checked aria-describedby="send-warning"> 応答を待つ</label>
       <button id="send-button" type="submit" class="primary"></button>
     </div>
+    <p id="send-warning" role="status" hidden>エラー時も返信しない電文だけを送ってください。返信があると、次の照会の応答と取り違えるおそれがあります。</p>
   </form>
   <p id="send-result" class="send-result" role="status" hidden></p>
 </main>

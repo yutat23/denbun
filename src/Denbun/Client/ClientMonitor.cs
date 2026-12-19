@@ -7,6 +7,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 {
   private readonly object _gate = new();
   private ConnectionState _state;
+  private bool _stoppedByReconnectPolicy;
   private DateTimeOffset? _connectedAt;
   private DateTimeOffset? _lastReceivedAt;
   private DateTimeOffset? _lastErrorAt;
@@ -34,7 +35,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   }
 
   /// <returns>変化がなければ null。</returns>
-  public ConnectionStateChangedEventArgs? ChangeState(ConnectionState state, CloseReason? reason = null)
+  public ConnectionStateChangedEventArgs? ChangeState(ConnectionState state, CloseReason? reason = null, bool stoppedByReconnectPolicy = false)
   {
     lock (_gate)
     {
@@ -50,6 +51,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         RecordError(reason.Message);
       }
       _state = state;
+      _stoppedByReconnectPolicy = stoppedByReconnectPolicy;
       _connectedAt = null;
       if (state == ConnectionState.Connected)
       {
@@ -315,6 +317,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       return new ConnectionSnapshot
       {
         State = _state,
+        StoppedByReconnectPolicy = _stoppedByReconnectPolicy,
         ConnectedAt = _connectedAt,
         LastReceivedAt = _lastReceivedAt,
         ConnectionCount = _connections,

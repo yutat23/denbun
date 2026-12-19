@@ -17,7 +17,7 @@ internal sealed record TargetStatus
   /// <summary>文字列の電文を送れる接続先か。画面の送信欄を出すかに使う。</summary>
   public bool CanSendText { get; init; }
 
-  /// <summary>connected / connecting / failing / stopped / running。</summary>
+  /// <summary>connected / connecting / failing / reconnectStopped / stopped / running。</summary>
   public required string State { get; init; }
 
   /// <summary>今の状態になった時刻。</summary>
@@ -179,6 +179,7 @@ internal sealed class ClientTarget : Target
     {
       ConnectionState.Connected => "connected",
       ConnectionState.Connecting => problem is not null ? "failing" : "connecting",
+      ConnectionState.Stopped when snapshot.StoppedByReconnectPolicy => "reconnectStopped",
       _ => "stopped",
     };
     return new TargetStatus
@@ -190,7 +191,7 @@ internal sealed class ClientTarget : Target
       CanSendText = _client.Framing.CanSendText,
       State = state,
       Since = snapshot.ConnectedAt ?? since,
-      Problem = state == "failing" ? problem : null,
+      Problem = state is "failing" or "reconnectStopped" ? problem : null,
       Pending = PendingOf(snapshot.Pending, _client.Framing),
       Sent = snapshot.MessagesSent,
       Received = snapshot.MessagesReceived,
