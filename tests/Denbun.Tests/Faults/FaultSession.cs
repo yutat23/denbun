@@ -10,6 +10,88 @@ internal enum OutcomeKind
   Canceled,
 }
 
+/// <summary>定期照会の 1 回分の結果。<see cref="Value"/> か <see cref="Error"/> のどちらかが入る。</summary>
+internal sealed record PollEvent(int? Value, Exception? Error);
+
+/// <summary>
+/// 定期照会の登録。<see cref="PauseWhen"/> に合う結果が届くと、その結果の処理の中で止まる。
+/// 定期照会は結果の処理が終わるまで次を送らないので、止めている間に <see cref="Dispose"/> すれば、余分な照会は起きない。
+/// </summary>
+internal sealed class PollHandle : IDisposable
+{
+  private readonly object _gate = new();
+  private TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private Func<PollEvent, bool>? _pauseWhen;
+
+  public IDisposable? Registration { get; set; }
+
+  /// <summary>止める結果を指定する。指定すると、次に合う結果まで <see cref="Paused"/> は終わらない。</summary>
+  public Func<PollEvent, bool>? PauseWhen
+  {
+    set
+    {
+      lock (_gate)
+      {
+        _pauseWhen = value;
+      }
+    }
+  }
+
+  /// <summary><see cref="PauseWhen"/> に合う結果が届き、止まったら終わる。</summary>
+  public Task Paused
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _paused.Task.WaitAsync(Wait.Limit);
+      }
+    }
+  }
+
+  /// <summary>止めた照会を進める。</summary>
+  public void Resume()
+  {
+    TaskCompletionSource resume;
+    lock (_gate)
+    {
+      resume = _resume;
+      _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+      _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    resume.TrySetResult();
+  }
+
+  /// <summary>登録を解除してから、止めていた照会を進める。</summary>
+  public void Dispose()
+  {
+    Registration?.Dispose();
+    lock (_gate)
+    {
+      _pauseWhen = null;
+    }
+
+    Resume();
+  }
+
+  internal Task PauseIfAsync(PollEvent e)
+  {
+    lock (_gate)
+    {
+      if (_pauseWhen?.Invoke(e) != true)
+      {
+        return Task.CompletedTask;
+      }
+
+      _pauseWhen = null;
+      _paused.TrySetResult();
+      return _resume.Task;
+    }
+  }
+}
+
 /// <summary>1 回の呼び出しで、呼び出し側が受け取った結果。</summary>
 internal sealed record Outcome(int Number, string Message, OutcomeKind Kind, DenbunFailure? Reason, DeliveryState? Delivery, int? Value);
 
@@ -22,6 +104,7 @@ internal sealed class FaultSession : IAsyncDisposable
   private readonly ConcurrentQueue<TraceEventArgs> _traces = new();
   private readonly ConcurrentQueue<Outcome> _outcomes = new();
   private readonly ConcurrentQueue<string> _notifications = new();
+  private readonly ConcurrentQueue<PollEvent> _polls = new();
   private int _number;
 
   /// <param name="configure">クライアントの設定を変える。</param>
@@ -107,6 +190,7 @@ internal sealed class FaultSession : IAsyncDisposable
       .Parse(response => Read(PayloadOf(response.Last), number) switch
       {
         ["VAL", var value] => int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+        ["NG"] => throw new DeviceException($"機器が {number} を拒否しました。"),
         var words => throw new FormatException($"照会の応答ではありません: {string.Join(" ", words)}"),
       });
 
@@ -168,6 +252,63 @@ internal sealed class FaultSession : IAsyncDisposable
   {
     var n = number ?? Next();
     return RunAsync(n, Wire($"LIST {n} {count}"), async () => await Client.RequestAsync(List(n, count)));
+  }
+
+  /// <summary>定期照会で、結果の処理(onResult)とエラーの処理(onError)に届いたもの。届いた順。</summary>
+  public IReadOnlyList<PollEvent> PollEvents => [.. _polls];
+
+  /// <summary>
+  /// 値を定期照会する。電文番号は毎回同じなので、模擬機器の側では接続と受信の順で、トレースでは操作の ID で各回を区別する。
+  /// 返した <see cref="PollHandle"/> で、指定した結果が届いた時点で照会を止められる。
+  /// </summary>
+  /// <param name="shape">要求の形を変える(待ち期限など)。</param>
+  /// <summary>
+  /// <paramref name="number"/> の GET を定期照会に登録する。<paramref name="pauseWhen"/> は登録より前に設定するので、
+  /// 1 回目の結果から止められる。登録した後で設定すると、試験の進みが遅れたときに、止める前に照会が進む。
+  /// </summary>
+  public PollHandle PollGet(int number, TimeSpan every, Func<PollEvent, bool> pauseWhen, Func<Request<int>, Request<int>>? shape = null)
+  {
+    var request = Get(number);
+    var handle = new PollHandle { PauseWhen = pauseWhen };
+    handle.Registration = Client.Poll(
+        shape?.Invoke(request) ?? request,
+        every,
+        (value, _) => OnPollAsync(handle, new PollEvent(value, null)),
+        (error, _) => OnPollAsync(handle, new PollEvent(null, error)));
+    return handle;
+  }
+
+  /// <summary>
+  /// 定期照会の各回のトレース。指定した要求について、送信か結果が記録された回を返す。先に操作の ID でまとめてから、
+  /// その中に <paramref name="message"/> の記録がある回に絞る。受信のトレースには電文の文字列がないため、文字列で先に絞ると受信を取りこぼす。
+  /// </summary>
+  public IReadOnlyList<IReadOnlyList<TraceEventArgs>> PollAttempts(string message)
+      => [.. Traces
+          .Where(t => t.IsPoll && t.OperationId.HasValue)
+          .GroupBy(t => t.OperationId!.Value)
+          .Where(g => g.Any(t => t.Messages.Contains(message)))
+          .Select(g => (IReadOnlyList<TraceEventArgs>)[.. g])];
+
+  /// <summary>
+  /// 待ち行列の先頭で送信を待っている操作を、取り出さずに返す。内部の実装に頼るので、試験の中ではこの関数だけで使う。
+  /// 送信を始めようとする処理に「接続が閉じた」と答えると、待ち行列は操作を残したまま戻る。その間に参照だけを取る。
+  /// 先頭に期限切れやキャンセル済みの操作があると、待ち行列はそれを取り除く。有効な操作が並んでいることを確かめてから使う。
+  /// </summary>
+  public Operation? PeekQueued()
+  {
+    Operation? pending = null;
+    var result = Client.Supervisor!.Queue.TryStartNext(operation =>
+    {
+      pending = operation;
+      return StartResult.ConnectionClosed;
+    });
+    return result == StartResult.ConnectionClosed ? pending : null;
+  }
+
+  private async Task OnPollAsync(PollHandle handle, PollEvent e)
+  {
+    _polls.Enqueue(e);
+    await handle.PauseIfAsync(e);
   }
 
   /// <summary>受け取った通知の本文。<see cref="CollectNotifications"/> を呼んだ後に届いたもの。</summary>

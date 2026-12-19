@@ -84,6 +84,9 @@ public enum FaultKind
 
   /// <summary><c>LIST</c> を実行し、最後の <c>END</c> を書かない。</summary>
   NoEnd,
+
+  /// <summary>実行せず、同じ電文番号の <c>NG</c> を返す。</summary>
+  RejectBeforeExecute,
 }
 
 /// <summary>
@@ -572,6 +575,10 @@ internal sealed class FaultDevice : IAsyncDisposable
         return false;
       case FaultKind.WrongNumberRejection:
         await WriteAsync(stream, connection, number, $"NG {number + 100}", null);
+        return true;
+      case FaultKind.RejectBeforeExecute:
+        Add(DeviceEventKind.Rejected, connection, number);
+        await WriteAsync(stream, connection, number, $"NG {number}", null);
         return true;
     }
 
