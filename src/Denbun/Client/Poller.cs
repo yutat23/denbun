@@ -1,11 +1,121 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace Denbun;
 
 /// <summary>定期照会の 1 つ分。登録の解除にも使う。</summary>
-internal abstract class Poller(DenbunClient client, ILogger logger) : IDisposable
+internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogger logger) : IDisposable
 {
   private readonly CancellationTokenSource _removed = new();
+
+  private readonly object _gate = new();
+  private readonly Stopwatch _sinceCompletion = new();
+  private PollSnapshot _snapshot = initial;
+  private TaskCompletionSource<bool> _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+  public PollSnapshot Snapshot
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _snapshot;
+      }
+    }
+  }
+
+  public void Update(bool? paused, TimeSpan? interval)
+  {
+    lock (_gate)
+    {
+      var next = _snapshot with { IsPaused = paused ?? _snapshot.IsPaused, Interval = interval ?? _snapshot.Interval };
+      if (next == _snapshot)
+      {
+        return;
+      }
+
+      if (_snapshot.IsPaused && !next.IsPaused)
+      {
+        _sinceCompletion.Reset();
+      }
+
+      _snapshot = next;
+      _changed.TrySetResult(true);
+      _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+  }
+
+  protected void RecordSuccess()
+  {
+    lock (_gate)
+    {
+      _snapshot = _snapshot with
+      {
+        SuccessCount = _snapshot.SuccessCount + 1,
+        LastSuccessAt = DateTimeOffset.UtcNow,
+        ConsecutiveFailures = 0,
+      };
+    }
+  }
+
+  protected void RecordFailure(Exception error, bool handlingResult)
+  {
+    lock (_gate)
+    {
+      _snapshot = _snapshot with
+      {
+        FailureCount = _snapshot.FailureCount + 1,
+        ConsecutiveFailures = _snapshot.ConsecutiveFailures + 1,
+        LastFailureAt = DateTimeOffset.UtcNow,
+        LastFailure = handlingResult ? PollFailure.ResultHandler : error is DeviceException ? PollFailure.Rejected : PollFailure.Request,
+        LastFailureReason = !handlingResult && error is DenbunException failure ? failure.Reason : null,
+      };
+    }
+  }
+
+  protected void MarkCompleted()
+  {
+    lock (_gate)
+    {
+      _sinceCompletion.Restart();
+    }
+  }
+
+  // 接続先が変わったときと再開時は、間隔を待たない。待機中に設定が変わったら残り時間を計算し直す。
+  protected async Task<(Connection Connection, TimeSpan Interval)> WaitForTurnAsync(
+      ConnectionSupervisor supervisor, Connection? previous, CancellationToken token)
+  {
+    while (true)
+    {
+      var connection = await supervisor.WaitForConnectionAsync(token).ConfigureAwait(false);
+      Task<bool> changed;
+      int delayMs;
+      lock (_gate)
+      {
+        token.ThrowIfCancellationRequested();
+        changed = _changed.Task;
+        if (_snapshot.IsPaused)
+        {
+          delayMs = Timeout.Infinite;
+        }
+        else
+        {
+          var delay = _snapshot.Interval - _sinceCompletion.Elapsed;
+          if (previous != connection || !_sinceCompletion.IsRunning || delay <= TimeSpan.Zero)
+          {
+            return (connection, _snapshot.Interval);
+          }
+
+          delayMs = (int)Math.Ceiling(delay.TotalMilliseconds);
+        }
+      }
+
+      using var timer = CancellationTokenSource.CreateLinkedTokenSource(token);
+      await Task.WhenAny(connection.Closed, changed, Task.Delay(delayMs, timer.Token)).ConfigureAwait(false);
+      timer.Cancel();
+      token.ThrowIfCancellationRequested();
+    }
+  }
 
   protected CancellationToken Removed => _removed.Token;
 
@@ -20,11 +130,11 @@ internal abstract class Poller(DenbunClient client, ILogger logger) : IDisposabl
 
 internal sealed class Poller<T>(
     DenbunClient client,
+    PollSnapshot initial,
     Request<T> request,
-    TimeSpan interval,
     Func<T, CancellationToken, Task> onResult,
     Func<Exception, CancellationToken, Task>? onError,
-    ILogger logger) : Poller(client, logger)
+    ILogger logger) : Poller(client, initial, logger)
 {
   // 停止してすぐ再開しても、前回の結果の処理と同時に動かさない(古い結果で上書きしない)
   private readonly SemaphoreSlim _running = new(1, 1);
@@ -44,13 +154,13 @@ internal sealed class Poller<T>(
     {
       await _running.WaitAsync(token).ConfigureAwait(false);
       entered = true;
+      Connection? previous = null;
       while (true)
       {
-        // つながるたびに、間隔を待たずに最新の状態を取る
-        var connection = await supervisor.WaitForConnectionAsync(token).ConfigureAwait(false);
-        await PollOnceAsync(supervisor, connection, token, forUser.Token).ConfigureAwait(false);
-        await connection.Closed.CompletesWithinAsync(interval, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
+        var (connection, interval) = await WaitForTurnAsync(supervisor, previous, token).ConfigureAwait(false);
+        await PollOnceAsync(supervisor, connection, interval, token, forUser.Token).ConfigureAwait(false);
+        MarkCompleted();
+        previous = connection;
       }
     }
     catch (Exception) when (token.IsCancellationRequested)
@@ -72,10 +182,13 @@ internal sealed class Poller<T>(
 
   /// <param name="supervisor">接続の管理。</param>
   /// <param name="connection">照会する接続。</param>
+  /// <param name="interval">今回の照会の待ち期限。</param>
   /// <param name="token">停止か登録の解除で、すぐにキャンセルされる。</param>
   /// <param name="userToken">利用者の処理に渡す。<paramref name="token"/> の後に、別の流れでキャンセルされる。</param>
-  private async Task PollOnceAsync(ConnectionSupervisor supervisor, Connection connection, CancellationToken token, CancellationToken userToken)
+  private async Task PollOnceAsync(
+      ConnectionSupervisor supervisor, Connection connection, TimeSpan interval, CancellationToken token, CancellationToken userToken)
   {
+    var handlingResult = false;
     try
     {
       var operation = _client.CreateOperation(request, token, connection, interval);
@@ -92,10 +205,14 @@ internal sealed class Poller<T>(
 
       // 停止や登録の解除の後に、古い結果を渡さない
       token.ThrowIfCancellationRequested();
+      handlingResult = true;
       await onResult(result, userToken).ConfigureAwait(false);
+      token.ThrowIfCancellationRequested();
+      RecordSuccess();
     }
     catch (Exception ex) when (!token.IsCancellationRequested)
     {
+      RecordFailure(ex, handlingResult);
       if (onError is null)
       {
         if (ex is DenbunException { InnerException: FramingException })

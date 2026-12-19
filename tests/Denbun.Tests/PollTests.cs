@@ -7,6 +7,95 @@ public class PollTests
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
   [Fact]
+  public async Task 登録順に一覧を取得し_同名でも個別に管理できる()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var every = TimeSpan.FromSeconds(30);
+    var first = client.Poll("状態", Status, every, (_, _) => Task.CompletedTask);
+    using var second = client.Poll("状態", Status, every, (_, _) => Task.CompletedTask);
+    using var third = client.Poll(Status, every, (_, _) => Task.CompletedTask);
+    var before = client.GetPolls();
+    Assert.Equal(["状態", "状態", $"Poll #{before[2].Id}"], before.Select(p => p.Name));
+    Assert.Equal(3, before.Select(p => p.Id).Distinct().Count());
+    Assert.Null(before[0].LastSuccessAt);
+    Assert.True(client.PausePoll(before[1].Id));
+    Assert.False(before[1].IsPaused);
+    Assert.True(client.GetPolls()[1].IsPaused);
+    Assert.Throws<ArgumentOutOfRangeException>(() => client.ChangePollInterval(before[1].Id, TimeSpan.Zero));
+    first.Dispose();
+    Assert.Equal(before.Skip(1).Select(p => p.Id), client.GetPolls().Select(p => p.Id));
+    Assert.False(client.ResumePoll(before[0].Id));
+    Assert.False(client.ChangePollInterval(before[0].Id, every));
+  }
+
+  [Fact]
+  public async Task 一時停止中の照会だけを飛ばし_再接続後も再開するまで待つ()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var every = TimeSpan.FromMinutes(1);
+    client.Poll("状態", Status, every, (_, _) => Task.CompletedTask);
+    client.Poll("温度", Request.Create("T").Parse(r => r.Last.Text), every, (_, _) => Task.CompletedTask);
+    var id = client.GetPolls()[0].Id;
+    client.PausePoll(id);
+    client.Start();
+    using (var first = await device.AcceptAsync())
+    {
+      Assert.Equal("T", await first.ReadAsync());
+      await first.WriteAsync("20\r");
+      await Wait.UntilAsync(() => client.GetPolls()[1].SuccessCount == 1, "温度の取得");
+    }
+
+    using var next = await device.AcceptAsync();
+    Assert.Equal("T", await next.ReadAsync());
+    await next.WriteAsync("21\r");
+    await next.AssertSilentAsync();
+    Assert.True(client.ResumePoll(id));
+    Assert.Equal("P", await next.ReadAsync());
+    client.PausePoll(id);
+    await next.WriteAsync("ok\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == 1, "一時停止前に送った照会の結果");
+    Assert.Equal(2, client.GetPolls()[1].SuccessCount);
+    client.ChangePollInterval(id, TimeSpan.FromMilliseconds(20));
+    await next.AssertSilentAsync();
+    client.ResumePoll(id);
+    Assert.Equal("P", await next.ReadAsync());
+  }
+
+  [Fact]
+  public async Task 待機中の間隔変更を反映し_結果処理の失敗から回復すると連続失敗だけが戻る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    client.Poll(Status, TimeSpan.FromMinutes(1), (text, _) => text == "bad" ? throw new DeviceException("保存失敗") : Task.CompletedTask);
+    using var link = await device.AcceptAsync();
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("bad\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].FailureCount == 1, "結果処理の失敗");
+    await link.AssertSilentAsync();
+    var id = client.GetPolls()[0].Id;
+    Assert.True(client.ChangePollInterval(id, TimeSpan.FromMilliseconds(50)));
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("bad\r");
+    Assert.Equal("P", await link.ReadAsync());
+    var failed = Assert.Single(client.GetPolls());
+    Assert.Equal(PollFailure.ResultHandler, failed.LastFailure);
+    Assert.Null(failed.LastFailureReason);
+    Assert.NotNull(failed.LastFailureAt);
+    Assert.Equal(2, failed.ConsecutiveFailures);
+    client.ChangePollInterval(id, TimeSpan.FromMinutes(1));
+    await link.WriteAsync("ok\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].LastSuccessAt.HasValue, "照会が回復");
+    await link.AssertSilentAsync();
+    var recovered = Assert.Single(client.GetPolls());
+    Assert.Equal(0, recovered.ConsecutiveFailures);
+    Assert.Equal(2, recovered.FailureCount);
+    Assert.Equal(1, recovered.SuccessCount);
+    Assert.Equal(failed.LastFailureAt, recovered.LastFailureAt);
+  }
+
+  [Fact]
   public async Task 接続のたびにすぐ照会し_その後は間隔ごとに照会する()
   {
     using var device = new FakeDevice();
@@ -53,6 +142,10 @@ public class PollTests
     Assert.Equal("P", await second.ReadAsync());
 
     Assert.Equal(DenbunFailure.ResponseTimeout, Assert.IsType<DenbunException>(errors.First()).Reason);
+    var failed = Assert.Single(client.GetPolls());
+    Assert.Equal(PollFailure.Request, failed.LastFailure);
+    Assert.Equal(DenbunFailure.ResponseTimeout, failed.LastFailureReason);
+    Assert.Equal(1, failed.ConsecutiveFailures);
   }
 
   [Fact]
@@ -129,6 +222,7 @@ public class PollTests
     Assert.Equal("P", await next.ReadAsync());
     await next.WriteAsync("1\r");
     await next.AssertSilentAsync(250);
+    Assert.Equal(0, Assert.Single(client.GetPolls()).FailureCount);
   }
 
   [Fact]

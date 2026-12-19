@@ -128,6 +128,7 @@ public class HostingTests
     builder.Services.AddDenbun(denbun => denbun
         .AddClient("switcher", Create.Options(device.Port))
         .Poll(
+            "機器状態",
             Request.Create("P").Parse<string>(r => throw new DeviceException("機器が拒否しました")),
             TimeSpan.FromSeconds(30),
             (_, _, _) => Task.CompletedTask,
@@ -143,6 +144,10 @@ public class HostingTests
     Assert.Equal("P", await link.ReadAsync());
     await link.WriteAsync("!\r");
     await Wait.UntilAsync(() => host.Services.GetRequiredService<StateStore>().Value == nameof(DeviceException), "失敗の処理");
+    var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher");
+    var snapshot = Assert.Single(client.GetPolls());
+    Assert.Equal("機器状態", snapshot.Name);
+    Assert.Equal(PollFailure.Rejected, snapshot.LastFailure);
     await host.StopAsync().WaitAsync(Wait.Limit);
   }
 

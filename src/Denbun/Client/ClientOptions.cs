@@ -98,7 +98,7 @@ public sealed class ClientOptions
   /// この時間が過ぎると、接続だけを作り直す。応答を待っていた操作は <see cref="DeliveryState.PossiblySent"/> で失敗する。
   /// まだ送っていない操作は、<see cref="QueueTimeout"/> まで次の接続を待つ(<see cref="FailPendingOnDisconnect"/> が true なら、<see cref="DeliveryState.NotSent"/> で失敗する)。
   /// </para>
-  /// <para>こちらから照会できる機器では、<see cref="DenbunClient.Poll"/> を使う。応答が届かなければ、それで接続を作り直す。</para>
+  /// <para>こちらから照会できる機器では、<c>DenbunClient.Poll</c> を使う。応答が届かなければ、それで接続を作り直す。</para>
   /// </remarks>
   public TimeSpan? ReceiveIdleTimeout { get; set; }
 

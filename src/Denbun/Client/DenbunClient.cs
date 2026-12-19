@@ -20,6 +20,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   private readonly ClientMonitor _monitor;
   private readonly CallbackPump<Frame> _notifications;
   private readonly CallbackPump<ConnectionStateChangedEventArgs> _stateChanges;
+  private long _nextPollId;
   private readonly List<Poller> _pollers = [];
   private readonly object _gate = new();
   private volatile ConnectionSupervisor? _supervisor;
@@ -224,6 +225,17 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       TimeSpan every,
       Func<T, CancellationToken, Task> onResult,
       Func<Exception, CancellationToken, Task>? onError = null)
+      => Poll(null, request, every, onResult, onError);
+
+  /// <summary>監視用の表示名を付けて定期照会を登録する。名前は監視画面に表示されるので機密情報を含めないこと。</summary>
+  /// <remarks>名前が空の場合は登録番号を使う。</remarks>
+  /// <inheritdoc cref="DenbunClient.Poll{T}(Request{T}, TimeSpan, Func{T, CancellationToken, Task}, Func{Exception, CancellationToken, Task})"/>
+  public IDisposable Poll<T>(
+      string? name,
+      Request<T> request,
+      TimeSpan every,
+      Func<T, CancellationToken, Task> onResult,
+      Func<Exception, CancellationToken, Task>? onError = null)
   {
     if (request is null)
     {
@@ -240,7 +252,6 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     // 電文の誤りは、実行中のログではなくここで分かるようにする
     _ = CreateOperation(request, CancellationToken.None);
 
-    var poller = new Poller<T>(this, request, every, onResult, onError, _logger);
     lock (_gate)
     {
       if (_disposing is not null)
@@ -248,14 +259,49 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
         throw new ObjectDisposedException(nameof(DenbunClient));
       }
 
+      var snapshot = new PollSnapshot(++_nextPollId, string.IsNullOrWhiteSpace(name) ? null : name, every);
+      var poller = new Poller<T>(this, snapshot, request, onResult, onError, _logger);
       _pollers.Add(poller);
       if (_supervisor is { Stopping.IsCancellationRequested: false } supervisor)
       {
         Run(poller, supervisor);
       }
-    }
 
-    return poller;
+      return poller;
+    }
+  }
+
+  /// <summary>登録中の定期照会の状態を登録順に取得する。停止中や接続前の照会も含む。</summary>
+  public IReadOnlyList<PollSnapshot> GetPolls()
+  {
+    lock (_gate)
+    {
+      return _pollers.Select(static p => p.Snapshot).ToArray();
+    }
+  }
+
+  /// <summary>次回から照会を止める。既に順番待ちや実行中の 1 回は最後まで処理する。未登録なら false。</summary>
+  public bool PausePoll(long id) => UpdatePoll(id, paused: true);
+
+  /// <summary>一時停止していた照会を再開する。接続中であれば間隔を待たずに照会する。未登録なら false。</summary>
+  public bool ResumePoll(long id) => UpdatePoll(id, paused: false);
+
+  /// <summary>照会の間隔を変える。次回を待っている場合は前回の処理完了から数え直す。未登録なら false。</summary>
+  public bool ChangePollInterval(long id, TimeSpan every) => UpdatePoll(id, interval: Timeouts.Validate(every, nameof(every)));
+
+  private bool UpdatePoll(long id, bool? paused = null, TimeSpan? interval = null)
+  {
+    lock (_gate)
+    {
+      var poller = _pollers.Find(p => p.Snapshot.Id == id);
+      if (poller is null)
+      {
+        return false;
+      }
+
+      poller.Update(paused, interval);
+      return true;
+    }
   }
 
   /// <summary>

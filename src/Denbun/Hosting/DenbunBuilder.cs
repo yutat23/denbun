@@ -140,17 +140,28 @@ public sealed class DenbunClientBuilder
     return this;
   }
 
-  /// <inheritdoc cref="DenbunClient.Poll{T}"/>
+  /// <inheritdoc cref="DenbunClient.Poll{T}(Request{T}, TimeSpan, Func{T, CancellationToken, Task}, Func{Exception, CancellationToken, Task})"/>
   /// <param name="request">送る要求。</param>
   /// <param name="every">前回の処理が終わってから次を送るまでの間隔。</param>
   /// <param name="onResult">応答を受け取る処理。</param>
-  /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。意味は <see cref="DenbunClient.Poll{T}"/> と同じ。</param>
+  /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。意味は <c>DenbunClient.Poll</c> と同じ。</param>
   /// <returns>続けて登録するための、このビルダー。登録した照会は、クライアントを開始すると始まり、つなぎ直した後も続く。</returns>
   /// <remarks>
   /// クライアントの開始前に登録するので、接続した直後に 1 回照会する。起動時の操作を最初の照会より先に済ませたい場合は、ここでは登録せず、
-  /// ホストを起動してその操作を終えた後に、<see cref="IDenbunClientRegistry"/> から取り出したクライアントの <see cref="DenbunClient.Poll{T}"/> を呼ぶ。
+  /// ホストを起動してその操作を終えた後に、<see cref="IDenbunClientRegistry"/> から取り出したクライアントの <c>DenbunClient.Poll</c> を呼ぶ。
   /// </remarks>
   public DenbunClientBuilder Poll<T>(
+      Request<T> request,
+      TimeSpan every,
+      Func<IServiceProvider, T, CancellationToken, Task> onResult,
+      Func<IServiceProvider, Exception, CancellationToken, Task>? onError = null)
+      => Poll(null, request, every, onResult, onError);
+
+  /// <summary>監視画面に表示する名前を付けて定期照会を登録する。機密情報を含めないこと。</summary>
+  /// <remarks>名前が空の場合は登録番号を使う。</remarks>
+  /// <inheritdoc cref="DenbunClientBuilder.Poll{T}(Request{T}, TimeSpan, Func{IServiceProvider, T, CancellationToken, Task}, Func{IServiceProvider, Exception, CancellationToken, Task})"/>
+  public DenbunClientBuilder Poll<T>(
+      string? name,
       Request<T> request,
       TimeSpan every,
       Func<IServiceProvider, T, CancellationToken, Task> onResult,
@@ -162,6 +173,7 @@ public sealed class DenbunClientBuilder
     }
 
     return Configure((services, client) => client.Poll(
+        name,
         request,
         every,
         (result, token) => onResult(services, result, token),

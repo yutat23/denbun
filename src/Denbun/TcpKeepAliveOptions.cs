@@ -5,7 +5,7 @@ namespace Denbun;
 
 /// <summary>
 /// TCP レベルの KeepAlive。無通信中の切断を OS が検知する。
-/// 相手のアプリケーションが応答できるかどうかは分からないため、確かめるには <see cref="DenbunClient.Poll{T}"/> を使う。
+/// 相手のアプリケーションが応答できるかどうかは分からないため、確かめるには <c>DenbunClient.Poll</c> を使う。
 /// </summary>
 /// <remarks>
 /// .NET Framework では、間隔などの詳細は Windows 10 1709 以降で有効になる。
