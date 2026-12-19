@@ -318,7 +318,15 @@ public sealed partial class Session
       Disconnect();
     }
 
-    await write.ConfigureAwait(false);
+    try
+    {
+      await write.ConfigureAwait(false);
+    }
+    catch (OperationCanceledException)
+    {
+      FinishRequest(trace, null, "処理待ちの列に入る前に切断しました。");
+      throw;
+    }
   }
 
   private async Task HandleAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler, Frame frame, RequestTrace? trace)

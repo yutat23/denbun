@@ -5,6 +5,37 @@ namespace Denbun.Tests;
 
 public class RequestTraceTests
 {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 処理待ちがあふれて切断しても受信した各要求の終了を一度だけ記録する(bool classify)
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Create.CrFraming,
+      BacklogTimeout = TimeSpan.FromMilliseconds(200),
+      Classify = classify ? _ => FrameKind.Request : null,
+    });
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    server.Handle(async (_, _, token) =>
+    {
+      await Task.Delay(Timeout.Infinite, token);
+      return Reply.None;
+    });
+    await server.StartAsync();
+    await using var terminal = new DenbunClient(Create.Options(server.Port, o => o.ReconnectInitialDelay = o.ReconnectMaxDelay = TimeSpan.FromMinutes(1)));
+    terminal.Start();
+    await terminal.SendRawAsync(System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("A\r", 120))));
+    await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "処理待ちの上限で切断");
+    var received = traces.Where(e => e.Kind == TraceKind.Received).Select(e => e.CorrelationId).ToList();
+    Assert.True(received.Count > ServerOptions.MaxPendingFrames);
+    var finished = traces.Where(e => e.Kind == TraceKind.RequestFinished).ToList();
+    Assert.Equal(received.Order(), finished.Select(e => e.CorrelationId).Order());
+    Assert.All(finished, e => Assert.NotNull(e.Error));
+  }
+
   [Fact]
   public async Task 二端末が同じ機器を同時に操作しても追跡番号は混ざらない()
   {
