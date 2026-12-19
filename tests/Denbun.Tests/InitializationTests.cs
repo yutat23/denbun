@@ -225,6 +225,106 @@ public class InitializationTests
     Assert.Equal("q\r\n", (await request.WaitAsync(Wait.Limit)).Frames[0].Text);
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 登録成功の直後の通知と要求を受け取り_途中まで届いた電文は最初の操作の応答にしない(bool prompt)
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    var notifications = new ConcurrentQueue<string>();
+    var frames = new ConcurrentQueue<string>();
+    await using var client = Create(device, async (session, token) =>
+    {
+      await session.SendAsync(Secret, token);
+      if (prompt)
+      {
+        Assert.Equal("READY>", await session.ReceiveUntilAsync(">", token));
+      }
+      else
+      {
+        Assert.Equal("READY", (await session.ReceiveAsync(token)).Text);
+      }
+
+      session.CompleteHandshake();
+    }, o =>
+    {
+      o.LogMessages = true;
+      o.Classify = f => f.Text switch
+      {
+        "?ID" => FrameKind.Request,
+        "!1" or "!2" => FrameKind.Notification,
+        _ => FrameKind.Response,
+      };
+    }, logger);
+    client.Traced += (_, e) =>
+    {
+      if (e.Frame is { } frame)
+      {
+        frames.Enqueue(frame.Text);
+      }
+    };
+    client.OnNotification((f, _) =>
+    {
+      notifications.Enqueue(f.Text);
+      return Task.CompletedTask;
+    });
+    client.OnRequest((_, _) => Task.FromResult(Reply.Text("ID A")));
+    client.Start();
+    var query = client.RequestAsync("?GET");
+    using var link = await device.AcceptAsync();
+    Assert.Equal(Secret, await link.ReadAsync());
+    await link.WriteAsync((prompt ? "READY>" : "READY\r") + "!1\r?ID\rsta");
+    var first = await link.ReadAsync();
+    if (first == "ID A")
+    {
+      Assert.Equal("?GET", await link.ReadAsync());
+    }
+    else
+    {
+      Assert.Equal("?GET", first);
+    }
+
+    await link.WriteAsync("le\r!2\rINPUT 3\r");
+    Assert.Equal("INPUT 3", (await query.WaitAsync(Wait.Limit)).Text);
+    await Wait.UntilAsync(() => notifications.Contains("!2"), "通知");
+    Assert.Equal(["!1", "stale", "!2"], notifications);
+    if (first != "ID A")
+    {
+      Assert.Equal("ID A", await link.ReadAsync());
+    }
+
+    Assert.Equal(["!1", "?ID", "stale", "!2", "INPUT 3"], frames);
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(Secret) || e.Message.Contains("READY"));
+  }
+
+  [Fact]
+  public async Task 登録完了の宣言後は送受信できず_初期化が失敗したら未読分を渡さない()
+  {
+    using var device = new FakeDevice();
+    var rejected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var frames = new ConcurrentQueue<Frame>();
+    await using var client = Create(device, async (session, token) =>
+    {
+      await session.ReceiveAsync(token);
+      session.CompleteHandshake();
+      await Assert.ThrowsAsync<InvalidOperationException>(() => session.SendAsync("X", token));
+      Assert.Throws<InvalidOperationException>(session.CompleteHandshake);
+      rejected.SetResult(true);
+      throw new DeviceException("拒否");
+    }, o => o.Classify = frame =>
+    {
+      frames.Enqueue(frame);
+      return FrameKind.Notification;
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync($"READY\r{Secret}\r");
+    Assert.True(await rejected.Task.WaitAsync(Wait.Limit));
+    await link.WaitForCloseAsync();
+    Assert.Empty(frames);
+  }
+
   [Fact]
   public async Task 初期化で読み残した電文は_操作の応答にも通知にもしない()
   {

@@ -50,8 +50,9 @@ internal sealed class Connection
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
 
-  // 接続直後の処理の間に届き、まだ電文として切り出していないバイト数。このバイトを含む電文は、内容を残さずに捨てる
-  private int _hiddenBytes;
+  // 通常の操作を始める前に届いていたバイト数。途中まで届いた電文も最初の操作の応答にしない。
+  private readonly bool _hideInitialFrames;
+  private int _initialBytes;
   private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
 
@@ -117,7 +118,8 @@ internal sealed class Connection
     _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
     _decoder = session?.Decoder ?? initialized?.Decoder ?? options.Framing!.CreateDecoder();
-    _hiddenBytes = initialized?.HiddenBytes ?? 0;
+    _initialBytes = _decoder.Buffered;
+    _hideInitialFrames = initialized is { PreserveRemaining: false };
     if (initialized is { HasExchanged: true })
     {
       // 接続直後の送受信も、間隔を数える起点にする
@@ -149,7 +151,7 @@ internal sealed class Connection
     {
       return new ConnectionResult(_reason!)
       {
-        IncompleteData = _hiddenBytes > 0 ? null : _decoder.GetIncompleteData(),
+        IncompleteData = _hideInitialFrames && _initialBytes > 0 ? null : _decoder.GetIncompleteData(),
         IsFaulty = _isFaulty,
         Culprit = _culprit,
         HasRecovered = _hasRecovered,
@@ -529,10 +531,10 @@ internal sealed class Connection
     Exchange? exchange = null;
     try
     {
-      // クライアントの初期処理の残りは捨てる。サーバーでは端末登録と一緒に届いた通常電文も処理する。
-      while (TryReadFrame(out var buffered))
+      // 登録と一緒に届いた要求や通知を先に処理する。
+      while (TryReadFrame(out var buffered, out _))
       {
-        if (_session is not null && buffered is not null)
+        if (buffered is not null)
         {
           Dispatch(buffered, null, false);
         }
@@ -563,11 +565,11 @@ internal sealed class Connection
         await logged.ConfigureAwait(false);
 
         _decoder.Append(buffer, count);
-        while (TryReadFrame(out var frame))
+        while (TryReadFrame(out var frame, out var initial))
         {
           if (frame is not null)
           {
-            Dispatch(frame, exchange, canComplete);
+            Dispatch(frame, initial ? null : exchange, canComplete);
           }
         }
 
@@ -611,57 +613,52 @@ internal sealed class Connection
     return await read.ConfigureAwait(false);
   }
 
-  /// <summary>電文を 1 つ切り出す。接続直後の処理の間に届いたバイトを含む電文は、内容を残さずに捨てて null にする。</summary>
-  /// <returns>電文を切り出したか。</returns>
-  private bool TryReadFrame(out Frame? frame)
+  /// <summary>初期化や登録と一緒に届いた電文を区別する。非公開の電文は記録せず null にする。</summary>
+  private bool TryReadFrame(out Frame? frame, out bool initial)
   {
     frame = null;
-    if (_hiddenBytes == 0)
+    initial = false;
+    if (_initialBytes > 0)
+    {
+      // 長い終端の続きなどは次の電文に含めない。同じ読み取りで届いた通常の応答まで除外しないため。
+      var before = _decoder.Buffered;
+      var ready = _decoder.SkipLeading();
+      _initialBytes = Math.Max(0, _initialBytes - (before - _decoder.Buffered));
+      if (!ready)
+      {
+        return false;
+      }
+
+      initial = _initialBytes > 0;
+    }
+
+    var buffered = _decoder.Buffered;
+    try
     {
       if (!_decoder.TryRead(out var read))
       {
         return false;
       }
 
+      if (initial)
+      {
+        var consumed = buffered - _decoder.Buffered;
+        _initialBytes = Math.Max(0, _initialBytes - consumed);
+        if (_hideInitialFrames)
+        {
+          _monitor.HiddenFrame(consumed);
+          return true;
+        }
+      }
+
       frame = read;
       return true;
     }
-
-    // 接続直後の処理の間に届いたバイトは先頭にあるので、その分を使い切るまでの電文を捨てる。
-    // 電文の前で読み捨てた分(長い終端の続きなど)は先に数える。同じ読み取りに続く応答まで捨てないため
-    var before = _decoder.Buffered;
-    var isSkipped = _decoder.SkipLeading();
-    _hiddenBytes = Math.Max(0, _hiddenBytes - (before - _decoder.Buffered));
-    if (!isSkipped)
-    {
-      return false;
-    }
-
-    if (_hiddenBytes == 0)
-    {
-      return TryReadFrame(out frame);
-    }
-
-    before = _decoder.Buffered;
-    bool isRead;
-    try
-    {
-      isRead = _decoder.TryRead(out _);
-    }
-    catch (FramingException)
+    catch (FramingException) when (initial && _hideInitialFrames)
     {
       // 元の例外は、長さを読む処理が受信内容を含めて投げたものかもしれないので残さない
       throw new FramingException("接続直後の処理の間に届いたデータを、電文として切り出せませんでした。");
     }
-
-    var consumed = before - _decoder.Buffered;
-    _hiddenBytes = Math.Max(0, _hiddenBytes - consumed);
-    if (isRead)
-    {
-      _monitor.HiddenFrame(consumed);
-    }
-
-    return isRead;
   }
 
   private static void ReleaseIfAnswered(Exchange? exchange)

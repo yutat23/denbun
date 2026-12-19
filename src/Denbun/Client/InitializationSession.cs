@@ -19,6 +19,7 @@ public sealed class InitializationSession
   private const int Idle = 0;
   private const int Busy = 1;
   private const int Ended = 2;
+  private const int HandshakeComplete = 3;
 
   private readonly Wire _wire;
   private readonly Framing _framing;
@@ -119,6 +120,22 @@ public sealed class InitializationSession
     return RunAsync(nameof(ReceiveUntilAsync), cancellationToken, () => ReadUntilAsync(pattern));
   }
 
+  /// <summary>
+  /// 登録成功など、初期化の最後の応答を確認した後に呼ぶ。読み残した電文を通常の受信に引き継ぐ。
+  /// </summary>
+  /// <remarks>
+  /// この後はこの session で送受信できない。初期化が正常に戻ったときだけ、最後に読み取った位置の
+  /// 続きから通常の分類、ログ、トレースの対象になる。未読部分に認証情報が残らない場合だけ使うこと。
+  /// 省略すると、初期化中に届いた電文は内容を記録せず捨てる。
+  /// </remarks>
+  public void CompleteHandshake()
+  {
+    if (Interlocked.CompareExchange(ref _state, HandshakeComplete, Idle) != Idle)
+    {
+      throw new InvalidOperationException("送受信を終え、接続直後の処理から戻る前に 1 回だけ呼んでください。");
+    }
+  }
+
   /// <summary>期限切れなどで、処理を待たずに見捨てる。以後の送受信は例外になる。</summary>
   /// <remarks>利用側の送受信がまだ動いているかもしれないので、受け取ったデータには触れない。</remarks>
   internal void Abandon() => Volatile.Write(ref _state, Ended);
@@ -128,9 +145,11 @@ public sealed class InitializationSession
 
   /// <summary>戻った処理を終える。以後の送受信は例外になる。</summary>
   /// <returns>送受信の途中だったか。</returns>
-  internal bool End()
+  internal bool End(out bool preserveRemaining)
   {
-    if (Interlocked.Exchange(ref _state, Ended) == Busy)
+    var previous = Interlocked.Exchange(ref _state, Ended);
+    preserveRemaining = previous == HandshakeComplete;
+    if (previous == Busy)
     {
       // 送受信がまだ動いているので、受け取ったデータには触れない。この接続は使わずに閉じる
       return true;
@@ -145,7 +164,7 @@ public sealed class InitializationSession
     }
 
     // 戻った時点で届いていた分も、接続直後の処理の間に届いたものとして扱う。
-    // 認証の結果に続けて送られた内容が、最初の操作の応答や通知に見えるのを防ぐ
+    // 最初の操作の応答にしない。CompleteHandshake を呼んだ場合は要求や通知として扱える
     try
     {
       for (var collected = 0; ;)
@@ -205,6 +224,7 @@ public sealed class InitializationSession
   {
     switch (Interlocked.CompareExchange(ref _state, Busy, Idle))
     {
+      case HandshakeComplete:
       case Ended:
         throw new InvalidOperationException("接続直後の処理は終わっています。この session は使えません。");
       case Busy:
@@ -438,9 +458,9 @@ internal static class Initialization
 {
   /// <summary>成功した場合に、通常の受信へ引き継ぐ状態。</summary>
   /// <param name="Decoder">切り出しの状態。</param>
-  /// <param name="HiddenBytes">接続直後の処理の間に届き、まだ電文として切り出していないバイト数。</param>
+  /// <param name="PreserveRemaining">初期化後の未読分を通常の受信に渡すか。</param>
   /// <param name="HasExchanged">送受信をしたか。</param>
-  internal sealed record State(FrameDecoder Decoder, int HiddenBytes, bool HasExchanged);
+  internal sealed record State(FrameDecoder Decoder, bool PreserveRemaining, bool HasExchanged);
 
   /// <summary>失敗した理由。元の例外は、内部の例外に受信内容を含み得るので残さない。</summary>
   /// <param name="Message">何番目の処理で、何が起きたか。秘密も、利用側が書いた文も含まない。</param>
@@ -493,7 +513,7 @@ internal static class Initialization
 
     cancel.Dispose();
     var position = session.DescribePosition(isFailure: true);
-    var wasBusy = session.End();
+    var wasBusy = session.End(out var preserveRemaining);
     if (stopping.IsCancellationRequested)
     {
       return null;
@@ -527,7 +547,7 @@ internal static class Initialization
       return new Failure(reason);
     }
 
-    return new State(session.Decoder, session.Decoder.Buffered, session.HasExchanged);
+    return new State(session.Decoder, preserveRemaining, session.HasExchanged);
   }
 
   /// <summary>例外の説明。待っていた文字列などを含み得るため、例外のメッセージは使わない。<see cref="DeviceException"/> は呼び出し元で別に扱う。</summary>

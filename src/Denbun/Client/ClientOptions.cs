@@ -76,6 +76,8 @@ public sealed class ClientOptions
   /// <para>
   /// ここでの送受信の内容は、ログ、トレース、監視画面のどこにも残らない。失敗の記録には、何番目の処理で止まったかと例外の型だけを残す。
   /// メッセージまで残すのは <see cref="DeviceException"/> だけ。
+  /// 登録成功の直後から通常の要求や通知が届く場合は、最後の応答を確認して
+  /// <see cref="InitializationSession.CompleteHandshake"/> を呼ぶと、未読分から通常どおり処理し記録する。
   /// </para>
   /// </remarks>
   public Func<InitializationSession, CancellationToken, Task>? InitializeAsync { get; set; }

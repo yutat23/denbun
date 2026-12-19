@@ -401,7 +401,8 @@ var options = new ClientOptions
 - When it fails, only the number of the failing step and the exception type are recorded. The message is kept only for `DeviceException`, and its `InnerException` is never logged or passed to callers.
 - A `DeviceException` message goes to the warning log. If this was the last connection failure, it is also in the `InnerException` of `NotConnected` for operations that timed out waiting for the connection. It is kept out of `GetSnapshot().LastError` and the trace `Error`, and given separately in `LastDeviceMessage` and `DeviceMessage`. The monitoring page shows it only when `RecordMessages` is `true`.
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure.
-- When it returns, denbun also reads whatever can be read from the socket immediately. Messages containing bytes read during initialization or by this final read are dropped without recording their contents, never used as a response or notification. Messages that start arriving after the final read are received normally. Whether a message the device sends right after the login is dropped or received normally depends on timing.
+- By default, denbun drops frames containing unread bytes from initialization or bytes immediately available on the socket when the callback returns. It does not log their contents.
+- **If normal messages can follow the registration reply immediately**, call `session.CompleteHandshake()` after validating the final reply and return. Normal classification and logging start at the first unread byte, including partial frames. Use this only if no credentials remain in the unread data. Further initialization I/O is disabled. Failed initialization never forwards unread data.
 - If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
@@ -491,7 +492,7 @@ foreach (var failure in result.Failures)
 ```
 
 - `RegisterAsync` is optional. Pending registrations count toward `MaxConnections`. Only registered connections appear in connection events, the session list and broadcasts when registration is enabled. Returning `null`, exceeding the deadline (10 seconds by default) or using an ID that is already connected closes the new connection. Logs and traces omit the registration message and reply.
-- If a terminal uses `InitializeAsync`, it can discard messages that arrive immediately after registration. Wait for the terminal's first ordinary request before querying it.
+- In the terminal’s `InitializeAsync`, call `session.CompleteHandshake()` after verifying `READY`. The server can then send requests and notifications as soon as `SessionConnected` fires.
 - Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction. A response timeout closes the connection. Queued requests never carry over to another connection.
 - `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
 

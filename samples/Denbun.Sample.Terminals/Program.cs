@@ -35,6 +35,8 @@ else
       {
         throw new DeviceException("登録できませんでした。");
       }
+
+      session.CompleteHandshake();
     },
     Classify = Classify,
   }).OnRequest((_, frame, _) => Task.FromResult(frame.Text == "?ID" ? Reply.Text($"ID {id}") : Reply.None))

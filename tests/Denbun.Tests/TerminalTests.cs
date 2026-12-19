@@ -30,6 +30,54 @@ public class TerminalTests
     return server.FindSession(id)!;
   }
 
+  [Fact]
+  public async Task 接続イベントですぐに送った照会と通知を初回も再接続時も受け取る()
+  {
+    var options = Options();
+    options.Classify = _ => FrameKind.Response;
+    await using var server = new DenbunServer(options);
+    var replies = new ConcurrentQueue<Task<Frame>>();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    server.SessionConnected += (_, session) => replies.Enqueue(session.RequestAsync("?ID"));
+    await server.StartAsync();
+
+    using var resume = new SemaphoreSlim(0);
+    var received = new ConcurrentQueue<string>();
+    await using var client = new DenbunClient(Create.Options(server.Port, o =>
+    {
+      o.InitializeAsync = async (session, token) =>
+      {
+        await session.SendAsync("HELLO A", token);
+        Assert.Equal("READY", (await session.ReceiveAsync(token)).Text);
+        await resume.WaitAsync(token);
+        session.CompleteHandshake();
+      };
+      o.Classify = frame => frame.Text == "?ID" ? FrameKind.Request : FrameKind.Notification;
+    }));
+    client.OnRequest((_, _) => Task.FromResult(Reply.Text("ID A")));
+    client.OnNotification((frame, _) =>
+    {
+      received.Enqueue(frame.Text);
+      return Task.CompletedTask;
+    });
+    client.Start();
+    for (var i = 1; i <= 2; i++)
+    {
+      await Wait.UntilAsync(() => replies.Count == i, "登録直後の照会");
+      var session = server.FindSession("A")!;
+      await session.SendAsync($"!{i}");
+      resume.Release();
+      Assert.Equal("ID A", (await replies.ElementAt(i - 1).WaitAsync(Wait.Limit)).Text);
+      await Wait.UntilAsync(() => received.Count == i, "登録直後の通知");
+      if (i == 1)
+      {
+        session.Disconnect();
+      }
+    }
+
+    Assert.Equal(["!1", "!2"], received);
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
