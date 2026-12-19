@@ -114,14 +114,10 @@ public class RepeatedFaultTests
   }
 #endif
 
+  // 応答を待つ通常の場面では、模擬機器のタイマー再開が遅れる場合を考慮して共通の応答期限を使う。
   private static FaultSession Start(bool lengthFramed, bool failPending) => new(
-      options =>
-      {
-        options.ResponseTimeout = SceneRunner.Timeout;
-        options.FailPendingOnDisconnect = failPending;
-      },
+      options => options.FailPendingOnDisconnect = failPending,
       lengthFramed: lengthFramed);
-
 }
 
 /// <summary>次の照会を、故障の場面と同じ接続で送るか、新しい接続で送るか。</summary>
@@ -175,11 +171,8 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
 {
   private IReadOnlyList<Scene> _scenes = [];
 
-  /// <summary>通常の応答期限。クライアントの設定に使う。</summary>
-  public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
-
-  /// <summary>無応答を期待する操作だけに使う、短い応答期限。</summary>
-  private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(300);
+  /// <summary>無応答や不完全な応答でタイムアウトを検証する操作だけに使う応答期限。</summary>
+  private static readonly TimeSpan FaultTimeout = TimeSpan.FromMilliseconds(300);
 
   /// <summary>場面を順に実行し、最後に全体を確かめる。</summary>
   public async Task RunAsync(IReadOnlyList<Scene> scenes)
@@ -220,7 +213,8 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
       session.Device.Inject(number, new Fault(kind, scene.Delay, hold?.Task));
     }
 
-    var first = session.SetAsync(scene.Value, number, shape: scene.Reason == DenbunFailure.ResponseTimeout ? r => r.WithResponseTimeout(Short) : null);
+    var first = session.SetAsync(scene.Value, number,
+        shape: scene.Reason == DenbunFailure.ResponseTimeout ? r => r.WithResponseTimeout(FaultTimeout) : null);
     Task<Outcome>? queued = null;
     if (hold is not null)
     {
