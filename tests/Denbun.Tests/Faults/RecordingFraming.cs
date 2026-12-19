@@ -45,9 +45,9 @@ internal sealed class RecordingFraming(Framing inner) : Framing
       inner.Append(data, count);
     }
 
-    public override bool TryRead(out Frame frame)
+    public override bool TryRead(long connectionNumber, out Frame frame)
     {
-      if (!inner.TryRead(out frame))
+      if (!inner.TryRead(connectionNumber, out frame))
       {
         return false;
       }

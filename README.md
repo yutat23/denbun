@@ -775,6 +775,7 @@ Set `ClientOptions.SuppressMessageContent` or `ServerOptions.SuppressMessageCont
 - **Terminators in Shift_JIS**: The second byte of a double-byte character can equal a letter or `|`. Use control characters or symbols such as `#`, `?` and `!` as terminators.
 - **CR and CRLF**: `receive: ["\r", "\r\n"]` accepts both. `Frame.Terminator` is always the shorter one, CR.
 - **Threads**: Notification, state change and polling callbacks do not run on the UI thread.
+- **Notifications from an earlier connection** retain their original `Frame.ConnectionNumber`. Before using a value as current, call `GetSnapshot()` on the same client and check that it is connected and `ConnectionCount` matches the frame. Frames read directly during client initialization have number 0. On the server, the number matches `Session.Id`.
 - **Order of polling and notifications**: These two callbacks can run at the same time, and not necessarily in the order received. If both update the same state, compare the receive order (`Frame.Sequence`) so that an older message does not overwrite a newer one. For polling, include `response.Last.Sequence` in the result returned from `Parse`. Do not compare receive times (`Frame.ReceivedAt`): messages that arrive in the same read can have the same time. Notifications themselves are handled one at a time, in the order received.
 - **Security**: There is no built-in encryption or authentication. A claimed terminal ID alone does not establish identity. Use it inside a trusted network.
 

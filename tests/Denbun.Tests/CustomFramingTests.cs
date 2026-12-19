@@ -125,7 +125,7 @@ public class CustomFramingTests
     var decoder = TypeD.CreateDecoder();
     decoder.Append([0xAA, 0x01, 0x00, 0x05, 0x41], 5);
 
-    Assert.False(decoder.TryRead(out _));
+    Assert.False(decoder.TryRead(0, out _));
     Assert.Equal("\\xAA\\x01\\x00\\x05A", decoder.GetIncompleteData());
   }
 
@@ -157,6 +157,7 @@ public class CustomFramingTests
 
     var response = await client.RequestAsync(Request.Raw([0x00, 0x04, 0x01, 0x2A]));
     Assert.Equal("000481" + "2A", Convert.ToHexString(response.Last.Payload.Span));
+    Assert.Equal(client.GetSnapshot().ConnectionCount, response.Last.ConnectionNumber);
   }
 
   private static byte[] TypeCMessage(string body)
@@ -181,7 +182,7 @@ public class CustomFramingTests
     foreach (var chunk in chunks)
     {
       decoder.Append(chunk, chunk.Length);
-      while (decoder.TryRead(out var frame))
+      while (decoder.TryRead(0, out var frame))
       {
         frames.Add(frame);
       }

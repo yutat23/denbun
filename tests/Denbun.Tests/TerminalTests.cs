@@ -42,13 +42,15 @@ public class TerminalTests
     await server.StartAsync();
 
     using var resume = new SemaphoreSlim(0);
-    var received = new ConcurrentQueue<string>();
+    var received = new ConcurrentQueue<Frame>();
     await using var client = new DenbunClient(Create.Options(server.Port, o =>
     {
       o.InitializeAsync = async (session, token) =>
       {
         await session.SendAsync("HELLO A", token);
-        Assert.Equal("READY", (await session.ReceiveAsync(token)).Text);
+        var ready = await session.ReceiveAsync(token);
+        Assert.Equal("READY", ready.Text);
+        Assert.Equal(0, ready.ConnectionNumber);
         await resume.WaitAsync(token);
         session.CompleteHandshake();
       };
@@ -57,7 +59,7 @@ public class TerminalTests
     client.OnRequest((_, _) => Task.FromResult(Reply.Text("ID A")));
     client.OnNotification((frame, _) =>
     {
-      received.Enqueue(frame.Text);
+      received.Enqueue(frame);
       return Task.CompletedTask;
     });
     client.Start();
@@ -67,7 +69,9 @@ public class TerminalTests
       var session = server.FindSession("A")!;
       await session.SendAsync($"!{i}");
       resume.Release();
-      Assert.Equal("ID A", (await replies.ElementAt(i - 1).WaitAsync(Wait.Limit)).Text);
+      var reply = await replies.ElementAt(i - 1).WaitAsync(Wait.Limit);
+      Assert.Equal("ID A", reply.Text);
+      Assert.Equal(session.Id, reply.ConnectionNumber);
       await Wait.UntilAsync(() => received.Count == i, "登録直後の通知");
       if (i == 1)
       {
@@ -75,7 +79,7 @@ public class TerminalTests
       }
     }
 
-    Assert.Equal(["!1", "!2"], received);
+    Assert.Equal([("!1", 1L), ("!2", 2L)], received.Select(f => (f.Text, f.ConnectionNumber)));
   }
 
   [Fact]
@@ -164,6 +168,13 @@ public class TerminalTests
   public async Task 登録前は一覧に載せず_登録と一緒に届いた要求にも順に返信する(bool duplex)
   {
     var options = Options();
+    var register = options.RegisterAsync!;
+    var registrations = new ConcurrentQueue<Frame>();
+    options.RegisterAsync = (frame, token) =>
+    {
+      registrations.Enqueue(frame);
+      return register(frame, token);
+    };
     if (duplex)
     {
       options.Classify = _ => FrameKind.Request;
@@ -185,10 +196,12 @@ public class TerminalTests
     Assert.Equal("A one", await link.ReadAsync());
     Assert.Equal("A two", await link.ReadAsync());
     var a = Assert.Single(server.Sessions);
+    Assert.Equal(a.Id, Assert.Single(registrations).ConnectionNumber);
     Assert.Same(a, Assert.Single(connected));
     Assert.Same(a, server.FindSession("A"));
     Assert.Null(server.FindSession("a"));
     Assert.Equal(["one", "two"], traces.Where(e => e.Kind == TraceKind.Received).Select(e => e.Frame!.Text));
+    Assert.All(traces.Where(e => e.Kind == TraceKind.Received), e => Assert.Equal(a.Id, e.Frame!.ConnectionNumber));
     Assert.DoesNotContain(traces, e => e.Messages.Contains("READY"));
   }
 

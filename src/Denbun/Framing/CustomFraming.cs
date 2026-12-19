@@ -77,7 +77,7 @@ internal sealed class CustomFraming : Framing
       _end += count;
     }
 
-    public override bool TryRead(out Frame frame)
+    public override bool TryRead(long connectionNumber, out Frame frame)
     {
       frame = null!;
       if (Count == 0)
@@ -91,7 +91,7 @@ internal sealed class CustomFraming : Framing
         return false;
       }
 
-      frame = new Frame(_buffer.AsSpan(_start, length).ToArray(), "", framing._encoding, isBinary: true);
+      frame = new Frame(_buffer.AsSpan(_start, length).ToArray(), "", framing._encoding, connectionNumber, isBinary: true);
       _start += length;
       _length = null;
       if (_start == _end)

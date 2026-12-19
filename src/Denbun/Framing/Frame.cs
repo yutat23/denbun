@@ -14,12 +14,13 @@ public sealed class Frame
   private readonly bool _isBinary;
   private string? _text;
 
-  internal Frame(byte[] payload, string terminator, Encoding encoding, bool isBinary = false)
+  internal Frame(byte[] payload, string terminator, Encoding encoding, long connectionNumber, bool isBinary = false)
   {
     _isBinary = isBinary;
     Payload = payload;
     Terminator = terminator;
     ReceivedAt = DateTimeOffset.UtcNow;
+    ConnectionNumber = connectionNumber;
     Sequence = Interlocked.Increment(ref s_lastSequence);
     _encoding = encoding;
   }
@@ -41,6 +42,16 @@ public sealed class Frame
 
   /// <summary>受信した時刻。表示や記録に使う。どちらが新しいかを比べるには <see cref="Sequence"/> を使う。</summary>
   public DateTimeOffset ReceivedAt { get; }
+
+  /// <summary>
+  /// この電文を受け取った接続の番号。クライアントでは <see cref="ConnectionSnapshot.ConnectionCount"/>、
+  /// サーバーでは登録時から <see cref="Session.Id"/> と同じ。クライアントの初期化処理で直接受け取った電文は 0。
+  /// </summary>
+  /// <remarks>
+  /// 通知の処理が再接続後になっても変わらない。現在の状態だけを使う場合は、同じクライアントの
+  /// <see cref="DenbunClient.GetSnapshot"/> で接続中かつ番号が一致することを確かめる。
+  /// </remarks>
+  public long ConnectionNumber { get; }
 
   /// <summary>
   /// 受信した順番。同じクライアント、または同じセッションの電文どうしなら、後に受信した方が大きい。

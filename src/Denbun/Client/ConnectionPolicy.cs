@@ -20,7 +20,8 @@ public readonly struct ConnectionPolicy
   public static ConnectionPolicy WaitForConnection => new(false);
 
   /// <summary>操作の判断に使った接続が今も続いている場合だけ送る。</summary>
-  /// <param name="number">同じクライアントの接続中に取得した <see cref="ConnectionSnapshot.ConnectionCount"/>。</param>
+  /// <param name="number">同じクライアントの接続中に取得した <see cref="ConnectionSnapshot.ConnectionCount"/>、
+  /// または操作の判断に使った <see cref="Frame.ConnectionNumber"/> (初期化中の 0 を除く)。</param>
   public static ConnectionPolicy ForConnection(long number)
       => number > 0 ? new(true, number) : throw new ArgumentOutOfRangeException(nameof(number));
 }

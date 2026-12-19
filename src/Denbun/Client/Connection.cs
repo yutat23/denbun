@@ -664,7 +664,7 @@ internal sealed class Connection
     var buffered = _decoder.Buffered;
     try
     {
-      if (!_decoder.TryRead(out var read))
+      if (!_decoder.TryRead(_session?.Id ?? Number, out var read))
       {
         return false;
       }

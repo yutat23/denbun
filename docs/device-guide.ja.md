@@ -71,7 +71,7 @@ internal sealed class Switcher(DenbunClient client)
   // 端末に状態を配信するときは、別の操作や再接続より前の結果を見分ける。
   public Request<(int Input, long Sequence, long Connection)> FirstInput { get; } = Request
       .Create("P")
-      .Parse(response => (ParseRouting(GetBody(response))[0], response.Last.Sequence, client.GetSnapshot().ConnectionCount));
+      .Parse(response => (ParseRouting(GetBody(response))[0], response.Last.Sequence, response.Last.ConnectionNumber));
 
   public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
       => client.RequestAsync(
@@ -814,7 +814,14 @@ public sealed class VolumeReading
 - 不正な通知が届いたときは例外を投げ、覚えている音量を変えません。通知の処理が投げた例外は、エラーログに残り、次の通知の処理は続きます。
 
 ミキサーでは、つなぎ直した後の境目として、ログインの結果の電文(`LOGIN OK`)の `Sequence` を今の接続の始まりにしています(`BeginConnection`)。これより後に受信した音量だけを今の値とみなすので、前の接続の通知の処理が遅れて終わっても、今の値にはなりません。
-ログインのない機器でも、接続直後の処理で 1 回照会すれば、その応答を同じように境目にできます。
+
+### ログインや照会がない機器で接続を見分ける
+
+機器からの通知だけで状態を知る場合も、`Frame.ConnectionNumber` で受信した接続が分かります。例えば接続 1 の通知が処理待ちの間に接続 2 に切り替わると、通知には 1 が残ります。まだ接続 2 の通知が 1 件もなく、`Sequence` だけでは古いと分からない場合にも使えます。
+
+現在値を読むときは、同じクライアントで `var current = client.GetSnapshot();` を取得し、`current.State == ConnectionState.Connected && current.ConnectionCount == frame.ConnectionNumber` を確かめます。切断中も `ConnectionCount` は前の番号のままなので、状態も確認します。前の値を履歴に残すこともできます。定期照会と併用する場合は、[切替器の例](../samples/Denbun.Sample/Switcher.cs)のように `Parse` の中で応答の `ConnectionNumber` と `Sequence` を両方残します。
+
+クライアントの `InitializeAsync` が直接読み取った電文の番号は 0 です。初期化が成功してから番号が決まり、`CompleteHandshake()` で通常の受信に引き継いだ電文にはその番号が付きます。サーバー側は端末の登録電文も含めて `Session.Id` と同じ番号です。番号はクライアントごと、サーバーごとに独立しています。
 
 ### 定期照会で補う
 

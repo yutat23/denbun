@@ -14,7 +14,7 @@ public class FramingTests
     foreach (var chunk in chunks)
     {
       decoder.Append(chunk, chunk.Length);
-      while (decoder.TryRead(out var frame))
+      while (decoder.TryRead(0, out var frame))
       {
         frames.Add(frame);
       }

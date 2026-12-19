@@ -390,7 +390,8 @@ public sealed class InitializationSession
     }
 
     Frame frame;
-    while (!Decoder.TryRead(out frame))
+    // 成功が確定するまでは接続番号を割り当てない。読み残しには通常の受信で番号が付く。
+    while (!Decoder.TryRead(0, out frame))
     {
       var count = await ReadMoreAsync().ConfigureAwait(false);
       Decoder.Append(_buffer, count);

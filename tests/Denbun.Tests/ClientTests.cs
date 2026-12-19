@@ -557,6 +557,46 @@ public class ClientTests
   }
 
   [Fact]
+  public async Task 再接続後に処理する通知にも受信した接続の番号が残る()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port,
+        o => o.Classify = f => f.Text.StartsWith('N') ? FrameKind.Notification : FrameKind.Response);
+    var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var notified = new System.Collections.Concurrent.ConcurrentQueue<Frame>();
+    client.OnNotification(async (frame, token) =>
+    {
+      if (frame.Text == "N0")
+      {
+        await resume.Task.WaitAsync(token);
+      }
+      else
+      {
+        notified.Enqueue(frame);
+      }
+    });
+
+    using (var first = await device.AcceptAsync())
+    {
+      var request = client.RequestAsync("Q");
+      Assert.Equal("Q", await first.ReadAsync());
+      // 最初の通知で処理を止め、次の通知が列に入ったことを応答で確かめてから切断する。
+      await first.WriteAsync("N0\rN1\rok\r");
+      Assert.Equal(1, (await request.WaitAsync(Wait.Limit)).ConnectionNumber);
+    }
+
+    using var second = await device.AcceptAsync();
+    var next = client.RequestAsync("Q");
+    Assert.Equal("Q", await second.ReadAsync());
+    await second.WriteAsync("N2\rok\r");
+    Assert.Equal(2, (await next.WaitAsync(Wait.Limit)).ConnectionNumber);
+    Assert.Empty(notified);
+    resume.SetResult();
+    await Wait.UntilAsync(() => notified.Count == 2, "再接続前後の通知");
+    Assert.Equal([("N1", 1L), ("N2", 2L)], notified.Select(f => (f.Text, f.ConnectionNumber)));
+  }
+
+  [Fact]
   public async Task 受信した順番は_同じ読み取りの電文でも_再接続の後でも_後の方が大きい()
   {
     using var device = new FakeDevice();

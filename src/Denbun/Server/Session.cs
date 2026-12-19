@@ -281,7 +281,7 @@ public sealed partial class Session
     {
       while (true)
       {
-        while (decoder.TryRead(out var frame))
+        while (decoder.TryRead(Id, out var frame))
         {
           decoder.ClearPending();
           var trace = new RequestTrace(frame.Sequence);

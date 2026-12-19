@@ -133,7 +133,7 @@ internal sealed class DelimitedFraming : Framing
       _end += count;
     }
 
-    public override bool TryRead(out Frame frame)
+    public override bool TryRead(long connectionNumber, out Frame frame)
     {
       frame = null!;
       if (!SkipRestOfLongerTerminator())
@@ -148,7 +148,7 @@ internal sealed class DelimitedFraming : Framing
         if (FindAt(rest) is { } terminator)
         {
           ThrowIfTooLong(_scanned);
-          frame = new Frame(data.Slice(0, _scanned).ToArray(), GetShortest(terminator).Text, framing._encoding);
+          frame = new Frame(data.Slice(0, _scanned).ToArray(), GetShortest(terminator).Text, framing._encoding, connectionNumber);
           Consume(_scanned + terminator.Bytes.Length);
           _shortMatch = terminator;
           return true;
@@ -184,7 +184,7 @@ internal sealed class DelimitedFraming : Framing
       try
       {
         // 途中で読むのをやめた場合は、終端まで届いている電文も残っているため、先に除く
-        while (TryRead(out _))
+        while (TryRead(0, out _))
         {
         }
       }
