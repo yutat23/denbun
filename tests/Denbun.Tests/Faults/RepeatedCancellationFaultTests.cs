@@ -160,7 +160,7 @@ public class RepeatedCancellationFaultTests
         Assert.DoesNotContain(traces.Skip(start + 1).Take(end - start - 1), t => t.Kind == TraceKind.Sending);
 
         // キャンセルした後に届いた応答も、A の受信として記録した
-        Assert.Equal(ReceivedByA(c.Fault, a).Select(p => ExpectedBytes.Received(p, lengthFramed)), traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId).Select(t => t.Frame?.Text));
+        Assert.Equal(FaultSession.ResponsesTo(c.Fault, a).Select(p => ExpectedBytes.Received(p, lengthFramed)), traces.Where(t => t.Kind == TraceKind.Received && t.OperationId == trace.OperationId).Select(t => t.Frame?.Text));
         var connectionA = session.Device.ConnectionOf(a)!.Value;
         var lastPoll = session.Device.Of(DeviceEventKind.Received, polled)[^1];
         var sentB = !c.Reconnects || !failPending;
@@ -205,7 +205,7 @@ public class RepeatedCancellationFaultTests
         }
 
         sets.Add((a, valueA, c.Executed));
-        AssertFaultOccurred(session, c.Fault, a, valueA);
+        session.AssertFaultOccurred(c.Fault, a, valueA);
         if (notification is not null)
         {
           notifications.Add(notification);
@@ -258,60 +258,5 @@ public class RepeatedCancellationFaultTests
     var sending = SendingOf(session, number, value);
     Assert.NotNull(sending);
     Assert.DoesNotContain(session.Traces, t => t.OperationId == sending.OperationId && t.Kind is TraceKind.Completed or TraceKind.Rejected or TraceKind.Failed);
-  }
-
-  /// <summary>A の応答として受信した電文。通知は、どの操作の受信にもならない。</summary>
-  private static string[] ReceivedByA(FaultKind kind, int number) => kind switch
-  {
-    FaultKind.Normal or FaultKind.WithNotification => [$"OK {number}"],
-    FaultKind.RejectBeforeExecute => [$"NG {number}"],
-    FaultKind.WrongNumber => [$"OK {number + 100}"],
-    FaultKind.SilentAfterExecute or FaultKind.DisconnectAfterExecute => [],
-
-    // 検査値が合わないので、応答として受け付けない
-    FaultKind.BadChecksum => [],
-    _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "確かめ方が決まっていない故障です。"),
-  };
-
-  /// <summary>1. A に指定した故障を、実際に起こした。</summary>
-  private static void AssertFaultOccurred(FaultSession session, FaultKind kind, int number, int value)
-  {
-    session.AssertFaulted(number, kind);
-    var writings = session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text);
-    string Written(string payload) => ExpectedBytes.Written(payload, session.LengthFramed);
-    switch (kind)
-    {
-      case FaultKind.Normal:
-        Assert.Equal([Written($"OK {number}")], writings);
-        break;
-      case FaultKind.RejectBeforeExecute:
-        Assert.Single(session.Device.Of(DeviceEventKind.Rejected, number));
-        Assert.Equal([Written($"NG {number}")], writings);
-        break;
-      case FaultKind.WithNotification:
-        Assert.Equal([Written($"EVT {number} {value}") + Written($"OK {number}")], writings);
-        break;
-      case FaultKind.BadChecksum:
-        // 書いた電文そのものを、検査値の誤りとして捨てた
-        var bad = ExpectedBytes.LengthFramed($"OK {number}", checksumDelta: 1);
-        Assert.Equal([bad], writings);
-        Assert.Contains(bad, session.ChecksumFailures);
-
-        // 壊れた電文は、どの操作にも結び付かない受信としても記録しない
-        Assert.DoesNotContain(session.Traces, t => t.Kind == TraceKind.Received && t.Frame?.Text == bad);
-        break;
-      case FaultKind.SilentAfterExecute:
-        session.AssertNotAnswered(number);
-        break;
-      case FaultKind.WrongNumber:
-        Assert.Equal([Written($"OK {number + 100}")], writings);
-        break;
-      case FaultKind.DisconnectAfterExecute:
-        session.AssertDropped(number);
-        session.AssertNotAnswered(number);
-        break;
-      default:
-        throw new ArgumentOutOfRangeException(nameof(kind), kind, "確かめ方が決まっていない故障です。");
-    }
   }
 }

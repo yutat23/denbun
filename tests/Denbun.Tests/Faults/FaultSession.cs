@@ -443,6 +443,64 @@ internal sealed class FaultSession : IAsyncDisposable
     Assert.Equal(kind.ToString(), faults[0].Text);
   }
 
+  /// <summary>
+  /// 値を設定する操作に <paramref name="kind"/> の故障を起こしたとき、その操作の応答として受信する電文。
+  /// 通知は、どの操作の受信にもならない。
+  /// </summary>
+  public static string[] ResponsesTo(FaultKind kind, int number) => kind switch
+  {
+    FaultKind.Normal or FaultKind.WithNotification => [$"OK {number}"],
+    FaultKind.RejectBeforeExecute => [$"NG {number}"],
+    FaultKind.WrongNumber => [$"OK {number + 100}"],
+    FaultKind.SilentAfterExecute or FaultKind.DisconnectAfterExecute => [],
+
+    // 検査値が合わないので、応答として受け付けない
+    FaultKind.BadChecksum => [],
+    _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "確かめ方が決まっていない故障です。"),
+  };
+
+  /// <summary>1. 値 <paramref name="value"/> を設定する操作 <paramref name="number"/> に、指定した故障を実際に起こした。</summary>
+  public void AssertFaultOccurred(FaultKind kind, int number, int value)
+  {
+    AssertFaulted(number, kind);
+    var writings = Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text);
+    string Written(string payload) => ExpectedBytes.Written(payload, LengthFramed);
+    switch (kind)
+    {
+      case FaultKind.Normal:
+        Assert.Equal([Written($"OK {number}")], writings);
+        break;
+      case FaultKind.RejectBeforeExecute:
+        Assert.Single(Device.Of(DeviceEventKind.Rejected, number));
+        Assert.Equal([Written($"NG {number}")], writings);
+        break;
+      case FaultKind.WithNotification:
+        Assert.Equal([Written($"EVT {number} {value}") + Written($"OK {number}")], writings);
+        break;
+      case FaultKind.BadChecksum:
+        // 書いた電文そのものを、検査値の誤りとして捨てた
+        var bad = ExpectedBytes.LengthFramed($"OK {number}", checksumDelta: 1);
+        Assert.Equal([bad], writings);
+        Assert.Contains(bad, ChecksumFailures);
+
+        // 壊れた電文は、どの操作にも結び付かない受信としても記録しない
+        Assert.DoesNotContain(Traces, t => t.Kind == TraceKind.Received && t.Frame?.Text == bad);
+        break;
+      case FaultKind.SilentAfterExecute:
+        AssertNotAnswered(number);
+        break;
+      case FaultKind.WrongNumber:
+        Assert.Equal([Written($"OK {number + 100}")], writings);
+        break;
+      case FaultKind.DisconnectAfterExecute:
+        AssertDropped(number);
+        AssertNotAnswered(number);
+        break;
+      default:
+        throw new ArgumentOutOfRangeException(nameof(kind), kind, "確かめ方が決まっていない故障です。");
+    }
+  }
+
   /// <summary>1. 応答を書かなかった。無応答の故障が、実際に応答を止めたことを確かめる。</summary>
   public void AssertNotAnswered(int number)
       => Assert.Empty(Device.Of(DeviceEventKind.Writing, number));
