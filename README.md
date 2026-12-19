@@ -2,14 +2,14 @@
 
 English | [日本語](./README.ja.md)
 
-A .NET library for keeping a persistent connection to a device and controlling it safely with short TCP messages.
+A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
 
 ## What it is for
 
 It is made for devices such as video switchers, power controllers and measuring instruments, where you send `P` + CR and get back something like `1;2;3#`.
 It takes care of terminators, matching responses to requests, reconnection and timeouts.
 
-- It connects to the device over TCP and keeps the connection open. You can also write a stub (server) that responds in place of the device.
+- You can run `DenbunClient` on an operator terminal and `DenbunServer` on a control server. You can also write a stub that responds in place of a device.
 - Messages can end with a delimiter, carry their length, or be binary.
 - Besides queries and responses, it handles messages without a response, notifications from the device, requests from the device, and logging in after connecting.
 - Transports other than TCP (UDP, serial and so on) and encrypted connections (such as TLS) are not supported.
@@ -204,7 +204,7 @@ The other samples are listed under [Samples](#samples).
 | The device misses messages sent back to back | [Send interval](#send-interval) |
 | The device asks questions and expects replies | [Replying to requests from the device](#replying-to-requests-from-the-device) |
 | The device needs a login after connecting | [Logging in after connecting](#logging-in-after-connecting) |
-| Write a stub that responds in place of the device | [Server (device stubs)](#server-device-stubs) |
+| Handle requests from operator terminals or write a device stub | [Server](#server) |
 | Put the endpoint in a configuration file (one device, no DI) | [Connecting to one device from a configuration file](#connecting-to-one-device-from-a-configuration-file-without-di) |
 | Manage several devices in a configuration file | [Dependency injection and configuration](#dependency-injection-and-configuration) |
 | Show whether the client is connected | [Connection state](#connection-state) |
@@ -405,7 +405,13 @@ var options = new ClientOptions
 - If it throws or runs past `InitializationTimeout`, the connection is closed and re-established, with the delay doubling each time. This delay is not shortened for waiting requests, so a wrong password is not sent in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
-### Server (device stubs)
+### Server
+
+An operator terminal can use `client.RequestAsync` to request a change. The control server handles it in `server.Handle` and returns a `Reply` to that terminal. To notify other terminals of the change, call `session.SendAsync` for each connection. On each terminal, use `Classify` to distinguish notifications from responses and `OnNotification` to receive them.
+
+`session.SendAsync` completes when the write finishes. If the server initiates a request and needs the result, the server application currently has to match the response to the request.
+
+Here is a stub that answers queries in place of a device.
 
 ```csharp
 await using var server = new DenbunServer(new ServerOptions
