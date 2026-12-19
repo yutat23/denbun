@@ -265,10 +265,11 @@ public class CancellationRaceFaultTests(ITestOutputHelper output)
       }
       else if (race == Race.Delayed)
       {
-        // Task.Delay ではミリ秒より細かく待てないので、回って待つ
+        // Task.Delay ではミリ秒より細かく待てないので、回って待つ。時計は応答を解放する前に始め、
+        // キャンセルの処理が動き出すまで待たされた時間も、待つ時間に含める
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         void CancelLater()
         {
-          var watch = System.Diagnostics.Stopwatch.StartNew();
           while (watch.Elapsed < delay)
           {
             Thread.SpinWait(20);
@@ -317,7 +318,11 @@ public class CancellationRaceFaultTests(ITestOutputHelper output)
       }
 
       await canceling.WaitAsync(Wait.Limit);
-      return await call.WaitAsync(Wait.Limit);
+      var outcome = await call.WaitAsync(Wait.Limit);
+
+      // 通信の結果が勝つ回ばかりでも合格するので、キャンセルを省いた誤りをここで見つける
+      Assert.True(cancel.IsCancellationRequested, $"{race} でキャンセルを要求していない");
+      return outcome;
     }
     finally
     {
