@@ -99,7 +99,8 @@ internal sealed class History(int capacity)
         _logs.Add(entry.Target, log = new Log());
       }
 
-      if (entry.Kind == TraceKind.ConnectFailed && log.Entries.Last is { Value.Kind: TraceKind.ConnectFailed } last)
+      if (entry.Kind == TraceKind.ConnectFailed && log.Entries.Last is { Value.Kind: TraceKind.ConnectFailed } last
+          && entry.Reason == last.Value.Reason && entry.Error == last.Value.Error)
       {
         entry = entry with { Count = last.Value.Count + 1, Since = last.Value.Since ?? last.Value.At };
         log.Entries.Remove(last);

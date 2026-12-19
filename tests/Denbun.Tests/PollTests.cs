@@ -6,6 +6,44 @@ public class PollTests
 {
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 再接続後に終わった古い結果の接続番号を保持する(bool error)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    var handling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var poll = client.Poll(Status, TimeSpan.FromMinutes(1), async (text, token) =>
+    {
+      if (text == "old")
+      {
+        handling.SetResult();
+        await finish.Task.WaitAsync(token);
+        if (error)
+        {
+          throw new FormatException();
+        }
+      }
+    });
+    using (var first = await device.AcceptAsync())
+    {
+      Assert.Equal("P", await first.ReadAsync());
+      await first.WriteAsync("old\r");
+      await handling.Task.WaitAsync(Wait.Limit);
+    }
+
+    using var next = await device.AcceptAsync();
+    await Wait.UntilAsync(() => client.GetSnapshot().ConnectionCount == 2, "再接続");
+    finish.SetResult();
+    Assert.Equal("P", await next.ReadAsync());
+    var previous = Assert.Single(client.GetPolls());
+    Assert.Equal(1, error ? previous.LastFailureConnection : previous.LastSuccessConnection);
+    await next.WriteAsync("new\r");
+    await Wait.UntilAsync(() => client.GetPolls()[0].LastSuccessConnection == 2, "新しい接続の照会");
+  }
+
   [Fact]
   public async Task 登録順に一覧を取得し_同名でも個別に管理できる()
   {

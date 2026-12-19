@@ -52,7 +52,8 @@ internal sealed record EmulatorView(EmulatorStatus Status, bool CanSendInvalidRe
 /// <summary>電文や例外の内容を含めず、登録ごとの集計と失敗の種類だけを送る。</summary>
 internal sealed record PollStatus(
     long Id, string Name, double IntervalMs, bool IsPaused, long SuccessCount, long FailureCount, long ConsecutiveFailures,
-    DateTimeOffset? LastSuccessAt, DateTimeOffset? LastFailureAt, PollFailure? LastFailure, string? LastFailureReason);
+    DateTimeOffset? LastSuccessAt, DateTimeOffset? LastFailureAt, PollFailure? LastFailure, string? LastFailureReason,
+    long? LastSuccessConnection, long? LastFailureConnection);
 
 /// <summary>接続 1 回分の状態。件数は、この接続の監視を始めてから数える。</summary>
 internal sealed record SessionStatus(
@@ -198,7 +199,8 @@ internal sealed class ClientTarget : Target
       Connections = snapshot.ConnectionCount,
       Polls = [.. _client.GetPolls().Select(static p => new PollStatus(
           p.Id, p.Name, p.Interval.TotalMilliseconds, p.IsPaused, p.SuccessCount, p.FailureCount, p.ConsecutiveFailures,
-          p.LastSuccessAt, p.LastFailureAt, p.LastFailure, p.LastFailureReason?.ToString()))],
+          p.LastSuccessAt, p.LastFailureAt, p.LastFailure, p.LastFailureReason?.ToString(),
+          p.LastSuccessConnection, p.LastFailureConnection))],
     };
   }
 

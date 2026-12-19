@@ -156,6 +156,8 @@ public class WebUITests
     }
     while (polls.GetArrayLength() != 2 || !polls[0].TryGetProperty("lastSuccessAt", out _) || !polls[1].TryGetProperty("lastFailureAt", out _));
 
+    Assert.Equal(1, polls[0].GetProperty("lastSuccessConnection").GetInt64());
+    Assert.Equal(1, polls[1].GetProperty("lastFailureConnection").GetInt64());
     Assert.Equal("状態", polls[0].GetProperty("name").GetString());
     Assert.Equal(1, polls[0].GetProperty("successCount").GetInt32());
     Assert.Equal("resultHandler", polls[1].GetProperty("lastFailure").GetString());

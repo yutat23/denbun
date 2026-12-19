@@ -45,20 +45,21 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
     }
   }
 
-  protected void RecordSuccess()
+  protected void RecordSuccess(long connection)
   {
     lock (_gate)
     {
       _snapshot = _snapshot with
       {
         SuccessCount = _snapshot.SuccessCount + 1,
+        LastSuccessConnection = connection,
         LastSuccessAt = DateTimeOffset.UtcNow,
         ConsecutiveFailures = 0,
       };
     }
   }
 
-  protected void RecordFailure(Exception error, bool handlingResult)
+  protected void RecordFailure(Exception error, bool handlingResult, long connection)
   {
     lock (_gate)
     {
@@ -66,6 +67,7 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
       {
         FailureCount = _snapshot.FailureCount + 1,
         ConsecutiveFailures = _snapshot.ConsecutiveFailures + 1,
+        LastFailureConnection = connection,
         LastFailureAt = DateTimeOffset.UtcNow,
         LastFailure = handlingResult ? PollFailure.ResultHandler : error is DeviceException ? PollFailure.Rejected : PollFailure.Request,
         LastFailureReason = !handlingResult && error is DenbunException failure ? failure.Reason : null,
@@ -216,11 +218,11 @@ internal sealed class Poller<T>(
       handlingResult = true;
       await onResult(result, userToken).ConfigureAwait(false);
       token.ThrowIfCancellationRequested();
-      RecordSuccess();
+      RecordSuccess(connection.Number);
     }
     catch (Exception ex) when (!token.IsCancellationRequested)
     {
-      RecordFailure(ex, handlingResult);
+      RecordFailure(ex, handlingResult, connection.Number);
       if (onError is null)
       {
         if (ex is DenbunException { InnerException: FramingException })

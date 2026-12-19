@@ -8,6 +8,23 @@ namespace Denbun.Tests;
 public class AppScriptTests
 {
   [Fact]
+  public void 履歴の差分を受けると同じ原因の件数だけを更新し理由の推移も保存する()
+  {
+    var engine = Load("MAX_ENTRIES", "addEntry", "exportLines");
+    engine.Execute("""
+        const logs = new Map();
+        const fail = (seq, error, count, since) => addEntry({target:'c', kind:'connectFailed', at:seq, seq, error, count, since});
+        fail(1, '接続拒否', 1);
+        fail(2, '接続拒否', 2, 1);
+        fail(5, '初期化失敗', 3, 3);
+        fail(6, '接続拒否', 1);
+        const lines = logs.get('c').items.flatMap(i => exportLines(i.entry));
+        """);
+    Assert.Equal("接続できません (2回): 接続拒否|接続できません (3回): 初期化失敗|接続できません: 接続拒否",
+        engine.Evaluate("lines.join('|')").AsString());
+  }
+
+  [Fact]
   public void 未完成の電文は終端と制御文字を区別して表示する()
   {
     var engine = Load("CONTROLS", "CONTROL_NAMES", "pad", "named", "pendingText");
@@ -25,6 +42,9 @@ public class AppScriptTests
   {
     var engine = Load("REASONS", "pollState", "pollFailure", "pollInterval");
     engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'};");
+    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastSuccessConnection:1}, 'connected', 500, 2)").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastFailureConnection:1,consecutiveFailures:1}, 'connected', 500, 2)").AsString());
+    Assert.Equal("正常", engine.Evaluate("pollState({...p,lastSuccessConnection:2}, 'connected', 2000, 2)").AsString());
     Assert.Equal("初回待ち", engine.Evaluate("pollState({}, 'connected', 500)").AsString());
     Assert.Equal("正常", engine.Evaluate("pollState(p, 'connected', 500)").AsString());
     Assert.Equal("接続待ち", engine.Evaluate("pollState(p, 'failing', 1500)").AsString());

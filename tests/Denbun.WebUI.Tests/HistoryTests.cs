@@ -42,6 +42,20 @@ public class HistoryTests
   }
 
   [Fact]
+  public void 接続失敗の理由が変わるたびに別の記録を残す()
+  {
+    var history = new History(10);
+    foreach (var reason in new[] { "接続拒否", "接続拒否", "初期化失敗", "初期化失敗", "接続拒否" })
+    {
+      history.Add(Entry(TraceKind.ConnectFailed) with { Error = reason });
+    }
+
+    var entries = history.GetAfter(0).Entries;
+    Assert.Equal(["接続拒否", "初期化失敗", "接続拒否"], entries.Select(e => e.Error));
+    Assert.Equal([2, 2, 1], entries.Select(e => e.Count));
+  }
+
+  [Fact]
   public void 続けて失敗した接続は_最初の時刻と回数を持つ1件にする()
   {
     var history = new History(10);

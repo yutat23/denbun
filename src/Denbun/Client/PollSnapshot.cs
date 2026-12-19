@@ -50,6 +50,12 @@ public sealed record PollSnapshot
   /// <summary>最後に失敗した時刻。</summary>
   public DateTimeOffset? LastFailureAt { get; internal init; }
 
+  /// <summary>最後に成功した照会を送った接続の番号。結果の処理中に再接続しても変わらない。</summary>
+  public long? LastSuccessConnection { get; internal init; }
+
+  /// <summary>最後に失敗した照会の接続番号。</summary>
+  public long? LastFailureConnection { get; internal init; }
+
   /// <summary>最後の失敗の種類。成功後も残る。</summary>
   public PollFailure? LastFailure { get; internal init; }
 
