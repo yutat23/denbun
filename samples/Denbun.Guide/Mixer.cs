@@ -93,7 +93,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
 
   /// <summary>
   /// 接続中で、今回のログイン後に受信した音量が有効期間内なら true を返し、volume に値を設定する。
-  /// 未接続の場合、該当する値がない場合、受信から <paramref name="maxAge"/> を過ぎた場合は false を返す。
+  /// 未接続の場合、該当する値がない場合、受信から <paramref name="maxAge"/> を過ぎた場合は volume に 0 を設定し、false を返す。
   /// 切断中や最終受信後に機器本体で音量が変更された可能性があるため、古い値は使用しない。
   /// </summary>
   public bool TryGetVolume(TimeSpan maxAge, out int volume)
@@ -168,7 +168,7 @@ public sealed class MixerState
   private readonly object _gate = new();
   private VolumeReading? _volume;
 
-  // 現在の接続で受信した LOGIN OK の Sequence。ログイン前は null。これより後に受信した音量だけを現在値の候補とする
+  // 直近の LOGIN OK の Sequence。初回ログイン成功前は null。これより後に受信した音量だけを現在値の候補とする
   private long? _connectedAfter;
 
   /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>

@@ -201,7 +201,7 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 | `Title` | `null` | 画面の見出し。省略でアプリ名。 |
 | `Port` | `null` | 省略時は ASP.NET Core の `MapDenbunWebUI` で公開。0 は空きポートを自動選択。 |
 | `Address` | `127.0.0.1` | 専用ポートの待ち受け先。既定はローカルだけ。 |
-| `RecordMessages` | `true` | false で電文、端末 ID、終端、機器の拒否メッセージを伏せる。接続番号や時刻、結果は残る。 |
+| `RecordMessages` | `true` | `false` で電文内容（受信途中のプレビューを含む）、端末 ID、終端、機器の拒否メッセージ、エミュレータの状態要約を伏せる。接続番号や時刻、結果は残る。 |
 | `HistoryCapacity` | `1000` | 接続先ごとのメモリ上の記録件数。1 以上。1 往復に複数件使う。 |
 | `AllowSend` | `false` | 画面から機器への送信を許可する。 |
 | `AllowEmulatorControl` | `false` | `AddEmulator` で登録した機器の異常設定と個別切断を許可する。`AllowSend` とは独立。 |
@@ -211,6 +211,6 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 
 ![監視画面の切替器に適用中の設定](images/webui-settings.png)
 
-`RecordMessages` は監視画面の記録と手動送信のログに適用されます。本体の `LogMessages` は送受信電文のログレベルを指定します（`true` で Information、`false` で Debug）。接続先ごとに `SuppressMessageContent = true` を指定すると、両方の設定に優先して、その接続先の電文内容を非表示にします。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。
+`RecordMessages` は監視画面の表示・記録と手動送信のログに適用されます。本体の `LogMessages` は送受信電文のログレベルを指定します（`true` で Information、`false` で Debug）。接続先ごとに `SuppressMessageContent = true` を指定すると、両方の設定に優先して、その接続先の電文内容を非表示にします。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。
 
 定期照会の表示名は常に表示されるため、機密情報を含めないでください。成功した定期照会の履歴は接続先ごとに直近 60 回まで保持します。アプリの終了時に履歴は消去されます。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

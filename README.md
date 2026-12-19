@@ -12,7 +12,7 @@ A **terminator** marks the end of a message. For this switcher, denbun appends L
 - You can run `DenbunClient` on an operator terminal and `DenbunServer` on a control server. You can also write a stub that responds in place of a device.
 - denbun supports delimiters and length fields to identify message boundaries. It also supports binary messages.
 - A **request** asks the device to perform an operation or answer a query. Its reply is the **response**. You can also send messages that expect no reply, handle notifications and requests from the device, and log in after connecting.
-- Transports other than TCP (UDP, serial and so on) and encrypted connections (such as TLS) are not supported.
+- denbun supports TCP only. It does not support UDP, serial communication or encrypted connections such as TLS.
 
 denbun writes logs and exception messages in English. The [monitoring page](#monitoring-page-web-ui) supports English and Japanese. XML documentation comments are in Japanese.
 
@@ -256,7 +256,7 @@ The table assumes the default connection settings.
 
 ### Choosing a queue timeout and connection policy
 
-By default, queued requests can survive a brief disconnect so users do not have to repeat their actions. Choose **how long to wait** and **which connection to use** independently.
+By default, queued requests carry over to the next connection after a disconnect. They can be sent only if transmission starts within the original queue deadline. Choose **how long to wait** and **which connection to use** independently.
 
 | Goal | Per-request setting |
 |---|---|
@@ -318,7 +318,7 @@ The bundled switcher replies with `:OK\n` when `PATCH 7 TO 1` succeeds, so use `
 | Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
 | No response on success or failure | `SendAsync("PATCH 7 TO 1")` completes when the write finishes. This does not guarantee receipt or execution by the device |
 | Does not respond, but its state can be queried | `GetRouting.PrecededBy("PATCH 7 TO 1")`. Check the result with the query response |
-| Responds only on error | Add `Until` to `PrecededBy` and wait for the query response before evaluating the result |
+| Responds only on error | Use `PrecededBy` and `Until` to receive frames through the query response. Check for earlier error replies in `Parse` |
 
 #### Receiving multiple response messages
 
@@ -429,7 +429,7 @@ client.Start();
 
 Always set `Classify` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
 Messages classified as `Notification` go only to `OnNotification`, not to `response.Frames`. Meaningless messages, such as empty lines, can be dropped with `FrameKind.Ignore`.
-denbun calls `Classify` for each received message. If it throws, denbun discards the message and closes the connection. Reconnection depends on the client settings.
+During normal operation, denbun calls `Classify` for each received message. If it throws, denbun discards the message and closes the connection. Reconnection depends on the client settings.
 
 If the handler falls behind and 1000 notifications are waiting, new notifications are dropped. `client.GetSnapshot().DroppedNotifications` returns the total number dropped. A warning is logged on the first drop and then at most once every 30 seconds: the next drop at least 30 seconds after the previous warning logs the number dropped since then and the total.
 
@@ -459,7 +459,7 @@ await client.SendRawAsync(data, cancellationToken);
 ```
 
 Use `PrecededByRaw` for messages sent first, and `Reply.Raw(byte[])` for server replies. Sending a string with `Framing.Custom` throws `ArgumentException`.
-To verify the checksum of every incoming message, validate it in `Classify`. If validation throws an exception, denbun closes the connection and follows the configured reconnection policy.
+Use `Classify` to verify checksums during normal operation. If validation throws an exception, denbun closes the connection and follows the configured reconnection policy. Messages read directly with `session.ReceiveAsync` during [initialization](#logging-in-after-connecting) bypass `Classify`. Validate those messages in the initialization handler.
 
 ### Send interval
 
@@ -497,7 +497,7 @@ client.Start();
 ```
 
 - The reply goes only to the connection the request arrived on. If that connection is gone, the reply is dropped.
-- Replies bypass the ordinary request queue, so the client can reply while waiting for a response. The configured send interval still applies. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, both sides wait forever.
+- Replies bypass the ordinary request queue, so the client can reply while waiting for a response. The configured send interval still applies. Do not wait for other requests inside `OnRequest`. If the device holds back other responses until it gets this reply, the request may time out and the connection may close while both sides wait.
 - Requests are handled one at a time, in order of arrival on each connection. If another request arrives while 100 are waiting, denbun closes the connection and follows the configured reconnection policy. Return `Reply.None` to send nothing.
 - Requests that arrived before the connection was lost are still passed to the handler. In that case the token is already canceled and the reply is discarded. Decide from the request whether to only record it or to carry on with the work. If the work must not run after a disconnect, call `token.ThrowIfCancellationRequested()` first.
 - After a reconnect, handlers for the old and the new connection can run at the same time, and a received request can start being handled after the client has stopped. The handler is the one set when the request was received, so if you stop and set `OnRequest` again, requests from the old connection still go to the old handler.
@@ -839,7 +839,10 @@ Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new com
 dotnet run --project samples/Denbun.Sample.Emulator
 ```
 
-Open the [switcher](http://localhost:8081/#s0). From `試験用クライアント`, send `ROUTES` and check the first value (the input assigned to output 1). Under **Faults & disconnect**, select **No reply**, **Operations only** and **Next occurrence only**. Select **Apply settings** and close the dialog. Send `PATCH 7 TO 1`, or `PATCH 3 TO 1` if the first value was already 7. The switcher applies the change without replying, so the client reports an unknown outcome. After reconnection, send `ROUTES` and check that the first value matches the selected input.
+1. Open the [switcher](http://localhost:8081/#s0), select `映像切替器` and open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings** and close the dialog.
+2. Select `試験用クライアント` (test client), send `ROUTES` and check the first value (the input assigned to output 1). The fault does not apply to queries.
+3. Keep **Wait for response** checked and send `PATCH 7 TO 1`, or `PATCH 3 TO 1` if the first value was already 7. The switcher applies the change without replying, so the client reports an unknown outcome.
+4. After reconnection, send `ROUTES` and check that the first value matches the selected input.
 
 ### Monitoring page (Web UI)
 

@@ -19,7 +19,7 @@ public static class Examples
       .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
 
   // 切替要求に応答しない機種では、切替電文の送信後に状態を照会して切替結果を確認する。
-  // 異常時だけ応答する機種では、Until で照会の応答まで受信する（README の「応答の有無に応じた送信方法」）。
+  // 異常時だけ応答する機種では、Until で照会応答まで受信し、Parse で先行する異常応答も検証する（README の「応答の有無に応じた送信方法」）。
   internal static Request<int[]> SwitchThenQuery(int output, int input)
       => Switcher.Routing.PrecededBy($"PATCH {input} TO {output}");
 

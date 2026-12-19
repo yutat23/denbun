@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 日本語
 
-サンプル専用の電文仕様を使う架空の映像切替器（8 入力 4 出力）です。TCP で電文を受け取って応答します。切替後の状態を覚えているので、応答が途切れても照会して結果を確認できます。同じ PC で試せます。電文の読み取りは [SwitcherProtocol.cs](../Denbun.Sample/SwitcherProtocol.cs)、機器の処理は [SwitcherEmulator.cs](SwitcherEmulator.cs)、待ち受けと監視画面は [Program.cs](Program.cs) にあります。
+サンプル専用の電文仕様を使う架空の映像切替器（8 入力 4 出力）です。TCP で電文を送受信します。切替後の状態を保持するため、応答が届かなかった場合も状態照会で切替結果を確認できます。クライアントと同じ PC で実行できます。電文の読み取りは [SwitcherProtocol.cs](../Denbun.Sample/SwitcherProtocol.cs)、機器の処理は [SwitcherEmulator.cs](SwitcherEmulator.cs)、待ち受けと監視画面は [Program.cs](Program.cs) にあります。
 
 ## ブラウザで応答が届かない状況を再現する
 

@@ -22,7 +22,7 @@ The call translates to `PATCH 7 TO 1` followed by LF. A successful reply has jus
 
 Define a typed request with `Request.Create(...).Parse(...)`. Check the terminator, body, number of fields, allowed ranges and any echoed ID **inside** `Parse`, before returning a value. Returning marks the operation successful in the trace. Throw `DeviceException` for a valid refusal such as `:ARGS\n`. Throw `FormatException` for a malformed reply. denbun keeps the connection open for `DeviceException`. Other exceptions from `Parse` cause denbun to close the connection and follow the configured reconnection policy. Exceptions thrown by application code after `RequestAsync` completes do not affect the recorded result.
 
-The switcher acknowledges every command, so await the switch before querying. Use `SendAsync` only if the device never replies, even on error. Completion confirms the write without guaranteeing receipt or execution. See [Choosing a send method](../README.md#choosing-a-send-method). For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). Use `Until` when an error reply can precede the query response or when one request yields multiple frames.
+The switcher acknowledges every command, so await the switch before querying. Use `SendAsync` only if the device never replies, even on error. Completion confirms the write without guaranteeing receipt or execution. See [Choosing a send method](../README.md#choosing-a-send-method). For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). If the device replies only on error, use `Until` to wait for the query response and check `response.Frames` for earlier errors in `Parse`. Adding `Until` alone to the sample would miss a rejected switch because `Switcher.Routing` checks only `response.Last`.
 
 ## 3. Read binary frames
 
@@ -42,7 +42,7 @@ The mixer accepts both volume query results and notifications. These callbacks c
 
 For devices without login, compare `Frame.ConnectionNumber` with the connected client's `GetSnapshot().ConnectionCount`. Also check that the state is `Connected` because the count survives a disconnect. In [Switcher.cs](../samples/Denbun.Sample/Switcher.cs), `FirstInput` captures the response frame’s `Sequence` and `ConnectionNumber`. In [SwitchController.cs](../samples/Denbun.Sample.Terminals/SwitchController.cs), `IsCurrent` checks the connection number against the current snapshot and `ApplyReadingAsync` discards older readings.
 
-Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` and sets its `out` parameter only if the client is connected and the reading arrived after the latest successful login and within `maxAge`. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
+Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` if the client is connected, the reading arrived after the latest successful login and its age is at most `maxAge`. Otherwise it returns `false` and sets the `out` parameter to `0`. Zero is also a valid volume, so use the reading only when the method returns `true`. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
 
 ## 6. Handle requests from the device
 

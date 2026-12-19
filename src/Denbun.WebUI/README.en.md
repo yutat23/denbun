@@ -120,7 +120,7 @@ Select **Faults & disconnect**. With **Operations only** and **Next occurrence o
 
 See [all settings and defaults](../../docs/settings.md#webuioptions). History lives in memory until the application exits. The default limit is 1,000 entries per target. A request, response and completion typically use three entries. Only the most recent 60 successful polls per target are retained.
 
-`RecordMessages = false` hides content, terminators, terminal IDs and device rejection details. Manual send logs then use lengths. For a specific target, `SuppressMessageContent = true` also hides content from the library's logs and takes precedence over recording. See [logging details](../../README.md#what-logs-and-the-monitoring-page-keep).
+`RecordMessages = false` hides message content, partial message previews, terminators, terminal IDs, device rejection details and emulator state summaries. Manual send logs then use lengths. This setting does not affect the library logs. For a specific target, `SuppressMessageContent = true` also hides content from the library's logs and takes precedence over recording. See [logging details](../../README.md#what-logs-and-the-monitoring-page-keep).
 
 For an audit trail, configure the host logger or pass a configured `ILoggerFactory` when creating the monitor directly. Enable `Denbun.DenbunWebUI` at Information to include successful manual sends, sender addresses, targets, results, fault changes and disconnections. Configure log storage and retention in the host.
 

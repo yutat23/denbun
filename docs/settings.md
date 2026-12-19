@@ -201,7 +201,7 @@ Choose the [display language](../src/Denbun.WebUI/README.en.md#display-language)
 | `Title` | `null` | Title. Defaults to the application name. |
 | `Port` | `null` | Omit to use ASP.NET Core with `MapDenbunWebUI`. Zero selects a free dedicated port. |
 | `Address` | `127.0.0.1` | Listen address for a dedicated port. Local access only by default. |
-| `RecordMessages` | `true` | False hides payloads, terminal IDs, terminators and device rejection details. Session numbers, times and outcomes remain. |
+| `RecordMessages` | `true` | `false` hides message content (including partial message previews), terminal IDs, terminators, device rejection details and emulator state summaries. Session numbers, times and outcomes remain. |
 | `HistoryCapacity` | `1000` | In-memory entries per target, at least 1. A round trip uses multiple entries. |
 | `AllowSend` | `false` | Allow sending to devices from the browser. |
 | `AllowEmulatorControl` | `false` | Allow fault injection and disconnection only for servers registered with `AddEmulator`. Independent of `AllowSend`. |
@@ -211,6 +211,6 @@ Select a target and click **Active settings** to view its settings and the monit
 
 ![Settings for the switcher in the monitoring page](images/webui-settings-en.png)
 
-`RecordMessages` controls what the monitoring page records and logs for manual sends. The library uses `LogMessages` to set the log level for message content (Information for `true`, Debug for `false`). Setting `SuppressMessageContent = true` for a target hides its message content in both places regardless of those settings. Application code still receives the original messages, exceptions and `Traced` events. Configure application logging separately.
+`RecordMessages` controls what the monitoring page displays and records, including the content of manual send logs. The library uses `LogMessages` to set the log level for message content (Information for `true`, Debug for `false`). Setting `SuppressMessageContent = true` for a target hides its message content in both places regardless of those settings. Application code still receives the original messages, exceptions and `Traced` events. Configure application logging separately.
 
 Poll names remain visible, so keep secrets out of them. The page retains up to 60 successful polls per target. History is lost when the application exits. [Remote access and sending restrictions](../src/Denbun.WebUI/README.en.md#remote-access)

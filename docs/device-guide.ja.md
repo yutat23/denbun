@@ -172,12 +172,12 @@ internal sealed class Switcher(DenbunClient client)
       .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
 
   // 切替要求に応答しない機種では、切替電文の送信後に状態を照会して切替結果を確認する。
-  // 異常時だけ応答する機種では、Until で照会の応答まで受信する（README の「応答の有無に応じた送信方法」）。
+  // 異常時だけ応答する機種では、Until で照会応答まで受信し、Parse で先行する異常応答も検証する（README の「応答の有無に応じた送信方法」）。
   internal static Request<int[]> SwitchThenQuery(int output, int input)
       => Switcher.Routing.PrecededBy($"PATCH {input} TO {output}");
 ```
 
-2 つ目の `SwitchThenQuery` は、切替要求に応答しない機種向けです。異常時だけ応答する機種では、切替の異常応答を照会の応答と取り違えないよう、`Until` で照会の応答まで受信します。詳しくは README の[応答の有無に応じた送信方法](../README.ja.md#応答の有無に応じた送信方法)を参照してください。
+2 つ目の `SwitchThenQuery` は、切替要求に応答しない機種向けです。異常時だけ応答する機種では、`Until` で照会の応答まで受信し、`Parse` で `response.Frames` に先行する異常応答が含まれていないか検証してください。掲載例の `Switcher.Routing` は `response.Last` だけを判定するため、`Until` を追加しただけでは切替の拒否を見落とします。実装例は README の[応答の有無に応じた送信方法](../README.ja.md#応答の有無に応じた送信方法)を参照してください。
 
 ## 3. バイト列を扱う
 
@@ -632,7 +632,7 @@ public sealed class MixerState
   private readonly object _gate = new();
   private VolumeReading? _volume;
 
-  // 現在の接続で受信した LOGIN OK の Sequence。ログイン前は null。これより後に受信した音量だけを現在値の候補とする
+  // 直近の LOGIN OK の Sequence。初回ログイン成功前は null。これより後に受信した音量だけを現在値の候補とする
   private long? _connectedAfter;
 
   /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
@@ -749,7 +749,7 @@ public sealed class VolumeReading
 ```csharp
   /// <summary>
   /// 接続中で、今回のログイン後に受信した音量が有効期間内なら true を返し、volume に値を設定する。
-  /// 未接続の場合、該当する値がない場合、受信から <paramref name="maxAge"/> を過ぎた場合は false を返す。
+  /// 未接続の場合、該当する値がない場合、受信から <paramref name="maxAge"/> を過ぎた場合は volume に 0 を設定し、false を返す。
   /// 切断中や最終受信後に機器本体で音量が変更された可能性があるため、古い値は使用しない。
   /// </summary>
   public bool TryGetVolume(TimeSpan maxAge, out int volume)
@@ -820,7 +820,7 @@ public sealed class VolumeReading
 ```
 
 - `LastVolume` は最後に確認した音量です。切断後も画面に表示できますが、機器の現在値とは異なる場合があります。
-- `TryGetVolume` は、接続中で、今回のログイン後に音量を受信し、受信からの経過時間が `maxAge` 以内であれば、`out` 引数に音量を設定して `true` を返します。それ以外は `false` を返します。
+- `TryGetVolume` は、接続中で、今回のログイン後に音量を受信し、受信からの経過時間が `maxAge` 以内であれば、`out` 引数に音量を設定して `true` を返します。それ以外は `out` 引数に `0` を設定して `false` を返します。音量 0 も有効な値なので、戻り値が `true` の場合だけ音量を使用してください。
 - `GetVolumeAsync` が返すのは、その照会への応答です。`LastVolume` は、それより新しい通知で変わっていることがあります。
 - 不正な音量通知を受信すると、通知ハンドラーは例外をスローし、保存済みの値を維持します。denbun は例外をエラーログに記録し、次の通知を処理します。
 
@@ -867,7 +867,7 @@ public sealed class VolumeReading
 `Classify` で `FrameKind.Request` とした電文は、`OnRequest` の処理に渡ります。返した `Reply` が、要求の届いた接続へ送られます。
 
 - 返信は通常の要求の送信待ちキューを経由しません。アプリが送信した要求の応答待ち中でも返信できます。設定した送信間隔は適用されます。
-- `OnRequest` の中で、他の要求の完了を待たないでください。機器がこの返信を受け取るまで他の応答を返さない場合、双方が待機し続けます。
+- `OnRequest` の中で、他の要求の完了を待たないでください。機器がこの返信を受け取るまで他の応答を返さない場合、双方が相手からの応答を待ち、要求がタイムアウトして接続が切断されるおそれがあります。
 - 返信には要求を受信した接続だけを使用します。処理中に切断された場合は返信を破棄します。
 - 同じ接続の要求は受信順に 1 件ずつ処理します。再接続後は、新旧の接続の要求を並行して処理する場合があります。共有する状態はロックで保護してください。
 - 停止する前に届いていた要求は、停止した後にも登録した処理に渡されます。そのときに渡される `CancellationToken` はキャンセル済みで、返信は破棄されます。時間のかかる処理では、`token.ThrowIfCancellationRequested()` で止めます。
