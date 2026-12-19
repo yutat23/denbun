@@ -4,8 +4,10 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Denbun.Samples.Tests;
 
@@ -48,7 +50,65 @@ public sealed class ReadmeTests
   public static TheoryData<string> Readmes => new() { "README.ja.md", "README.md" };
 
   [Theory]
-  [MemberData(nameof(Readmes))]
+  [InlineData("README.ja.md", "README.md")]
+  [InlineData("docs/settings.ja.md", "docs/settings.md")]
+  public void 日英のコマンドと設定例とCSharpの処理が一致する(string japanese, string english)
+  {
+    var expected = Examples(japanese).ToList();
+    Assert.NotEmpty(expected);
+    Assert.Equal(expected, Examples(english));
+
+    static IEnumerable<string> Examples(string path)
+    {
+      foreach (Match block in Blocks(path))
+      {
+        var language = block.Groups["lang"].Value;
+        var code = block.Groups["code"].Value;
+        if (language == "csharp")
+        {
+          // コメント、例外の説明、表示用の文言は翻訳できる。電文や設定値は文字列も比較する。
+          var tokens = CSharpSyntaxTree.ParseText(code).GetRoot().DescendantTokens();
+          code = string.Join(" ", tokens.Select(t => t.Kind() switch
+          {
+            SyntaxKind.InterpolatedStringTextToken when t.Parent?.Ancestors().OfType<InvocationExpressionSyntax>()
+                .Any(i => i.Expression.ToString() == "Console.WriteLine") == true => "<表示>",
+            SyntaxKind.StringLiteralToken when t.Parent?.Ancestors().OfType<ObjectCreationExpressionSyntax>()
+                .Any(c => c.Type.ToString() is "DeviceException" or "FormatException") == true => "<説明>",
+            _ => t.Text,
+          }));
+        }
+
+        yield return $"{language}\n{code}";
+      }
+    }
+  }
+
+  [Fact]
+  public void 導入例のパッケージのバージョンと配置がビルド設定に合う()
+  {
+    var version = XDocument.Load(Path.Combine(Root, "Directory.Build.props")).Descendants("Version").Single().Value;
+    var config = XDocument.Parse(Find("README.md", "xml", c => c.Contains("packageSources")));
+    var source = config.Descendants("add").Single(e => (string?)e.Attribute("key") == "denbun-local");
+    var packageFolder = Path.GetFullPath(source.Attribute("value")!.Value, Path.Combine(Root, "artifacts", "FirstDevice"));
+    var pack = Find("README.md", "bash", c => c.StartsWith("dotnet pack ", StringComparison.Ordinal));
+    foreach (var name in new[] { "Denbun", "Denbun.Emulator", "Denbun.WebUI" })
+    {
+      var command = pack.Split('\n').Single(line => line.StartsWith($"dotnet pack src/{name} ", StringComparison.Ordinal));
+      Assert.True(File.Exists(Path.Combine(Root, "src", name, name + ".csproj")));
+      Assert.Equal(packageFolder, Path.GetFullPath(command.Split(" -o ").Last(), Root));
+    }
+
+    foreach (var name in new[] { "Denbun", "Denbun.WebUI" })
+    {
+      var add = Find("README.md", "bash", c => c.Contains($"dotnet add package {name} "));
+      Assert.Contains($"dotnet add package {name} --version {version}", add.Split('\n'));
+    }
+  }
+
+  [Theory]
+  [InlineData("README.ja.md")]
+  [InlineData("README.md")]
+  [InlineData("src/Denbun/README.md")]
   public async Task 最初の例は_照会の応答の本文と終端を表示する(string readme)
   {
     await using var stub = await Stub.StartAsync();
@@ -337,11 +397,13 @@ public sealed class ReadmeTests
       }
       """;
 
+  private static MatchCollection Blocks(string path)
+      => Block.Matches(File.ReadAllText(Path.Combine(Root, path)).ReplaceLineEndings("\n"));
+
   /// <summary>言語を問わず、条件に合うブロックがちょうど 1 つあることを確かめて返す。</summary>
   private static string Find(string readme, string lang, Func<string, bool> match)
   {
-    var text = File.ReadAllText(Path.Combine(Root, readme)).Replace("\r\n", "\n");
-    var found = Block.Matches(text)
+    var found = Blocks(readme)
         .Where(b => b.Groups["lang"].Value == lang && match(b.Groups["code"].Value))
         .Select(b => b.Groups["code"].Value)
         .ToList();

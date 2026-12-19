@@ -242,6 +242,7 @@ public class HostingTests
   [InlineData("""{ "Host": "a", "Port": "x", "Framing": { "Send": "\r" } }""", "Port")]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r" }, "FailPendingOnDisconnect": "yes" }""", "FailPendingOnDisconnect")]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Receive": ["\r"] } }""", "Framing:Send")]
+  [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r", "MaxFrameBytes": 0 } }""", "Framing")]
   [InlineData("""{ "Host": "a", "Port": 1, "Framing": { "Send": "\r", "Encoding": "Shift_JISS" } }""", "Framing")]
   public void 設定の誤りは_場所つきの例外になる(string client, string expected)
   {
@@ -250,6 +251,19 @@ public class HostingTests
     var exception = Assert.Throws<FormatException>(() => ClientOptions.FromConfiguration(section));
 
     Assert.Contains(expected, exception.Message);
+  }
+
+  [Fact]
+  public void 設定ファイルで電文形式を省いた場合は_登録前にコードで指定する()
+  {
+    var section = Section("""{ "Denbun": { "Clients": { "a": { "Host": "localhost", "Port": 5000 } } } }""");
+    var error = Assert.Throws<ArgumentException>(() =>
+        new ServiceCollection().AddDenbun(d => d.AddFromConfiguration(section)));
+    Assert.Contains("Framing", error.Message);
+
+    var options = ClientOptions.FromConfiguration(section.GetSection("Clients:a"));
+    options.Framing = Framing.Custom(bytes => bytes.Length < 1 ? null : bytes[0] + 1);
+    new ServiceCollection().AddDenbun(d => d.AddClient("a", options));
   }
 
   [Fact]

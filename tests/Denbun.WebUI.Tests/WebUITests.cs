@@ -927,6 +927,17 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 画面を直接起動する場合は_ポートが使えないことを呼び出し元に伝える()
+  {
+    using var occupied = new TcpListener(IPAddress.Loopback, 0);
+    occupied.Start();
+    await using var ui = new DenbunWebUI(new WebUIOptions { Port = ((IPEndPoint)occupied.LocalEndpoint).Port });
+
+    await Assert.ThrowsAnyAsync<IOException>(() => ui.StartAsync());
+    Assert.Null(ui.Url);
+  }
+
+  [Fact]
   public async Task 画面のポートが使えなくても_アプリは起動する()
   {
     using var occupied = new TcpListener(IPAddress.Loopback, 0);
