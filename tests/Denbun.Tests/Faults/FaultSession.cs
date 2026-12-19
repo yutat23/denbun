@@ -23,18 +23,38 @@ internal sealed class FaultSession : IAsyncDisposable
   private readonly ConcurrentQueue<Outcome> _outcomes = new();
   private int _number;
 
-  public FaultSession(Action<ClientOptions>? configure = null)
+  /// <param name="configure">クライアントの設定を変える。</param>
+  /// <param name="requireLogin">模擬機器がログインを求め、クライアントは接続直後の処理でログインする。</param>
+  /// <param name="start">false なら、クライアントを始めない。<see cref="DenbunClient.Start"/> を試験の側で呼ぶ。</param>
+  public FaultSession(Action<ClientOptions>? configure = null, bool requireLogin = false, bool start = true)
   {
+    Device = new FaultDevice(requireLogin);
     Client = new DenbunClient(Create.Options(Device.Port, options =>
     {
       options.Classify = frame => frame.Text.StartsWith("EVT ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response;
+      if (requireLogin)
+      {
+        options.InitializeAsync = async (session, ct) =>
+        {
+          await session.SendAsync("LOGIN", ct);
+          var reply = await session.ReceiveAsync(ct);
+          if (reply.Text != "WELCOME")
+          {
+            throw new DeviceException($"ログインできません: {reply.Text}");
+          }
+        };
+      }
+
       configure?.Invoke(options);
     }));
     Client.Traced += (_, e) => _traces.Enqueue(e);
-    Client.Start();
+    if (start)
+    {
+      Client.Start();
+    }
   }
 
-  public FaultDevice Device { get; } = new();
+  public FaultDevice Device { get; }
 
   public DenbunClient Client { get; }
 
@@ -63,12 +83,14 @@ internal sealed class FaultSession : IAsyncDisposable
       });
 
   /// <summary>値を設定する。番号は呼ぶたびに振る。</summary>
-  public Task<Outcome> SetAsync(int value, int? number = null, CancellationToken token = default)
+  /// <param name="shape">要求の形を変える(待ち期限、前に送る電文など)。</param>
+  public Task<Outcome> SetAsync(int value, int? number = null, CancellationToken token = default, Func<Request<bool>, Request<bool>>? shape = null)
   {
     var n = number ?? Next();
+    var request = Set(n, value);
     return RunAsync(n, $"SET {n} {value}", async () =>
     {
-      await Client.RequestAsync(Set(n, value), token);
+      await Client.RequestAsync(shape?.Invoke(request) ?? request, token);
       return null;
     });
   }
@@ -138,6 +160,14 @@ internal sealed class FaultSession : IAsyncDisposable
   public void AssertNotAnswered(int number)
       => Assert.Empty(Device.Of(DeviceEventKind.Writing, number));
 
+  /// <summary>1. <paramref name="number"/> を受信した接続を、模擬機器の側からちょうど 1 回切った。</summary>
+  public void AssertDropped(int number)
+  {
+    var connection = Device.ConnectionOf(number);
+    Assert.NotNull(connection);
+    Assert.Single(Device.OnConnection(DeviceEventKind.Dropped, connection.Value));
+  }
+
   /// <summary>1. 受信から応答を書き始めるまでに、少なくとも <paramref name="delay"/> だけ待った。</summary>
   public void AssertDelayed(int number, TimeSpan delay)
   {
@@ -173,15 +203,7 @@ internal sealed class FaultSession : IAsyncDisposable
   /// </summary>
   public async Task AssertRecordedAsync(Outcome outcome)
   {
-    var results = new[] { TraceKind.Completed, TraceKind.Rejected, TraceKind.Failed };
-
-    // 呼び出し側に結果が届いた後に、記録が届くことがある
-    await Wait.UntilAsync(() => Traces.Any(t => results.Contains(t.Kind) && t.Messages.Contains(outcome.Message)), $"{outcome.Message} の結果の記録");
-    var operations = Traces.Where(t => t.Messages.Contains(outcome.Message)).Select(t => t.OperationId).Distinct().ToList();
-    Assert.Single(operations);
-    var recorded = Traces.Where(t => t.OperationId == operations[0] && results.Contains(t.Kind)).ToList();
-    Assert.Single(recorded);
-    var trace = recorded[0];
+    var trace = await ResultOfAsync(outcome);
 
     switch (outcome.Kind)
     {
@@ -209,9 +231,21 @@ internal sealed class FaultSession : IAsyncDisposable
     if (outcome.Delivery == DeliveryState.NotSent)
     {
       Assert.Empty(Device.Of(DeviceEventKind.Received, outcome.Number));
-      Assert.DoesNotContain(Traces, t => t.OperationId == operations[0] && t.Kind == TraceKind.Sending);
+      Assert.DoesNotContain(Traces, t => t.OperationId == trace.OperationId && t.Kind == TraceKind.Sending);
       Assert.Equal<int?>(0, trace.WrittenMessages);
     }
+  }
+
+  /// <summary>操作の結果のトレース。操作ごとにちょうど 1 件あることも確かめる。結果が呼び出し側に届いた後に記録されることがあるので、待つ。</summary>
+  public async Task<TraceEventArgs> ResultOfAsync(Outcome outcome)
+  {
+    var results = new[] { TraceKind.Completed, TraceKind.Rejected, TraceKind.Failed };
+    await Wait.UntilAsync(() => Traces.Any(t => results.Contains(t.Kind) && t.Messages.Contains(outcome.Message)), $"{outcome.Message} の結果の記録");
+    var operations = Traces.Where(t => t.Messages.Contains(outcome.Message)).Select(t => t.OperationId).Distinct().ToList();
+    Assert.Single(operations);
+    var recorded = Traces.Where(t => t.OperationId == operations[0] && results.Contains(t.Kind)).ToList();
+    Assert.Single(recorded);
+    return recorded[0];
   }
 
   /// <summary>4 と 5 を、この組で呼び出した全ての操作について確かめる。</summary>
