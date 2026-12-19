@@ -500,6 +500,32 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 監視中にホストを停止しても同じポートで起動し直せる()
+  {
+    var port = 0;
+    for (var i = 0; i < 2; i++)
+    {
+      var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+      builder.Services.AddDenbunWebUI(o => o.Port = port);
+      using var host = builder.Build();
+      await host.StartAsync();
+      var ui = host.Services.GetRequiredService<DenbunWebUI>();
+      Assert.NotNull(ui.Url);
+      if (i == 0)
+      {
+        port = ui.Url.Port;
+      }
+
+      Assert.Equal(port, ui.Url.Port);
+      using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+      using var stream = await Updates.OpenAsync(http);
+      await stream.ReadAsync();
+      await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+      Assert.Null(ui.Url);
+    }
+  }
+
+  [Fact]
   public async Task 画面のポートが使えなくても_アプリは起動する()
   {
     using var occupied = new TcpListener(IPAddress.Loopback, 0);

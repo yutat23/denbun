@@ -10,6 +10,80 @@ public class HostingTests
   private static IConfigurationSection Section(string json)
       => new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build().GetSection("Denbun");
 
+  [Theory]
+  [InlineData("connected")]
+  [InlineData("poll")]
+  [InlineData("response")]
+  [InlineData("reconnect")]
+  [InlineData("login")]
+  public async Task 通信の途中でもホストの停止で接続と操作が終了する(string phase)
+  {
+    using var device = new FakeDevice();
+    var options = Create.Options(device.Port, o =>
+    {
+      o.ResponseTimeout = o.InitializationTimeout = TimeSpan.FromMinutes(1);
+      o.ReconnectInitialDelay = o.ReconnectMaxDelay = TimeSpan.FromMinutes(1);
+      if (phase == "login")
+      {
+        o.InitializeAsync = async (session, token) =>
+        {
+          await session.SendAsync("LOGIN", token);
+          await session.ReceiveAsync(token);
+        };
+      }
+    });
+    var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+    builder.Services.AddDenbun(d => d.AddClient("a", options));
+    using var host = builder.Build();
+    var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("a");
+    using var poll = phase == "poll"
+        ? client.Poll(Request.Create("P").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, _) => Task.CompletedTask)
+        : null;
+    await host.StartAsync().WaitAsync(Wait.Limit);
+    using var link = await device.AcceptAsync();
+    Task<Frame>? pending = null;
+    if (phase == "login")
+    {
+      Assert.Equal("LOGIN", await link.ReadAsync());
+      Assert.Equal(ConnectionState.Connecting, client.State);
+    }
+    else
+    {
+      await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+      if (phase == "reconnect")
+      {
+        link.Dispose();
+        await Wait.UntilAsync(() => client.State == ConnectionState.Connecting, "再接続待ち");
+      }
+      else if (phase is "response" or "poll")
+      {
+        if (phase == "response")
+        {
+          pending = client.RequestAsync("P");
+        }
+
+        Assert.Equal("P", await link.ReadAsync());
+      }
+    }
+
+    var limit = TimeSpan.FromSeconds(5);
+    await host.StopAsync().WaitAsync(limit);
+    Assert.Equal(ConnectionState.Stopped, client.State);
+    Assert.Equal(0, client.GetSnapshot().QueuedOperations);
+    if (pending is not null)
+    {
+      var error = await Assert.ThrowsAsync<DenbunException>(() => pending.WaitAsync(limit));
+      Assert.Equal((DenbunFailure.Stopped, DeliveryState.PossiblySent), (error.Reason, error.Delivery));
+    }
+
+    if (phase != "reconnect")
+    {
+      Assert.Empty(await link.ReadToEndAsync().WaitAsync(limit));
+    }
+
+    Assert.False(device.HasPendingConnection);
+  }
+
   [Fact]
   public async Task ホストに連動して接続し_照会の処理でDIのサービスを使える()
   {
