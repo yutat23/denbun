@@ -1,6 +1,6 @@
 # Denbun.Emulator
 
-TCP 機器の代役を作るための `Denbun` の追加パッケージです。.NET 10 と .NET Standard 2.0 に対応します。機器固有の処理を実行してから、指定した条件で返信を変えます。Web 画面なしでも利用できます。
+TCP 機器の動作を模擬するための `Denbun` の追加パッケージです。.NET 10 と .NET Standard 2.0 に対応します。機器固有の処理を実行してから、指定した条件に応じて無応答や応答遅延などを再現します。Web 画面なしでも利用できます。
 
 Simulate a TCP device with `DenbunServer` on .NET 10 or .NET Standard 2.0. The emulator processes a command before applying a fault to the reply. In the example, send `P`, `ON` and `P` with a carriage return (CR) after each command. The first query returns `0`, the power command gets no reply, and the last query returns `1`. The device changed state even though the reply was lost.
 
@@ -8,9 +8,9 @@ denbun のログと例外メッセージは英語です。監視画面は日英�
 
 denbun writes logs and exception messages in English. The monitor supports English and Japanese. Device names, traffic and `StateSummary` retain the text you supply.
 
-## 最初の機器
+## 電源制御器の模擬
 
-この例では電源の状態を尋ねる照会（`P`）と、電源を入れる操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。
+この例では電源状態の照会（`P`）と、電源オン操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。
 
 ```csharp
 using System.Net;
@@ -33,27 +33,27 @@ await server.StartAsync();
 Console.ReadLine();
 ```
 
-CR で終わる `P`、`ON`、`P` を順に送ると、最初は `0`、次は無応答、最後は `1` が返ります。返信が消えても電源は入っています。
+CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照会には `0`、最後の照会には `1` が返ります。`ON` に対する応答はありませんが、機器は電源オン操作を実行しています。
 
 ## 設定と既定値
 
-`device.Configure(new EmulatorRule(...))` で 1 台の設定を置き換えます。接続間で共有され、通信を切っても変わりません。`device.Reset()` で正常に戻ります。
+`device.Configure(new EmulatorRule(...))` で 1 台の設定を置き換えます。同じ機器のすべての接続で設定を共有し、切断後も維持します。`device.Reset()` で正常に戻ります。
 
 | 項目 | 既定 | 指定内容 |
 |---|---|---|
 | `Fault` | `None` | 正常。`Silence` は接続を保ったまま無応答、`Delay` は遅延、`InvalidReply` は不正応答、`Disconnect` は返信前に要求元を切断 |
 | `Once` | `false` | `true` なら実際に異常が発生した 1 回で解除 |
-| `ProbabilityPercent` | `100` | 対象の応答ごとに 1～100% で抽選。外れても 1 回を消費しない |
+| `ProbabilityPercent` | `100` | 対象の応答ごとに異常が発生する確率（1～100%）。`Once = true` の場合、異常が発生するまで設定を維持する |
 | `DelayMilliseconds` | `0` | `Delay` のときだけ 1～600000 ms。それ以外は 0 |
 | `OperationsOnly` | `false` | `true` なら `isOperation` が true を返した要求だけが対象 |
 
 - `DeviceEmulator` は開始前のサーバーに `Handle` を登録します。後から `Handle` を呼ぶと上書きされます。サーバーの起動と破棄はアプリが行います。
-- `invalidReply` は機器が決めます。終端を付けるなら `Reply.Text`、終端のない文字列やバイナリをそのまま返すなら `Reply.Raw` を使います。未指定の機能は選べません。
+- 不正応答の内容は `invalidReply` で指定します。終端を付けるなら `Reply.Text`、終端のない文字列やバイナリをそのまま返すなら `Reply.Raw` を使います。未指定の機能は選べません。
 - `Reply.None` と例外には異常を適用しません。複数接続では先に返信を用意できた対象が「次の 1 回」を使います。処理中に設定が変わると、その要求は元の返信を返します。既に開始した遅延は解除後も続き、同じ接続の後続要求は待たされます。
 - `device.Status` で設定、累計発生回数、最後の異常を確認できます。`device.Disconnect(sessionId)` は指定した接続をすぐ切ります。この手動切断は異常の累計に含みません。
 - `device.StateSummary` には監視画面に表示してよい短い説明だけを入れます。通信が並行するため、アプリ側で状態の変更、保存、表示の更新を同期してください。
 
-## 再起動後も機器の状態を保つ
+## 機器の状態の保存と復元
 
 ```csharp
 var file = new EmulatorStateFile<int[]>("routing.json");
@@ -74,7 +74,7 @@ ui.AddEmulator(device);
 await ui.StartAsync();
 ```
 
-画面は既定でこの PC だけから開けます。`AllowEmulatorControl` の既定は false です。通常のサーバーを `ui.Add(server)` しただけでは異常を設定できません。`RecordMessages = false` の場合は状態の要約も画面に送りません。
+既定では監視画面にアクセスできるのは同じ PC からだけです。`AllowEmulatorControl` の既定は false です。通常のサーバーを `ui.Add(server)` しただけでは異常を設定できません。`RecordMessages = false` の場合は状態の要約も画面に送りません。
 
 ## Fault settings
 
@@ -84,7 +84,7 @@ Call `device.Configure(new EmulatorRule(...))` to replace the rule shared by all
 |---|---|---|
 | `Fault` | `None` | `Silence` drops the reply and keeps the session open. `Delay` waits before replying. `InvalidReply` supplies a custom response. `Disconnect` closes the requesting session before replying. |
 | `Once` | `false` | Clear the rule after the first fault actually applied across all sessions. |
-| `ProbabilityPercent` | `100` | Draw per eligible reply, from 1 to 100%. A miss leaves a one-time rule armed. |
+| `ProbabilityPercent` | `100` | Probability of a fault for each eligible reply (1–100%). A one-time rule stays active until a fault occurs. |
 | `DelayMilliseconds` | `0` | Set to 1–600000 for `Delay` and zero otherwise. |
 | `OperationsOnly` | `false` | Limit faults to requests for which `isOperation` returns true. |
 

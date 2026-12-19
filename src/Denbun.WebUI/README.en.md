@@ -101,7 +101,7 @@ In the [three-tier sample](../../README.md#terminals-control-server-and-video-sw
 
 **Save operation** includes related traffic even from targets hidden by the filter. Here the input changed despite the missing reply. Check device state before resending. The poll after reconnection is a separate operation.
 
-Correlation IDs apply within one process. Only retained events appear in the trace or export. An operation can be incomplete if earlier events have expired. With recording off, you can still see connection numbers, outcomes and elapsed times.
+The number in **Operation #** is the correlation ID (`CorrelationId`). It links a terminal request to related traffic within the same process. An operation ID (`OperationId`) identifies the sends, responses and result of one operation. See [Trace identifiers](../../docs/glossary.md#trace-identifiers). Only retained events appear in the trace or export. An operation can be incomplete if earlier events have expired. With recording off, you can still see connection numbers, outcomes and elapsed times.
 
 ## Simulate faults
 
@@ -135,7 +135,7 @@ For an audit trail, configure the host logger or pass a configured `ILoggerFacto
 
 Select a text client. Leave **Wait for response** checked unless the command never produces a reply, even on error. A late reply can be mistaken for the next response. The checkbox resets when you change targets or the application restarts. `Framing.Custom` targets have no text send control.
 
-Each line uses the original destination, connection number, passphrase and response setting. The page waits for one result before sending the next line. Reconnection stops the remaining sends. The page suspends sending when monitoring is interrupted, including after 45 seconds without an update or heartbeat.
+Each line uses the original destination, connection number, passphrase and response setting. The page waits for one result before sending the next line. A change of connection cancels the remaining lines. If the monitoring stream disconnects or the page receives no update or heartbeat for 45 seconds, sending is disabled until the page receives the latest state. An interrupted batch stops permanently. The page does not send the remaining lines when monitoring resumes or automatically retry earlier lines.
 
 | Result | Meaning |
 |---|---|

@@ -14,13 +14,13 @@ dotnet run --project samples/Denbun.Sample.Emulator
 
 1. Select `映像切替器` (switcher). Check its current routing.
 2. Open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings**, then close the dialog.
-3. Select `試験用クライアント` (test client). Send `ROUTES`. This query leaves the fault armed.
-4. Keep **Wait for response** checked and send `PATCH 7 TO 1`. After two seconds the client reports **Unknown outcome** and reconnects.
-5. Once **Connected** appears, send `ROUTES`. The first value is now 7. The device changed state before dropping the reply. Stop the sample with Ctrl+C.
+3. Select `試験用クライアント` (test client) and send `ROUTES`. The first value is the input assigned to output 1. The fault applies only to switch commands, so the query receives a normal reply.
+4. Keep **Wait for response** checked and send `PATCH 7 TO 1`. If the first value was already 7, send `PATCH 3 TO 1` instead. After about two seconds the client reports **Unknown outcome** and reconnects.
+5. Once **Connected** appears, send `ROUTES` and check that the first value matches the selected input. The device changed state before dropping the reply. The next switch receives a normal reply. Stop the sample with Ctrl+C.
 
 ![Set a one-time fault on switch commands](../../docs/images/webui-emulator-en.png)
 
-The **Current** line shows the active rule. Changing the form alone has no effect. **Operations only** matches valid switches, while **All commands, including queries** also matches queries and error replies. With a probability below 100%, a one-time fault waits for a matching draw across all connections. **Restore normal replies** clears the rule. Delays already in progress continue.
+The **Current** line shows the active rule. Changing the form alone has no effect. **Operations only** matches valid switches, while **All commands, including queries** also matches queries and error replies. Each eligible request has the configured probability of triggering a fault. A one-time rule stays active until the first fault occurs across all connections. **Restore normal replies** clears the rule. Delays already in progress continue.
 
 **Invalid reply** sends `INCOMPLETE` without a terminator. **Disconnect before reply** closes the requesting session after processing. To disconnect immediately, select the connection number and click **Disconnect**.
 
@@ -56,6 +56,6 @@ dotnet run --project samples/Denbun.Sample.Terminals -- A 15201
 dotnet run --project samples/Denbun.Sample.Terminals -- B 15201
 ```
 
-Enter `3` on A, or `2` if input 3 is already selected. Apply the one-time fault above on the device. Enter `8` on B and inspect the [operation trace](../../src/Denbun.WebUI/README.en.md#trace-an-operation) on the controller at http://localhost:8080/. Its status polls leave an operations-only fault armed. The controller checks the routing after reconnecting and reports the updated state to both terminals.
+Enter `3` on A, or `2` if input 3 is already selected. Apply the one-time fault above on the device. Enter `8` on B and inspect the [operation trace](../../src/Denbun.WebUI/README.en.md#trace-an-operation) on the controller at http://localhost:8080/. The number in **Operation #** is the correlation ID (`CorrelationId`). Status polls do not trigger an operations-only fault. The controller checks the routing after reconnecting and reports the updated state to both terminals.
 
 Enter `9` on A to see the switcher reject an out-of-range input and keep input 8 selected. If a queued poll expires while waiting for the switch reply, the controller can log `switcher: Poll failed`. Verify that both terminals update after reconnection. Enter `quit` on each terminal and the controller, then stop the switcher with Ctrl+C.
