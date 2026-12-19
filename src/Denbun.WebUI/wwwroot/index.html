@@ -94,6 +94,21 @@
   </form>
   <p id="send-result" class="send-result" role="status" hidden></p>
 </main>
+<dialog id="trace" aria-labelledby="trace-title">
+  <header>
+    <div>
+      <h2 id="trace-title"></h2>
+      <p id="trace-origin"></p>
+    </div>
+    <form method="dialog"><button class="quiet" autofocus>閉じる</button></form>
+  </header>
+  <div id="trace-result"></div>
+  <ol id="trace-steps" tabindex="0" aria-label="操作に関連する通信"></ol>
+  <footer>
+    <span id="trace-note"></span>
+    <button id="trace-save" type="button" class="quiet">この操作を保存</button>
+  </footer>
+</dialog>
 <div id="tip" class="tip" hidden></div>
 </body>
 </html>

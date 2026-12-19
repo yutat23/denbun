@@ -234,7 +234,7 @@ public class AppScriptTests
   public void 端末を選ぶと要求と応答を含めて絞り込めて_保存した記録にも接続番号が残る()
   {
     var engine = Load("peerKey", "entryOf", "matchesPeer", "isFailed", "isProblem", "isBadEvent", "hasRecord",
-        "searchText", "visibleItems", "CONTROLS", "CONTROL_NAMES", "pad", "named", "formatElapsed", "exportLines");
+        "entriesOf", "searchText", "visibleItems", "CONTROLS", "CONTROL_NAMES", "pad", "named", "formatElapsed", "exportLines");
     engine.Execute("""
         const selected = 's1';
         const ui = { search: {value: ''}, hidePolls: {}, onlyProblems: {} };
@@ -255,6 +255,37 @@ public class AppScriptTests
     Assert.Equal(1, engine.Evaluate("ui.onlyProblems.checked = false; ui.search.value = 'ID A'; visibleItems().length").AsNumber());
     Assert.Equal(0, engine.Evaluate("selectedSession = 3; visibleItems().length").AsNumber());
     Assert.True(engine.Evaluate("[sent, reply, result].every(e => exportLines(e)[0].includes('端末 A #1 host'))").AsBoolean());
+  }
+
+  [Fact]
+  public void 操作の追跡は表示中の絞り込みに関係なく同じ番号の通信だけを記録順に集める()
+  {
+    var engine = Load("MAX_ENTRIES", "entryOf", "entriesOf", "addEntry", "traceEntries", "requestResult",
+        "isFailed", "isProblem", "isBadEvent", "searchText", "exportLines", "formatElapsed");
+    engine.Execute("""
+        const logs = new Map(), selected = 's1', selectedPeer = 't:A';
+        const origin = {target: 's1', session: 1, correlationId: 9};
+        const device = {target: 'c2', op: 1, correlationId: 9};
+        addEntry({...origin, seq: 1, kind: 'received'});
+        addEntry({...device, seq: 2, kind: 'sending'});
+        addEntry({...origin, seq: 3, kind: 'received', correlationId: 10});
+        addEntry({...device, seq: 4, kind: 'failed'});
+        addEntry({...origin, seq: 5, kind: 'sending', session: 2});
+        addEntry({...origin, seq: 6, kind: 'sending', reply: true});
+        addEntry({...origin, seq: 7, kind: 'requestFinished', reply: true, outcome: 'unknown', ms: 2000});
+        const request = logs.get('s1').items[0];
+        """);
+    Assert.Equal("1,2,4,5,6,7", engine.Evaluate("traceEntries(9).map(e => e.seq).join(',')").AsString());
+    Assert.True(engine.Evaluate("isProblem(request)").AsBoolean());
+    Assert.True(engine.Evaluate("searchText(request).includes('操作 #9')").AsBoolean());
+    Assert.Equal("結果不明", engine.Evaluate("requestResult(request.finished)").AsString());
+    Assert.Equal("返信済み", engine.Evaluate("requestResult({reply:true})").AsString());
+    Assert.Equal("返信なし", engine.Evaluate("requestResult({})").AsString());
+    Assert.Contains("操作 #9", engine.Evaluate("exportLines(request.finished)[0]").AsString());
+    Assert.Contains("結果不明", engine.Evaluate("exportLines(request.finished)[0]").AsString());
+    engine.Execute("logs.clear(); addEntry({...origin, kind:'requestFinished', seq:11, error:'処理失敗'});");
+    Assert.True(engine.Evaluate("isProblem(logs.get('s1').items[0])").AsBoolean());
+    Assert.Equal(11, engine.Evaluate("traceEntries(9)[0].seq").AsNumber());
   }
 
   /// <summary>指定した最上位の宣言だけを取り出して実行する。</summary>

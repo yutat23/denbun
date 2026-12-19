@@ -17,6 +17,57 @@ namespace Denbun.Tests;
 
 public class WebUITests
 {
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 追跡番号は要求と機器への照会と通知と返信で共通になり_内容を伏せても結果は分かる(bool record)
+  {
+    await using var site = await Site.StartAsync(o => o.RecordMessages = record);
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    });
+    server.Handle(async (_, _, token) =>
+    {
+      await site.Client.RequestAsync("PRIVATE-DEVICE", token);
+      await server.BroadcastAsync("!PRIVATE-STATE", token);
+      return Reply.Text("PRIVATE-REPLY").WithOutcome(RequestOutcome.Unknown);
+    });
+    site.UI.Add(server);
+    await server.StartAsync();
+    var options = CreateOptions(server.Port);
+    options.Classify = f => f.Text.StartsWith('!') ? FrameKind.Notification : FrameKind.Response;
+    await using var terminal = new DenbunClient(options);
+    terminal.Start();
+    Assert.Equal("PRIVATE-REPLY", (await terminal.RequestAsync("PRIVATE-REQUEST")).Text);
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var trace = new List<JsonElement>();
+    do
+    {
+      var data = (await stream.ReadAsync()).Data;
+      if (!record)
+      {
+        Assert.DoesNotContain("PRIVATE", data.GetRawText());
+      }
+
+      trace.AddRange(data.GetProperty("entries").EnumerateArray().Where(e => e.TryGetProperty("correlationId", out _)));
+    }
+    while (trace.All(e => e.GetProperty("kind").GetString() != "requestFinished"));
+
+    Assert.Single(trace.Select(e => e.GetProperty("correlationId").GetInt64()).Distinct());
+    Assert.Equal(["received", "sending", "received", "completed", "sending", "sending", "requestFinished"],
+        trace.Select(e => e.GetProperty("kind").GetString()));
+    Assert.Equal(["s1", "c0", "c0", "c0", "s1", "s1", "s1"], trace.Select(e => e.GetProperty("target").GetString()));
+    Assert.False(trace[4].TryGetProperty("reply", out _));
+    Assert.True(trace[5].GetProperty("reply").GetBoolean());
+    Assert.Equal("unknown", trace[6].GetProperty("outcome").GetString());
+    Assert.True(trace[6].GetProperty("ms").GetDouble() >= 0);
+    Assert.Equal(record, trace[0].TryGetProperty("text", out _));
+    Assert.Equal(record, trace[1].TryGetProperty("hex", out _));
+  }
+
   [Fact]
   public async Task 定期照会の集計と設定変更が電文を記録しなくても届き_例外の内容は出ない()
   {

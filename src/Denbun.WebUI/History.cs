@@ -16,6 +16,12 @@ internal sealed record Entry
 
   public long? Op { get; init; }
 
+  public long? CorrelationId { get; init; }
+
+  public bool Reply { get; init; }
+
+  public RequestOutcome? Outcome { get; init; }
+
   public bool Poll { get; init; }
 
   public int? Planned { get; init; }

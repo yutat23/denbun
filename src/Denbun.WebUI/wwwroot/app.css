@@ -379,6 +379,64 @@ input[type=search], input[type=password], textarea {
 .fail { color: var(--bad); font-weight: 600; }
 .fail + .note { display: block; padding-left: 1.5rem; }
 
+/* 要求を起点に、接続先をまたいで通信をたどる */
+.trace-button {
+  font: .75rem/1.55 var(--text);
+  color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 6%, var(--raised));
+  border: 1px solid color-mix(in srgb, var(--focus) 28%, var(--raised));
+  padding: 0 .45rem;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.trace-button:hover { text-decoration: underline; }
+#trace {
+  width: min(53rem, 94vw);
+  max-height: 88dvh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--raised);
+  box-shadow: 0 1rem 3rem #0003;
+}
+#trace[open] { display: flex; flex-direction: column; }
+#trace::backdrop { background: #111b1980; }
+#trace header, #trace footer, #trace-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .8rem 1.25rem;
+  gap: .75rem;
+  overflow-wrap: anywhere;
+}
+#trace h2 { font-size: 1.125rem; font-weight: 600; }
+#trace-origin, #trace footer { color: var(--muted); font-size: .8125rem; }
+#trace footer { border-top: 1px solid var(--line); background: var(--panel); }
+#trace-result { padding-block: .5rem; background: var(--hover); font-variant-numeric: tabular-nums; }
+#trace-result.success { color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--raised)); }
+#trace-result.fail, .trace-failure { background: var(--bad-ground); color: var(--bad); }
+#trace-steps { margin: 0; padding: 0; overflow: auto; list-style: none; outline-offset: -2px; }
+#trace-steps li {
+  display: grid;
+  grid-template-columns: 6.25rem minmax(0, 1fr) minmax(0, 1fr);
+  gap: .25rem 1rem;
+  padding: .65rem 1.25rem;
+  overflow-wrap: anywhere;
+  align-items: baseline;
+}
+#trace-steps li + li { border-top: 1px solid var(--line); }
+.route, .trace-data { display: flex; gap: .625rem; align-items: baseline; min-width: 0; }
+.trace-data small { font-size: .75rem; color: var(--muted); flex: none; }
+.trace-data .msg { display: block; white-space: pre-wrap; }
+@media (max-width: 42rem) {
+  #trace header, #trace footer, #trace-result { padding: .625rem .875rem; }
+  #trace-steps li { grid-template-columns: auto minmax(0, 1fr); font-size: .8125rem; padding: .5rem .875rem; gap: .25rem .75rem; }
+  #trace-steps li > :last-child { grid-column: 2; }
+  .route { flex-wrap: wrap; gap: 0 .375rem; }
+}
+
 /* 接続と切断は、電文の流れの区切りとして見せる */
 .event > summary { margin-block: .25rem; grid-template-columns: 6.25rem minmax(0, 1fr) auto; }
 .show-names .event > summary { grid-template-columns: 6.25rem minmax(5rem, 8.5rem) minmax(0, 1fr) auto; }

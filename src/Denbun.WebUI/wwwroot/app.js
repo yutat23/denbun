@@ -19,6 +19,7 @@ const STATES = { connected: '接続中', connecting: '接続しています', fa
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
   ['app-title', 'app-summary', 'targets', 'offline', 'head', 'name', 'address', 'state', 'problem', 'overview', 'stats', 'chart',
+    'trace', 'trace-title', 'trace-origin', 'trace-result', 'trace-steps', 'trace-note', 'trace-save',
     'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
     'send-text', 'send-token', 'send-wait', 'send-button', 'send-result', 'tip', 'icon']
@@ -62,6 +63,15 @@ function addEntry(entry) {
   if (!log) logs.set(entry.target, (log = { items: [], ops: new Map(), polls: [] }));
   const last = log.items.at(-1);
 
+  // 受信した要求の行に最終結果を載せる。履歴の上限で要求が消えていれば、終了だけでも残す。
+  if (entry.kind === 'requestFinished') {
+    const start = log.items.findLast((i) => i.entry?.kind === 'received' && i.entry.correlationId === entry.correlationId);
+    if (start) {
+      start.finished = entry;
+      start.version = entry.seq;
+      return;
+    }
+  }
   if (entry.op) {
     let item = log.ops.get(entry.op);
     if (!item) {
@@ -106,15 +116,20 @@ function forget(log, items) {
 const isFailed = (item) => item.result?.kind === 'failed' || item.result?.kind === 'rejected';
 
 const failureOf = (result) => result.kind === 'rejected' ? '機器が拒否' : result.canceled ? '取り消し' : REASONS[result.reason] ?? result.reason ?? '失敗';
-const isProblem = (item) => isFailed(item) || (item.type === 'event' && isBadEvent(item.entry));
-const isBadEvent = (entry) => entry.kind === 'connectFailed' || (entry.kind === 'disconnected' && (entry.reason !== 'Stopped' || 'incomplete' in entry));
+const isProblem = (item) => isFailed(item) || (item.type === 'event' && isBadEvent(item.entry)) || !!(item.finished && isBadEvent(item.finished));
+const isBadEvent = (entry) => entry.kind === 'failed' || (entry.kind === 'requestFinished' && !!(entry.error || (entry.outcome && entry.outcome !== 'succeeded')))
+  || entry.kind === 'connectFailed' || (entry.kind === 'disconnected' && (entry.reason !== 'Stopped' || 'incomplete' in entry));
 
 /** 送信した電文。送信する前に失敗したものは、結果のほうに入っている。 */
 const requestsOf = (item) => item.sent.length ? item.sent : item.result?.messages ? [item.result] : [];
 
+function entriesOf(item) {
+  return item.type === 'op' ? [...item.sent, ...item.received, item.result].filter(Boolean) : [item.entry, item.finished].filter(Boolean);
+}
+
 function searchText(item) {
-  const entries = item.type === 'op' ? [...item.sent, ...item.received, item.result ?? {}] : [item.entry];
-  return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
+  const entries = entriesOf(item);
+  return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, e.correlationId && `操作 #${e.correlationId}`, e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
 }
 
 /** 件数の上限で、結果だけが残った操作は出さない。応答を待たない電文と見分けられない。送信前に失敗した操作は、結果だけでも出す。 */
@@ -292,25 +307,29 @@ function buildSummary(row) {
   }
   if (row.type === 'op') {
     const cells = opCells(row);
+    const id = entryOf(row).correlationId;
+    if (id) cells[2].append(traceButton(id));
     if (row.poll) cells[2].append(h('span', { class: 'tag' }, '定期照会'));
     return cells;
   }
   const { entry } = row;
   if (row.type === 'message') {
     const sent = entry.kind === 'sending';
-    const label = entry.ignored ? '無視' : entry.request ? '要求' : entry.remote ? '' : sent ? '要求への返信' : '通知';
+    const label = entry.reply ? '返信' : entry.ignored ? '無視' : entry.request ? '要求' : entry.remote ? '' : sent ? '要求への返信' : '通知';
     const content = cell(sent ? sentLines([entry]) : receivedLines([entry]));
-    if (label) content.append(h('span', { class: 'tag' }, label));
+    if (entry.correlationId) content.append(traceButton(entry.correlationId));
+    if (label && !entry.correlationId) content.append(h('span', { class: 'tag' }, label));
     // サーバーでは、相手から受信した電文が左、こちらの応答が右になる
     const [left, right] = entry.remote && !sent ? [content, h('span')] : [h('span'), content];
-    return [timeCell(row.date), nameCell(row), left, right, h('span', { class: 'ms' })];
+    if (row.finished) right.append(h('span', { class: isBadEvent(row.finished) ? 'fail' : 'note' }, requestResult(row.finished)));
+    return [timeCell(row.date), nameCell(row), left, right, h('span', { class: 'ms' }, formatElapsed(row.finished?.ms))];
   }
   const bad = isBadEvent(entry);
   return [
     timeCell(row.date), nameCell(row),
     h('span', { class: 'what' },
       h('span', { class: `mark ${bad ? 'bad' : entry.kind === 'connected' ? 'ok' : ''}`, 'aria-hidden': 'true' }, bad ? '✕' : entry.kind === 'connected' ? '●' : '○'),
-      h('span', null, describeEvent(entry))),
+      entry.correlationId && traceButton(entry.correlationId), h('span', null, describeEvent(entry))),
     h('span', { class: 'ms' }, entry.count > 1 ? `${entry.count}回` : ''),
   ];
 }
@@ -331,6 +350,8 @@ function opCells(item) {
 }
 
 function describeEvent(entry) {
+  if (entry.kind === 'requestFinished') return [requestResult(entry), ' ', formatElapsed(entry.ms)];
+  if (entry.kind === 'failed') return [entry.error ?? failureOf(entry)];
   const who = entry.remote ? `${entry.remote} ` : '';
   if (entry.kind === 'connected') return [entry.remote ? `${who}から接続されました` : '接続しました'];
   if (entry.kind === 'connectFailed') return [`接続できません。${entry.error ?? ''}`];
@@ -354,6 +375,8 @@ function buildDetail(row) {
   const rows = [];
   const add = (label, ...content) => rows.push(h('tr', null, h('th', { scope: 'row' }, label), h('td', null, content)));
   const peer = entryOf(row);
+  if (peer.correlationId) add('操作の追跡', traceButton(peer.correlationId));
+  if (row.finished) add('処理結果', requestResult(row.finished), '　', formatElapsed(row.finished.ms));
   if (peer.session) {
     if (peer.terminalId != null) add('端末 ID', peer.terminalId);
     add('接続番号', `#${peer.session}`);
@@ -885,31 +908,118 @@ function showResult(text, tone) {
   ui.sendResult.hidden = false;
 }
 
+/* ---- サーバーが受けた要求から返信まで ---- */
+
+let traceId = null;
+
+function traceButton(id) {
+  return h('button', {
+    type: 'button', class: 'trace-button', 'aria-haspopup': 'dialog', title: 'この操作に関連する通信を追跡',
+    onclick: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      traceId = id;
+      renderTrace();
+      ui.trace.showModal();
+      ui.traceSteps.scrollTop = 0;
+    },
+  }, `操作 #${id}`);
+}
+
+// 端末や接続先で絞った画面から開いても、他の端末への通知や機器への要求をたどれるようにする。
+function traceEntries(id) {
+  const entries = [];
+  for (const log of logs.values()) {
+    for (const item of log.items) {
+      if (entryOf(item).correlationId === id) entries.push(...entriesOf(item));
+    }
+  }
+  return entries.sort((a, b) => a.seq - b.seq);
+}
+
+function requestResult(e) {
+  const outcome = { succeeded: '成功', rejected: '拒否', notSent: '未送信', unknown: '結果不明', failed: '失敗' }[e.outcome];
+  if (e.error) return outcome ? `${outcome}　${e.error}` : e.error;
+  return outcome ?? (e.reply ? '返信済み' : '返信なし');
+}
+
+function tracePeer(e) {
+  return e.terminalId == null ? `接続 #${e.session}` : `端末 ${e.terminalId}`;
+}
+
+function traceStep(e, server) {
+  const incoming = e.kind === 'received';
+  const peer = e.session ? tracePeer(e) : nameOf(e.target);
+  const local = e.session ? nameOf(e.target) : server;
+  const time = timeCell(e.date);
+  if (e.kind === 'failed' || e.kind === 'rejected') {
+    const detail = e.delivery === 'PossiblySent' ? '届いた可能性があります' : e.delivery === 'NotSent' ? '未送信' : '';
+    return h('li', { class: 'trace-failure' }, time,
+      h('strong', null, peer), h('span', null, [failureOf(e), detail].filter(Boolean).join(' ・ ')));
+  }
+  const from = incoming ? peer : local;
+  const to = incoming ? local : peer;
+  const kind = incoming ? (e.op ? '応答' : '要求') : e.reply ? '返信' : e.op ? '送信' : '通知';
+  const data = isHex() || e.text === undefined ? messagesOf(e) : [h('span', { class: 'msg' }, visible2(e))];
+  return h('li', null, time,
+    h('span', { class: 'route', title: e.session ? `接続 #${e.session}　${e.remote}` : null },
+      h('span', null, from), h('span', { class: 'note' }, '→'), h('span', null, to)),
+    h('span', { class: 'trace-data' }, h('small', null, kind),
+      h('span', null, data, e.truncated && h('small', null, '一部省略'))));
+}
+
+function renderTrace() {
+  const entries = traceEntries(traceId);
+  const start = entries.find((e) => e.kind === 'received' && !e.op);
+  const end = entries.find((e) => e.kind === 'requestFinished');
+  const server = nameOf(start?.target ?? end?.target) ?? '処理元';
+  ui.traceTitle.textContent = `操作 #${traceId}`;
+  ui.traceOrigin.textContent = start ? `${tracePeer(start)}　${server}　${formatDay(start.date)}` : '要求の受信記録がありません';
+  ui.traceSave.disabled = !entries.length;
+  const status = end ? requestResult(end) : '終了記録なし';
+  const problem = end && isBadEvent(end);
+  ui.traceResult.className = problem ? 'fail' : end?.outcome === 'succeeded' ? 'success' : '';
+  ui.traceResult.textContent = end ? `${status}　${formatElapsed(end.ms)}` : status;
+  const issues = entries.filter((e) => e.kind === 'failed' || e.kind === 'rejected').length;
+  ui.traceNote.textContent = [
+    !start && '履歴に残っている範囲を表示しています。',
+    issues && `通信の失敗・拒否 ${issues} 件`,
+    end?.outcome === 'unknown' && '再送する前に機器の状態を確認してください。',
+  ].filter(Boolean).join('　');
+  const steps = entries.filter((e) => e.kind !== 'requestFinished' && e.kind !== 'completed');
+  setChildren(ui.traceSteps, JSON.stringify([traceId, isHex(), server, steps.map((e) => e.seq)]),
+    () => steps.map((e) => traceStep(e, server)));
+}
+
 /* ---- 保存 ---- */
 
 const CONTROL_NAMES = { 0: 'NUL', 2: 'STX', 3: 'ETX', 4: 'EOT', 5: 'ENQ', 6: 'ACK', 9: 'TAB', 10: 'LF', 13: 'CR', 21: 'NAK', 27: 'ESC' };
 const named = (text) => text.replace(CONTROLS, (c) => `<${CONTROL_NAMES[c.charCodeAt(0)] ?? pad(c.charCodeAt(0).toString(16).toUpperCase())}>`);
 
 function save() {
-  const list = selected ? targets.filter((t) => t.id === selected) : targets;
-  const entries = visibleItems().flatMap((item) => item.type === 'op' ? [...item.sent, ...item.received, item.result].filter(Boolean) : [item.entry])
-    .sort((x, y) => x.date - y.date || x.seq - y.seq);
+  const entries = visibleItems().flatMap(entriesOf).sort((x, y) => x.date - y.date || x.seq - y.seq);
+  saveEntries(entries);
+}
+
+function saveEntries(entries, id) {
+  const list = id ? targets.filter((t) => entries.some((e) => e.target === t.id)) : selected ? targets.filter((t) => t.id === selected) : targets;
   const text = [
-    `${title} 通信の記録`,
+    `${title} 通信の記録${id ? `　操作 #${id}` : ''}`,
     `保存した時刻: ${formatDay(now())} ${formatTime(now())}`,
     ...list.map((t) => `接続先: ${t.name} (${t.address})`),
-    ...(selectedPeer ? [named(peerLabel(selectedPeer)) + (selectedSession ? ` 接続 #${selectedSession}` : '')] : []),
+    ...(!id && selectedPeer ? [named(peerLabel(selectedPeer)) + (selectedSession ? ` 接続 #${selectedSession}` : '')] : []),
     '',
-    ...entries.flatMap((e) => exportLines(e).map((line) => `${formatDay(e.date)} ${formatMs(e.date)}  ${selected ? '' : `${nameOf(e.target)}  `}${line}`)),
+    ...entries.flatMap((e) => exportLines(e).map((line) => `${formatDay(e.date)} ${formatMs(e.date)}  ${!id && selected ? '' : `${nameOf(e.target)}  `}${line}`)),
     '',
   ].join('\r\n');
-  const link = h('a', { href: URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain' })), download: `${list.length === 1 ? list[0].name : title}-${formatDay(now())}-${formatTime(now()).replaceAll(':', '')}.txt` });
+  const link = h('a', { href: URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain' })), download: `${id ? `操作-${id}` : list.length === 1 ? list[0].name : title}-${formatDay(now())}-${formatTime(now()).replaceAll(':', '')}.txt` });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 function exportLines(e) {
-  const who = e.session ? ` (${e.terminalId == null ? '' : `端末 ${named(e.terminalId)} `}#${e.session} ${e.remote})` : '';
+  const who = (e.correlationId ? ` 操作 #${e.correlationId}` : '') + (e.session ? ` (${e.terminalId == null ? '' : `端末 ${named(e.terminalId)} `}#${e.session} ${e.remote})` : '');
+  if (e.kind === 'requestFinished') return [`処理終了${who} ${requestResult(e)} ${formatElapsed(e.ms)}`];
   if (e.kind === 'sending' || e.kind === 'received') {
     const text = e.messages?.map(named).join(' / ') ?? (e.text !== undefined ? named(e.text + (e.terminator ?? '')) : `${e.size} バイト`);
     return [`${e.kind === 'sending' ? '送信 →' : '受信 ←'}${who} ${text}${e.hex ? `  [${spaced(e.hex, e.size)}]` : ''}`];
@@ -931,6 +1041,7 @@ function render() {
   renderHead();
   renderSend();
   renderLog();
+  if (ui.trace.open) renderTrace();
 }
 
 /** 接続先の番号は起動ごとに変わり得るので、同じ接続先かどうかは名前とアドレスで見分ける。 */
@@ -990,6 +1101,7 @@ function connect() {
     if (update.title) title = update.title;
     if (update.send) sendMode = update.send;
     if (update.targets) targets = update.targets;
+    if (restarted) ui.trace.close();
     if (restarted || (selected && !targets.some((t) => t.id === selected))) {
       selectedPeer = '';
       selectedSession = null;
@@ -1039,6 +1151,7 @@ ui.onlyProblems.addEventListener('change', refresh);
 ui.hidePolls.addEventListener('change', refresh);
 document.querySelectorAll('input[name=format]').forEach((input) => input.addEventListener('change', () => { nodes.forEach((node) => { node.version = null; }); renderLog(); }));
 ui.save.addEventListener('click', save);
+ui.traceSave.addEventListener('click', () => saveEntries(traceEntries(traceId), traceId));
 ui.send.addEventListener('submit', send);
 ui.sendText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); ui.send.requestSubmit(); } });
 addEventListener('hashchange', () => select(decodeURIComponent(location.hash.slice(1))));
