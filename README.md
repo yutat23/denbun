@@ -6,8 +6,8 @@ A .NET library for exchanging short messages over persistent TCP connections bet
 
 ## What it is for
 
-Use denbun with video switchers, power controllers and measuring instruments. For example, you can ask a switcher which inputs are selected. This is a **query**. Suppose you send `P` followed by CR (carriage return, `\r` in C#) and the switcher replies with `1;2;3;4#`.
-A **terminator** marks the end of a message. For this switcher, denbun appends CR when sending and splits incoming messages at `#`, `?` or `!`. It also manages reconnections and timeouts.
+Use denbun with video switchers, power controllers and measuring instruments. The examples use a fictional video switcher with a protocol designed for these samples. Asking which inputs are selected is a **query**. Send `ROUTES` followed by LF (line feed, `\n` in C#). The initial reply is `1,2,3,4:OK\n`.
+A **terminator** marks the end of a message. For this switcher, denbun appends LF when sending and splits incoming messages at `:OK\n`, `:CMD\n` or `:ARGS\n`. It also manages reconnections and timeouts.
 
 - You can run `DenbunClient` on an operator terminal and `DenbunServer` on a control server. You can also write a stub that responds in place of a device.
 - Messages can end with a delimiter, carry their length, or be binary.
@@ -45,14 +45,14 @@ For example, a device class called `Switcher` lets your application route input 
       │ SwitchAsync(output: 1, input: 7)
       ▼
     Switcher (a device class you write)
-      │ Specifies the command X1=7 and how to read the reply
+      │ Specifies the command PATCH 7 TO 1 and how to read the reply
       ▼
     DenbunClient (provided by denbun)
-      │ Sends X1=7\r over TCP
+      │ Sends PATCH 7 TO 1\n over TCP
       ▼
     Video switcher
 
-Here, `Switcher` treats a reply of `#` alone as success and either `?` or `!` as rejection. The application can call the method without knowing the message format.
+The command lists the input first, so `PATCH 7 TO 1` routes input 7 to output 1. `Switcher` treats a reply of `:OK\n` alone as success and either `:CMD\n` or `:ARGS\n` as rejection. The application can call the method without knowing the message format.
 
 Create the device class with `new Switcher(client)`. You don't need to inherit from a denbun base class or register the class with denbun. If you use [dependency injection (DI)](#dependency-injection-and-configuration), you can register it with your application's DI container.
 
@@ -90,7 +90,7 @@ For an existing application, add the absolute path of `artifacts/packages` as a 
 
 ### Connecting and querying
 
-Replace `Program.cs` in `FirstDevice` with this code, set the address, port and terminators for your device, then run `dotnet run`. A reply of `1;2;3;4#` to `P` prints the body and terminator on separate lines.
+Replace `Program.cs` in `FirstDevice` with this code, set the address, port and terminators for your device, then run `dotnet run`. A reply of `1,2,3,4:OK\n` to `ROUTES` prints the body and terminator on separate lines.
 
 ```csharp
 using System.Text;
@@ -100,17 +100,17 @@ await using var client = new DenbunClient(new ClientOptions
 {
     Host = "192.0.2.10",
     Port = 5000,
-    // Append CR when sending. When receiving, a message ends with #, ? or !
-    Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+    // Append LF when sending. Each reply ends with a status code followed by LF.
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
 });
 client.Start(); // Connects and keeps reconnecting. Does not wait for the connection.
 
-Frame frame = await client.RequestAsync("P");
-Console.WriteLine(frame.Text);       // "1;2;3;4" (without the terminator)
-Console.WriteLine(frame.Terminator); // "#"
+Frame frame = await client.RequestAsync("ROUTES");
+Console.WriteLine(frame.Text);       // "1,2,3,4" (without the terminator)
+Console.WriteLine(frame.Terminator.Replace("\n", @"\n")); // ":OK\n"
 ```
 
-A `Frame` is one received message. Here `1;2;3;4` means outputs 1 through 4 have inputs 1 through 4 selected, respectively. Read the trailing `#` from `Terminator`.
+A `Frame` is one received message. Here `1,2,3,4` means outputs 1 through 4 have inputs 1 through 4 selected, respectively. Read the trailing `:OK\n` from `Terminator`.
 
 Create one client per device and reuse it. The connection stays open; it is not reopened for each message.
 All members can be called from multiple threads at once. Requests are sent one at a time, in order.
@@ -125,7 +125,7 @@ To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.md) as your
 dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
 ```
 
-Set `Host` and `Port` to the device address and port printed at startup. The web page uses a separate port. Initially `P` returns `1;2;3;4#`. The switcher accepts inputs 1 through 8, so `X1=7` returns `#` and `X1=9` returns `!` (rejected).
+Set `Host` and `Port` to the device address and port printed at startup. The web page uses a separate port. Initially `ROUTES` returns `1,2,3,4:OK\n`. The switcher accepts inputs 1 through 8, so `PATCH 7 TO 1` returns `:OK\n` and `PATCH 9 TO 1` returns `:ARGS\n` (rejected).
 
 ### Defining requests
 
@@ -137,11 +137,11 @@ Keep a `Request` whose message is fixed in a `static readonly` field of a class 
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
-    .Create("P")
+    .Create("ROUTES")
     .Parse(response => response.Last.Terminator switch
     {
-        "#" => response.Last.Text.Split(';').Select(int.Parse).ToArray(),
-        "?" or "!" => throw new DeviceException("The device rejected the request"),
+        ":OK\n" => response.Last.Text.Split(',').Select(int.Parse).ToArray(),
+        ":CMD\n" or ":ARGS\n" => throw new DeviceException("The device rejected the request"),
         _ => throw new FormatException("Unknown terminator"),
     });
 ```
@@ -167,30 +167,30 @@ The example below adds a switch command to the same query as `GetRouting` above.
 // Switcher.cs
 using Denbun;
 
-// A made-up video switcher. X{output}={input} switches (replies with just # on success); P queries the state
+// A fictional switcher. PATCH {input} TO {output} changes the routing. ROUTES reads it.
 sealed class Switcher(DenbunClient client)
 {
     public static readonly Request<int[]> Routing = Request
-        .Create("P")
-        .Parse(response => GetBody(response).Split(';').Select(int.Parse).ToArray());
+        .Create("ROUTES")
+        .Parse(response => GetBody(response).Split(',').Select(int.Parse).ToArray());
 
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
 
     public static Request<long> Switch(int output, int input)
-        => Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+        => Request.Create($"PATCH {input} TO {output}").Parse(response => GetBody(response) is ""
             ? response.Last.Sequence
-            // Query replies also end in #. A body here indicates an unexpected reply.
+            // Query replies also end in :OK\n. A body here indicates an unexpected reply.
             : throw new FormatException("The switch response has a body"));
 
     public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
         => client.RequestAsync(Switch(output, input), cancellationToken);
 
-    // The terminator decides the outcome: ? and ! are rejections, anything else is unexpected
+    // The device rejects unknown commands with :CMD and invalid arguments with :ARGS.
     static string GetBody(Response response) => response.Last.Terminator switch
     {
-        "#" => response.Last.Text,
-        "?" or "!" => throw new DeviceException("The device rejected the request"),
+        ":OK\n" => response.Last.Text,
+        ":CMD\n" or ":ARGS\n" => throw new DeviceException("The device rejected the request"),
         _ => throw new FormatException("Unknown terminator"),
     };
 }
@@ -208,7 +208,7 @@ A request completes on its first response by default. If the device responds to 
 On success, `SwitchAsync` returns the `Sequence` of the switch response in receive order. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also validates the number of outputs and input numbers in query responses.
 A guide to writing device classes, covering binary messages, login, keeping state, device requests and registering several devices, is available in Japanese: [docs/device-guide.ja.md](./docs/device-guide.ja.md).
 
-On a single connection, a duplicate `#` for an earlier switch can look like the reply to the next switch. `Sequence` records receive order. If the device echoes a request ID, check it inside `Parse`. If the final state matters, verify it with a query, for example by checking `routing[0] == 7` above.
+On a single connection, a duplicate `:OK\n` for an earlier switch can look like the reply to the next switch. `Sequence` records receive order. If the device echoes a request ID, check it inside `Parse`. If the final state matters, verify it with a query, for example by checking `routing[0] == 7` above.
 
 ### When something fails
 
@@ -310,34 +310,34 @@ How to combine these in a device class is covered in the [device class guide](./
 
 ### Messages without a response
 
-The bundled switcher replies with `#` when `X1=7` succeeds, so use `RequestAsync` with it. All but the first row describe other models that accept the same command but stay silent on success.
+The bundled switcher replies with `:OK\n` when `PATCH 7 TO 1` succeeds, so use `RequestAsync` with it. All but the first row describe other models that accept the same command but stay silent on success.
 
 | Device behavior | How to write it |
 |---|---|
 | Always responds | `RequestAsync`. Do not use `PrecededBy` or `SendAsync` |
-| Never responds | `SendAsync("X1=7")`. Completes when the write finishes |
-| Does not respond, but its state can be queried | `GetRouting.PrecededBy("X1=7")`. Check the result with the query response |
+| Never responds | `SendAsync("PATCH 7 TO 1")`. Completes when the write finishes |
+| Does not respond, but its state can be queried | `GetRouting.PrecededBy("PATCH 7 TO 1")`. Check the result with the query response |
 | Responds only on error | Same as above plus `Until`: receive up to the query response, then decide |
 
 #### Receiving multiple response messages
 
-`PrecededBy` specifies what to send before the query. On this model, a rejected switch produces `!` followed by the query response. `Until` tells the client to wait for the message ending in `#` so `Parse` can check both messages.
+`PrecededBy` specifies what to send before the query. On this model, a rejected switch produces `:ARGS\n` followed by the query response. `Until` tells the client to wait for the message ending in `:OK\n` so `Parse` can check both messages.
 
 ```csharp
-// A device that sends "!" before the query response when switching fails
+// A device that sends ":ARGS\n" before the query response when switching fails
 static readonly Request<int[]> GetRouting = Request
-    .Create("P")
-    .Until(frame => frame.Terminator == "#")
+    .Create("ROUTES")
+    .Until(frame => frame.Terminator == ":OK\n")
     .Parse(response => response.Frames.Count > 1
         ? throw new DeviceException("The device rejected the switch")
-        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+        : response.Last.Text.Split(',').Select(int.Parse).ToArray());
 ```
 
-In this example, `await client.RequestAsync(GetRouting.PrecededBy("X1=7"))` sends the switch command first and the query second.
+In this example, `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` sends the switch command first and the query second.
 
 `response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
 
-You can also send several messages first: `PrecededBy("X1=7", "X2=5")`. No other request gets in between.
+You can also send several messages first: `PrecededBy("PATCH 7 TO 1", "PATCH 5 TO 2")`. No other request gets in between.
 If you pass a message that is always answered to `PrecededBy`, that answer completes the request and the real response is left over.
 
 Do not use `SendAsync` for messages that may be answered on error. A late answer could be taken as the response to the next request.
@@ -556,13 +556,13 @@ await using var server = new DenbunServer(new ServerOptions
 {
     Address = System.Net.IPAddress.Loopback,
     Port = 5000,
-    Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+    Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
 });
 server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
 {
-    "P" => Reply.Text("1;2;3;4"),
-    "Q" => Reply.None,            // No response
-    _ => Reply.Text("", "!"),     // Reply with a different terminator
+    "ROUTES" => Reply.Text("1,2,3,4"),
+    "SLEEP" => Reply.None,         // No response
+    _ => Reply.Text("", ":CMD\n"), // Reply with a different terminator
 }));
 await server.StartAsync();
 Console.WriteLine($"127.0.0.1:{server.Port}");
@@ -571,7 +571,7 @@ Console.ReadLine();
 
 The local stub listens until you press Enter. Use `Reply.None` for no reply and `Reply.Text("")` for a terminator alone. `Reply.Raw("")` rejects an empty string.
 
-`Reply.Text` adds the terminator. To return a string that already includes it, such as `"1;2;3;4#"`, or a broken response without one, use `Reply.Raw`.
+`Reply.Text` adds the terminator. To return a string that already includes it, such as `"1,2,3,4:OK\n"`, or a broken response without one, use `Reply.Raw`.
 
 To return several lines, send all but the last with `session.SendAsync`.
 
@@ -660,8 +660,8 @@ dotnet run --project samples/Denbun.Sample.Terminals -- B
 
 Open http://localhost:8080/ and select `制御サーバー` for terminal traffic or `switcher` for device traffic.
 
-1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `X1=3` to the switcher. Once the switcher replies with `#`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
-2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `P` and sends `!INPUT 8` to both terminals. It never retries the switch.
+1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `PATCH 3 TO 1` to the switcher. Once the switcher replies with `:OK\n`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
+2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `ROUTES` and sends `!INPUT 8` to both terminals. It never retries the switch.
 3. Inspect the history before restarting the controller. Click the `操作 #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `この操作を保存` to export just this request and its related traffic. Restarting clears the history.
 4. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
 5. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
@@ -702,7 +702,7 @@ The endpoint and the message format can be written in a configuration file. To r
   "Switcher": {
     "Host": "192.0.2.10",
     "Port": 5000,
-    "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+    "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
     "ResponseTimeout": "00:00:02"
   }
 }
@@ -719,7 +719,7 @@ var configuration = new ConfigurationBuilder()
 
 await using var client = new DenbunClient(ClientOptions.FromConfiguration(configuration.GetSection("Switcher")));
 client.Start();
-Console.WriteLine((await client.RequestAsync("P")).Text);
+Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
 Reading the configuration checks unknown keys, unreadable values and delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.ja.md) (in Japanese) shows how to keep framing in the device class.
@@ -754,7 +754,7 @@ builder.Services.AddDenbun(denbun =>
       "switcher": {
         "Host": "192.0.2.10",
         "Port": 5000,
-        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
         "ResponseTimeout": "00:00:02"
       }
     }
@@ -800,7 +800,7 @@ Use `AddClient` to register clients from a database or similar. Read the setting
 ```json
 {
   "DeviceDefaults": {
-    "Framing": { "Encoding": "shift_jis", "Send": "\r", "Receive": ["#", "?", "!"] },
+    "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
     "ResponseTimeout": "00:00:02"
   }
 }
@@ -838,7 +838,7 @@ Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new com
 dotnet run --project samples/Denbun.Sample.Emulator
 ```
 
-Open the [switcher](http://localhost:8081/#s0), choose 異常設定・切断 and apply the defaults with 設定を適用. Select 試験用クライアント and send `X1=7`. The switch succeeds but the reply is lost. Send `P` after reconnecting to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when 操作のみ is selected.
+Open the [switcher](http://localhost:8081/#s0), choose 異常設定・切断 and apply the defaults with 設定を適用. Select 試験用クライアント and send `PATCH 7 TO 1`. The switch succeeds but the reply is lost. Wait for 試験用クライアント to show 接続中 again, then send `ROUTES` to verify that output 1 now uses input 7. Status queries do not consume the one-shot fault when 操作のみ is selected.
 
 ### Monitoring page (Web UI)
 

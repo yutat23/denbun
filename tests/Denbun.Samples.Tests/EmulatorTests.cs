@@ -17,7 +17,7 @@ public class EmulatorTests : IDisposable
   private static DenbunServer CreateServer() => new(new ServerOptions
   {
     Address = IPAddress.Loopback,
-    Framing = Framing.Delimited(Encoding.ASCII, "#", ["\r"]),
+    Framing = SwitcherProtocol.ServerFraming(),
   });
 
   private static async Task<FakeDevice.Link> ConnectAsync(DenbunServer server)
@@ -41,13 +41,13 @@ public class EmulatorTests : IDisposable
       _ = new SwitcherEmulator(server, path);
       await server.StartAsync();
       using var link = await ConnectAsync(server);
-      await link.WriteAsync(command + "\r");
-      return await link.ReadAsync("#");
+      await link.WriteAsync(command + "\n");
+      return await link.ReadAsync(":OK\n");
     }
 
-    await Task.WhenAll(RunAsync(first, "X1=7"), RunAsync(second, "X2=8"));
-    Assert.Equal("7;2;3;4", await RunAsync(first, "P"));
-    Assert.Equal("1;8;3;4", await RunAsync(second, "P"));
+    await Task.WhenAll(RunAsync(first, "PATCH 7 TO 1"), RunAsync(second, "PATCH 8 TO 2"));
+    Assert.Equal("7,2,3,4", await RunAsync(first, "ROUTES"));
+    Assert.Equal("1,8,3,4", await RunAsync(second, "ROUTES"));
   }
 
   [Fact]
@@ -59,11 +59,13 @@ public class EmulatorTests : IDisposable
       device.Configure(new(EmulatorFault.Silence, Once: true, OperationsOnly: true));
       await server.StartAsync();
       using var link = await ConnectAsync(server);
-      await link.WriteAsync("P\rX1=9\rZ\rX2=7\rP\rX3=6\rP\r");
-      Assert.Equal("1;2;3;4", await link.ReadAsync("#"));
-      Assert.Equal("!?1;7;3;4", await link.ReadAsync("#"));
-      Assert.Equal("", await link.ReadAsync("#"));
-      Assert.Equal("1;7;6;4", await link.ReadAsync("#"));
+      await link.WriteAsync("ROUTES\nPATCH 9 TO 1\nZ\nPATCH 7 TO 2\nROUTES\nPATCH 6 TO 3\nROUTES\n");
+      Assert.Equal("1,2,3,4", await link.ReadAsync(":OK\n"));
+      Assert.Equal(":ARGS", await link.ReadAsync("\n"));
+      Assert.Equal(":CMD", await link.ReadAsync("\n"));
+      Assert.Equal("1,7,3,4", await link.ReadAsync(":OK\n"));
+      Assert.Equal("", await link.ReadAsync(":OK\n"));
+      Assert.Equal("1,7,6,4", await link.ReadAsync(":OK\n"));
       Assert.Equal(new EmulatorStatus(new(), 1, EmulatorFault.Silence), device.Status);
       Assert.Contains("出力2 ← 入力7", device.StateSummary);
     }
@@ -72,10 +74,33 @@ public class EmulatorTests : IDisposable
     var restored = new SwitcherEmulator(restarted, PathName).Device;
     await restarted.StartAsync();
     using var other = await ConnectAsync(restarted);
-    await other.WriteAsync("P\r");
-    Assert.Equal("1;7;6;4", await other.ReadAsync("#"));
+    await other.WriteAsync("ROUTES\n");
+    Assert.Equal("1,7,6,4", await other.ReadAsync(":OK\n"));
     Assert.Equal(new EmulatorStatus(new(), 0, EmulatorFault.None), restored.Status);
     Assert.Single(_directory.GetFiles());
+  }
+
+  [Fact]
+  public async Task 切替の書式や範囲が不正なら状態を変えず_未対応の命令と区別する()
+  {
+    await using var server = CreateServer();
+    _ = new SwitcherEmulator(server, PathName);
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+
+    await link.WriteAsync("PATCH 8 TO 4\nROUTES\n");
+    Assert.Equal(":OK", await link.ReadAsync("\n"));
+    Assert.Equal("1,2,3,8:OK", await link.ReadAsync("\n"));
+
+    foreach (var command in new[] { "PATCH", "PATCH 0 TO 1", "PATCH 3 TO 5", "PATCH 01 TO 3", "PATCH 1 3", "PATCH 1 TO 3 extra" })
+    {
+      await link.WriteAsync(command + "\n");
+      Assert.Equal(":ARGS", await link.ReadAsync("\n"));
+    }
+
+    await link.WriteAsync("PATCHES\nROUTES\n");
+    Assert.Equal(":CMD", await link.ReadAsync("\n"));
+    Assert.Equal("1,2,3,8:OK", await link.ReadAsync("\n"));
   }
 
   [Fact]
@@ -97,20 +122,20 @@ public class EmulatorTests : IDisposable
       }
 
       await ready.Task.WaitAsync(Wait.Limit, token);
-      return Reply.Text("OK");
+      return Reply.Text("OK", "\n");
     }, Reply.Raw("BAD!"));
     device.Configure(new(EmulatorFault.InvalidReply, Once: true));
     await server.StartAsync();
     using var a = await ConnectAsync(server);
     using var b = await ConnectAsync(server);
-    await a.WriteAsync("S\rP\r");
-    await b.WriteAsync("P\r");
+    await a.WriteAsync("S\nPING\n");
+    await b.WriteAsync("PING\n");
     var results = await Task.WhenAll(a.ReadBytesAsync(3), b.ReadBytesAsync(3));
     // 不正応答は 4 バイト。終端が余分に付いていないことも次の照会で確かめる。
-    Assert.Equal(["BAD", "OK#"], results.Select(bytes => Encoding.ASCII.GetString(bytes)).Order());
+    Assert.Equal(["BAD", "OK\n"], results.Select(bytes => Encoding.ASCII.GetString(bytes)).Order());
     var failed = results[0][0] == 'B' ? a : b;
-    await failed.WriteAsync("P\r");
-    Assert.Equal("!OK", await failed.ReadAsync("#"));
+    await failed.WriteAsync("PING\n");
+    Assert.Equal("!OK", await failed.ReadAsync("\n"));
     Assert.Equal(1, device.Status.AppliedCount);
   }
 
@@ -123,23 +148,23 @@ public class EmulatorTests : IDisposable
     using var a = await ConnectAsync(server);
     device.Configure(new(EmulatorFault.Delay, DelayMilliseconds: 100));
     var sw = Stopwatch.StartNew();
-    await a.WriteAsync("P\r");
-    Assert.Equal("1;2;3;4", await a.ReadAsync("#"));
+    await a.WriteAsync("ROUTES\n");
+    Assert.Equal("1,2,3,4", await a.ReadAsync(":OK\n"));
     Assert.True(sw.ElapsedMilliseconds >= 80);
     var first = Assert.Single(server.Sessions).Id;
     device.Reset();
     using var b = await ConnectAsync(server);
-    await b.WriteAsync("P\r");
-    Assert.Equal("1;2;3;4", await b.ReadAsync("#"));
+    await b.WriteAsync("ROUTES\n");
+    Assert.Equal("1,2,3,4", await b.ReadAsync(":OK\n"));
     Assert.True(device.Disconnect(first));
     Assert.Empty(await a.ReadToEndAsync());
     Assert.False(device.Disconnect(first));
     device.Configure(new(EmulatorFault.Disconnect, Once: true));
-    await b.WriteAsync("X1=8\r");
+    await b.WriteAsync("PATCH 8 TO 1\n");
     Assert.Empty(await b.ReadToEndAsync());
     using var c = await ConnectAsync(server);
-    await c.WriteAsync("P\r");
-    Assert.Equal("8;2;3;4", await c.ReadAsync("#"));
+    await c.WriteAsync("ROUTES\n");
+    Assert.Equal("8,2,3,4", await c.ReadAsync(":OK\n"));
     Assert.Equal(2, device.Status.AppliedCount);
   }
 
@@ -153,20 +178,20 @@ public class EmulatorTests : IDisposable
     {
       started.TrySetResult();
       await resume.Task.WaitAsync(Wait.Limit, token);
-      return Reply.Text("OK");
+      return Reply.Text("OK", "\n");
     });
     var rule = new EmulatorRule(EmulatorFault.Silence, Once: true);
     device.Configure(rule);
     await server.StartAsync();
     using var link = await ConnectAsync(server);
-    await link.WriteAsync("X\r");
+    await link.WriteAsync("X\n");
     await started.Task.WaitAsync(Wait.Limit);
     device.Configure(rule);
     resume.SetResult();
-    Assert.Equal("OK", await link.ReadAsync("#"));
+    Assert.Equal("OK", await link.ReadAsync("\n"));
     Assert.Equal(0, device.Status.AppliedCount);
-    await link.WriteAsync("Y\rP\r");
-    Assert.Equal("OK", await link.ReadAsync("#"));
+    await link.WriteAsync("Y\nPING\n");
+    Assert.Equal("OK", await link.ReadAsync("\n"));
     Assert.Equal(1, device.Status.AppliedCount);
   }
 

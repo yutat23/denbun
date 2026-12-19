@@ -1,4 +1,3 @@
-using System.Text;
 using Denbun;
 using Microsoft.Extensions.Hosting;
 
@@ -17,7 +16,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
   {
     Host = "127.0.0.1",
     Port = port,
-    Framing = Framing.Delimited(Encoding.ASCII, "\r", ["#", "?", "!"]),
+    Framing = SwitcherProtocol.ClientFraming(),
     QueueTimeout = TimeSpan.FromMilliseconds(500),
     ResponseTimeout = TimeSpan.FromSeconds(2),
     FailPendingOnDisconnect = true,
@@ -127,7 +126,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     await _operations.WaitAsync(token);
     try
     {
-      Console.WriteLine($"端末 {id} から切替器へ X1={input}");
+      Console.WriteLine($"端末 {id} から切替器へ PATCH {input} TO 1");
       _lastSequence = await device.RequestAsync(request, token);
       if (IsCurrent(accepted.ConnectionCount))
       {

@@ -249,14 +249,14 @@ public class TraceTests
 
     var request = client.RequestAsync("P");
     await link.ReadAsync();
-    await link.WriteAsync("1;2;3#");
+    await link.WriteAsync("status=on!");
     await Create.FailureAsync(request);
 
     await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
     var failed = traces.Single(e => e.Kind == TraceKind.Failed);
     Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failed.Reason, failed.Delivery));
-    Assert.Equal("1;2;3#", traces.First(e => e.Kind == TraceKind.Disconnected).IncompleteData);
-    Assert.Contains(logger.Entries, e => e.Message.Contains("終端の設定") && e.Message.Contains("1;2;3#"));
+    Assert.Equal("status=on!", traces.First(e => e.Kind == TraceKind.Disconnected).IncompleteData);
+    Assert.Contains(logger.Entries, e => e.Message.Contains("終端の設定") && e.Message.Contains("status=on!"));
   }
 
   [Fact]

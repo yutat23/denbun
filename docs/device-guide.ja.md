@@ -1,6 +1,6 @@
 # 機器クラスの書き方
 
-**機器クラス**は、機種ごとの操作をメソッドにまとめた、アプリの開発者が書く普通の C# クラスです。例えば、映像切替器用の `Switcher` を作ると、アプリは `await switcher.SwitchAsync(1, 7)` と書くだけで出力 1 に入力 7 を映せます。`X1=7` という電文の組み立てと応答の判定は `Switcher` が担当し、接続と送受信は denbun の `DenbunClient` が担当します。
+**機器クラス**は、機種ごとの操作をメソッドにまとめた、アプリの開発者が書く普通の C# クラスです。例えば、架空の映像切替器用の `Switcher` を作ると、アプリは `await switcher.SwitchAsync(1, 7)` と書くだけで出力 1 に入力 7 を映せます。`PATCH 7 TO 1` という電文の組み立てと応答の判定は `Switcher` が担当し、接続と送受信は denbun の `DenbunClient` が担当します。
 
 denbun 専用の基底クラスを継承したり、denbun に登録したりする必要はありません。アプリで依存関係の注入（DI）を使う場合の登録方法は第 7 章で説明します。[クライアントで直接照会する](../README.ja.md#つないで照会する)こともできます。
 
@@ -8,7 +8,7 @@ denbun 専用の基底クラスを継承したり、denbun に登録したりす
 
 | 機器 | 電文 | 主に扱うこと | ソース |
 |---|---|---|---|
-| 映像切替器 | 文字列。電文の末尾を示す文字（終端）で成否が分かる | 最初の機器クラス、応答の確認 | [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) |
+| 映像切替器 | 文字列。電文の末尾を示す文字列（終端）で成否が分かる | 最初の機器クラス、応答の確認 | [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) |
 | モニター | バイナリ。長さの欄と、破損を検出する検査値（BCC）がある | バイト列、送信の間隔、複数台の登録 | [Denbun.Sample.Monitor](../samples/Denbun.Sample.Monitor) |
 | 音響ミキサー | 文字列。返信の要らない通知と返信が必要な要求が混ざる | ログイン、状態の管理、機器からの要求 | [Denbun.Guide](../samples/Denbun.Guide) |
 
@@ -44,21 +44,20 @@ denbun 専用の基底クラスを継承したり、denbun に登録したりす
 
 この例では切替器 1 台に `DenbunClient` を 1 つ作り、アプリが動いている間は使い回します。自分で作った場合は、使い終えたときに `DisposeAsync` で破棄します。DI で登録した場合は、開始、停止、破棄をホストと DI コンテナーに任せます(第 7 章)。
 
-下の `Routing` は現在の値を保存する場所ではなく、`P` を送って応答から入力番号の配列を読み取るための定義（`Request<int[]>`）です。`GetRoutingAsync()` を呼ぶたびに照会します。`Parse` に渡される `Response` は今回の応答をまとめたもので、`response.Last` はその最後の電文（`Frame`）です。
+下の `Routing` は現在の値を保存する場所ではなく、`ROUTES` を送って応答から入力番号の配列を読み取るための定義（`Request<int[]>`）です。`GetRoutingAsync()` を呼ぶたびに照会します。`Parse` に渡される `Response` は今回の応答をまとめたもので、`response.Last` はその最後の電文（`Frame`）です。
 
 <!-- 出典: samples/Denbun.Sample/Switcher.cs -->
 ```csharp
-using System.Globalization;
 using Denbun;
 
 namespace Sample;
 
 /// <summary>
-/// 架空の映像切替器。機器に固有の知識は、このファイルだけに置く。
+/// 架空の映像切替器。要求も応答も ASCII で、末尾に LF を付ける。
 /// <code>
-/// X{出力}={入力}   切替。成功すると # だけを返す
-/// P               状態照会。出力 1 から 4 の順に入力番号(1 以上)を ; 区切りで返し、# で終わる
-/// 共通             電文が分からなければ ?、値に誤りがあれば ! を返す
+/// PATCH {入力} TO {出力}   入力 1～8 を出力 1～4 に切替。成功すると :OK\n を返す
+/// ROUTES                  出力順に入力番号を返す。初期状態は 1,2,3,4:OK\n
+/// エラー                  未対応の命令は :CMD\n、PATCH の引数が不正なら :ARGS\n
 /// </code>
 /// </summary>
 internal sealed class Switcher(DenbunClient client)
@@ -67,7 +66,7 @@ internal sealed class Switcher(DenbunClient client)
 
   /// <summary>今の状態。出力 1 から順に、選んでいる入力の番号。定期照会にも使う。</summary>
   public static Request<int[]> Routing { get; } = Request
-      .Create("P")
+      .Create("ROUTES")
       .Parse(response => ParseRouting(GetBody(response)));
 
   public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
@@ -75,13 +74,13 @@ internal sealed class Switcher(DenbunClient client)
 
   // 端末に状態を配信するときは、別の操作や再接続より前の結果を見分ける。
   public static Request<(int Input, long Sequence, long Connection)> FirstInput { get; } = Request
-      .Create("P")
+      .Create("ROUTES")
       .Parse(response => (ParseRouting(GetBody(response))[0], response.Last.Sequence, response.Last.ConnectionNumber));
 
   public static Request<long> Switch(int output, int input)
-      => Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+      => Request.Create($"PATCH {input} TO {output}").Parse(response => GetBody(response) is ""
           ? response.Last.Sequence
-          // 照会の応答も # で終わる。本文があれば、この切替の応答ではない
+          // 照会の応答も :OK\n で終わる。本文があれば、この切替の応答ではない
           : throw new FormatException("切替の応答に本文があります。"));
 
   public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
@@ -89,22 +88,22 @@ internal sealed class Switcher(DenbunClient client)
 
   private static int[] ParseRouting(string body)
   {
-    var routing = body.Split(';').Select(ParseInput).ToArray();
+    var routing = body.Split(',').Select(ParseInput).ToArray();
     return routing.Length == Outputs
         ? routing
         : throw new FormatException($"出力は {Outputs} 個のはずですが、{routing.Length} 個分の状態が届きました。");
   }
 
   private static int ParseInput(string text)
-      => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var input) && input >= 1
-          ? input
+      => text.Length == 1 && text[0] is >= '1' and <= '8'
+          ? text[0] - '0'
           : throw new FormatException($"入力の番号ではありません: {text}");
 
   private static string GetBody(Response response) => response.Last.Terminator switch
   {
-    "#" => response.Last.Text,
-    "?" => throw new DeviceException("機器が電文を理解できませんでした。"),
-    "!" => throw new DeviceException("機器が値を受け付けませんでした。"),
+    ":OK\n" => response.Last.Text,
+    ":CMD\n" => throw new DeviceException("機器が電文を理解できませんでした。"),
+    ":ARGS\n" => throw new DeviceException("切替の書式または入出力番号が正しくありません。"),
     _ => throw new FormatException("未知の終端です。"),
   };
 }
@@ -118,7 +117,7 @@ internal sealed class Switcher(DenbunClient client)
     {
       Host = "192.0.2.10",
       Port = 5000,
-      Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+      Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
     });
     var switcher = new Switcher(client);
     client.Start();
@@ -143,7 +142,7 @@ internal sealed class Switcher(DenbunClient client)
 | `DeviceException` を投げた | その `DeviceException` | そのまま |
 | それ以外の例外を投げた | `DenbunException`(`ProtocolViolation`) | 作り直す |
 
-`DeviceException` は、仕様書で異常や拒否と決められた応答にだけ使います。切替器では、終端が `?` か `!` の応答です。
+`DeviceException` は、仕様書で異常や拒否と決められた応答にだけ使います。切替器では、終端が `:CMD\n` か `:ARGS\n` の応答です。
 仕様にない応答は、別の要求への応答かもしれません。`FormatException` などを投げて接続を作り直し、ずれたまま次の要求へ進まないようにします。
 
 `Parse` が値を返した時点で、denbun は操作を成功として記録し、次の操作に進みます。応答がその要求へのものか、機器が受け付けたかまで `Parse` の中で確かめてください。
@@ -154,8 +153,8 @@ internal sealed class Switcher(DenbunClient client)
 
 `Parse` で確かめる範囲です。
 
-- 応答の種類: 切替器は、切替にも照会にも `#` で終わる応答を返します。本文があれば、切替の応答ではありません(`SwitchAsync`)。
-- 要素の数と値: 照会の応答は、出力の数(4 個)だけ、1 以上の整数が並ぶはずです。`int.Parse` に任せると、`+1` や空白の付いた値も通ってしまいます(`ParseInput`)。
+- 応答の種類: 切替と照会は、どちらも成功時の終端が `:OK\n` です。本文があれば、切替の応答ではありません(`SwitchAsync`)。
+- 要素の数と値: 照会の応答は、出力の数（4 個）だけ、1～8 の入力番号が 1 桁ずつ並ぶはずです。`int.Parse` に任せると、`+1` や空白の付いた値も通ってしまいます(`ParseInput`)。
 - どの機器への応答か: 1 本の接続に複数の機器がつながる場合は、機器 ID も確かめます(第 3 章)。
 
 `Parse` は通信の処理の中で呼ばれます。呼び出し側がキャンセルした後にも、応答が届けば呼ばれます。応答の検査と値への変換だけを書き、状態は結果を受け取った側で保存します(第 5 章)。
@@ -173,7 +172,7 @@ internal sealed class Switcher(DenbunClient client)
   // 切替に何も返さない機種向け。照会の電文の前に切替の電文を送り、照会の応答で結果を確かめる。
   // 失敗のときだけ応答する機種では、このままだと失敗の応答を照会の応答として受け取ってしまう。Until も加える(README の「応答のない電文」)
   internal static Request<int[]> SwitchThenQuery(int output, int input)
-      => Switcher.Routing.PrecededBy($"X{output}={input}");
+      => Switcher.Routing.PrecededBy($"PATCH {input} TO {output}");
 ```
 
 2 つ目の `SwitchThenQuery` は、切替に何も返さない機種向けです。失敗のときだけ応答する機種では、失敗の応答を照会の応答として受け取ってしまうので、`Until` も加えます。応答のない電文の扱い方は、README の「応答のない電文」にまとめています。

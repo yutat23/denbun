@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text;
 using Denbun;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -26,7 +25,7 @@ var logs = host.Services.GetRequiredService<ILoggerFactory>();
 await using var server = new DenbunServer(new ServerOptions
 {
   Name = "映像切替器", Address = IPAddress.Loopback, Port = port,
-  Framing = Framing.Delimited(Encoding.ASCII, "#", ["\r"]),
+  Framing = SwitcherProtocol.ServerFraming(),
 }, logs.CreateLogger<DenbunServer>());
 var switcher = new SwitcherEmulator(server, path);
 await using var ui = new DenbunWebUI(new WebUIOptions
@@ -40,7 +39,7 @@ await server.StartAsync();
 await using var client = deviceOnly ? null : new DenbunClient(new ClientOptions
 {
   Name = "試験用クライアント", Host = "127.0.0.1", Port = server.Port,
-  Framing = Framing.Delimited(Encoding.ASCII, "\r", ["#", "!", "?"]),
+  Framing = SwitcherProtocol.ClientFraming(),
   ResponseTimeout = TimeSpan.FromSeconds(2),
 });
 if (client is not null)
@@ -51,7 +50,7 @@ if (client is not null)
 
 await ui.StartAsync();
 Console.WriteLine($"画面　{ui.Url}#s0");
-Console.WriteLine($"機器　127.0.0.1:{server.Port}  ASCII / CR");
+Console.WriteLine($"機器　127.0.0.1:{server.Port}  ASCII / LF");
 Console.WriteLine($"保存　{path}");
-Console.WriteLine("P で照会、X1=3 で出力1を入力3に切替。終了は Ctrl+C。");
+Console.WriteLine("ROUTES で照会、PATCH 3 TO 1 で出力1を入力3に切替。終了は Ctrl+C。");
 await host.RunAsync();

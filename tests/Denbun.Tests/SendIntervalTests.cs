@@ -48,18 +48,18 @@ public class SendIntervalTests
     using var link = await device.AcceptAsync();
     var watch = Stopwatch.StartNew();
 
-    var request = client.RequestAsync(Request.Create("P").PrecededBy("X1=9"));
-    Assert.Equal("X1=9", await link.ReadAsync());
+    var request = client.RequestAsync(Request.Create("GET").PrecededBy("SET 9"));
+    Assert.Equal("SET 9", await link.ReadAsync());
     var firstAt = watch.Elapsed;
 
-    // 先に送った切替への異常応答。照会の応答ではない
+    // 先に送った設定への異常応答。照会の応答ではない
     await link.WriteAsync("!\r");
-    Assert.Equal("P", await link.ReadAsync());
+    Assert.Equal("GET", await link.ReadAsync());
     Assert.InRange(watch.Elapsed - firstAt, AtLeast, TimeSpan.FromSeconds(5));
     Assert.False(request.IsCompleted);
-    await link.WriteAsync("1;2\r");
+    await link.WriteAsync("1,2\r");
 
-    Assert.Equal(["!", "1;2"], (await request).Frames.Select(f => f.Text));
+    Assert.Equal(["!", "1,2"], (await request).Frames.Select(f => f.Text));
   }
 
   [Fact]

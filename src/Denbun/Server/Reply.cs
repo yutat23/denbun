@@ -66,7 +66,7 @@ public sealed class Reply
 
   /// <summary>
   /// 終端を付けず、調べもせずに、文字列をそのまま返す。
-  /// 終端込みの文字列(<c>"1;2;3#"</c> など)を返すときや、スタブで終端のない壊れた応答を再現するときに使う。
+  /// 終端込みの文字列(<c>"1,2,3,4:OK\n"</c> など)を返すときや、スタブで終端のない壊れた応答を再現するときに使う。
   /// </summary>
   /// <param name="data">空でない文字列。返信しない場合は <see cref="None"/> を使う。</param>
   public static Reply Raw(string data)

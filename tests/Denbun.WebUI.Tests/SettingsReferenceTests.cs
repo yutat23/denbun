@@ -65,7 +65,8 @@ public class SettingsReferenceTests
     Assert.Equal(TimeSpan.FromMinutes(1), client.TcpKeepAlive!.Time);
     Assert.Equal(TimeSpan.FromSeconds(10), client.TcpKeepAlive.Interval);
     Assert.Equal(4, client.TcpKeepAlive.RetryCount);
-    Assert.Equal(["#", "?", "!"], client.Framing!.ReceiveTerminators);
+    Assert.Equal("\n", client.Framing!.SendTerminator);
+    Assert.Equal([":ARGS\n", ":CMD\n", ":OK\n"], client.Framing.ReceiveTerminators);
     var server = provider.GetRequiredService<DenbunServer>().GetOptions();
     Assert.True(client.SuppressMessageContent && server.SuppressMessageContent);
     Assert.Null(server.TcpKeepAlive);

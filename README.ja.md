@@ -6,8 +6,8 @@
 
 ## 向いている用途
 
-映像切替器、電源制御器、計測器などに使えます。例えば、映像切替器に `P` を送って現在の状態を尋ねる操作を**照会**と呼びます。`P` に続けて CR（復帰文字、C# では `\r`）を送ると、切替器から `1;2;3;4#` が返ってくるとします。
-電文の終わりを示す文字を**終端**と呼びます。この切替器では、denbun は送信時に CR を付け、受信時に `#`、`?`、`!` のいずれかで電文を区切ります。再接続やタイムアウトも管理します。
+映像切替器、電源制御器、計測器などに使えます。ここでは、サンプル専用の電文仕様を使う架空の映像切替器を例にします。現在どの入力が選ばれているかを尋ねる操作を**照会**と呼びます。`ROUTES` に LF（改行文字、C# では `\n`）を付けて送ると、初期状態では `1,2,3,4:OK\n` が返ります。
+電文の終わりを示す文字列を**終端**と呼びます。この切替器では、denbun は送信時に LF を付け、受信時に `:OK\n`、`:CMD\n`、`:ARGS\n` のいずれかで電文を区切ります。再接続やタイムアウトも管理します。
 
 - 操作端末に `DenbunClient`、制御サーバーに `DenbunServer` を使えます。機器の代わりに応答するスタブも書けます。
 - 区切り文字で終わる電文、長さを書いた欄を持つ電文、バイナリの電文を扱えます。
@@ -43,14 +43,14 @@ dotnet run --project samples/Denbun.Sample
       │ SwitchAsync(output: 1, input: 7)
       ▼
     機器クラス Switcher（自分で書く）
-      │ 電文 X1=7 と応答の読み方を指定
+      │ 電文 PATCH 7 TO 1 と応答の読み方を指定
       ▼
     DenbunClient（denbun が提供）
-      │ TCP で X1=7\r を送信
+      │ TCP で PATCH 7 TO 1\n を送信
       ▼
     映像切替器
 
-この例の `Switcher` は、切替器が `#` だけを返せば成功、`?` または `!` を返せば拒否と判定します。アプリは電文の書式を知らずに操作できます。
+電文では入力番号を先に書くので、出力 1 に入力 7 を映す命令は `PATCH 7 TO 1` です。`Switcher` は、切替器が `:OK\n` だけを返せば成功、`:CMD\n` または `:ARGS\n` を返せば拒否と判定します。アプリは電文の書式を知らずに操作できます。
 
 機器クラスは `new Switcher(client)` で作れます。denbun 専用の基底クラスを継承したり、denbun にクラスを登録したりする必要はありません。アプリで[依存関係の注入（DI）](#di-と設定ファイル)を使う場合は、DI コンテナーに登録しても構いません。
 
@@ -88,7 +88,7 @@ dotnet add package Denbun --version 0.2.0
 
 ### つないで照会する
 
-`FirstDevice` の `Program.cs` を次のコードに置き換え、機器の IP アドレス、ポート、終端を指定して `dotnet run` を実行します。`P` に対して `1;2;3;4#` が返る機器なら、本文と終端が別々の行に表示されます。
+`FirstDevice` の `Program.cs` を次のコードに置き換え、機器の IP アドレス、ポート、終端を指定して `dotnet run` を実行します。`ROUTES` に対して `1,2,3,4:OK\n` が返る機器なら、本文と終端が別々の行に表示されます。
 
 ```csharp
 using System.Text;
@@ -98,17 +98,17 @@ await using var client = new DenbunClient(new ClientOptions
 {
     Host = "192.0.2.10",
     Port = 5000,
-    // 送信時は CR を付け、受信時は # ? ! のどれかで区切る
-    Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+    // 送信時は LF を付け、受信時は結果を表す文字列と LF をまとめて終端とする
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
 });
 client.Start(); // 接続を始め、切れてもつなぎ直し続ける。接続の完了は待たない
 
-Frame frame = await client.RequestAsync("P");
-Console.WriteLine(frame.Text);       // "1;2;3;4"(終端は含まない)
-Console.WriteLine(frame.Terminator); // "#"
+Frame frame = await client.RequestAsync("ROUTES");
+Console.WriteLine(frame.Text);       // "1,2,3,4"(終端は含まない)
+Console.WriteLine(frame.Terminator.Replace("\n", @"\n")); // ":OK\n"
 ```
 
-`Frame` は受信した電文 1 件です。この例の `1;2;3;4` は、出力 1～4 にそれぞれ入力 1～4 が選ばれていることを表します。末尾の `#` は `Terminator` で読み取れます。
+`Frame` は受信した電文 1 件です。この例の `1,2,3,4` は、出力 1～4 にそれぞれ入力 1～4 が選ばれていることを表します。末尾の `:OK\n` は `Terminator` で読み取れます。
 
 クライアントは機器 1 台につき 1 つ作り、使い回します。接続は切らずに使い続けるので、電文ごとに接続と切断を繰り返すことはありません。
 すべてのメンバーは複数のスレッドから同時に呼べます。要求は 1 件ずつ順に送られます。
@@ -123,7 +123,7 @@ Console.WriteLine(frame.Terminator); // "#"
 dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
 ```
 
-起動時に表示された機器のアドレスとポートを `Host` と `Port` に設定します。画面用のポートとは別です。初期状態で `P` の応答は `1;2;3;4#` です。入力は 1～8 なので、`X1=7` は成功して `#`、`X1=9` は拒否されて `!` が返ります。
+起動時に表示された機器のアドレスとポートを `Host` と `Port` に設定します。画面用のポートとは別です。初期状態で `ROUTES` の応答は `1,2,3,4:OK\n` です。入力は 1～8 なので、`PATCH 7 TO 1` は成功して `:OK\n`、`PATCH 9 TO 1` は拒否されて `:ARGS\n` が返ります。
 
 ### 要求を定義する
 
@@ -135,11 +135,11 @@ dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
 
 ```csharp
 static readonly Request<int[]> GetRouting = Request
-    .Create("P")
+    .Create("ROUTES")
     .Parse(response => response.Last.Terminator switch
     {
-        "#" => response.Last.Text.Split(';').Select(int.Parse).ToArray(),
-        "?" or "!" => throw new DeviceException("機器が拒否しました"),
+        ":OK\n" => response.Last.Text.Split(',').Select(int.Parse).ToArray(),
+        ":CMD\n" or ":ARGS\n" => throw new DeviceException("機器が拒否しました"),
         _ => throw new FormatException("未知の終端です"),
     });
 ```
@@ -165,30 +165,30 @@ static readonly Request<int[]> GetRouting = Request
 // Switcher.cs
 using Denbun;
 
-// 架空の映像切替器。X{出力}={入力} で切り替え(成功すると # だけを返す)、P で状態を照会する
+// 架空の映像切替器。PATCH {入力} TO {出力} で切り替え、ROUTES で状態を照会する
 sealed class Switcher(DenbunClient client)
 {
     public static readonly Request<int[]> Routing = Request
-        .Create("P")
-        .Parse(response => GetBody(response).Split(';').Select(int.Parse).ToArray());
+        .Create("ROUTES")
+        .Parse(response => GetBody(response).Split(',').Select(int.Parse).ToArray());
 
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
 
     public static Request<long> Switch(int output, int input)
-        => Request.Create($"X{output}={input}").Parse(response => GetBody(response) is ""
+        => Request.Create($"PATCH {input} TO {output}").Parse(response => GetBody(response) is ""
             ? response.Last.Sequence
-            // 照会の応答も # で終わる。本文があれば切替の応答ではない
+            // 照会の応答も :OK\n で終わる。本文があれば切替の応答ではない
             : throw new FormatException("切替の応答に本文があります"));
 
     public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
         => client.RequestAsync(Switch(output, input), cancellationToken);
 
-    // 終端で成否を分ける。? と ! は機器の拒否、それ以外は想定外の応答
+    // 終端で成否を分ける。:CMD は未対応の命令、:ARGS は引数の誤りを示す
     static string GetBody(Response response) => response.Last.Terminator switch
     {
-        "#" => response.Last.Text,
-        "?" or "!" => throw new DeviceException("機器が拒否しました"),
+        ":OK\n" => response.Last.Text,
+        ":CMD\n" or ":ARGS\n" => throw new DeviceException("機器が拒否しました"),
         _ => throw new FormatException("未知の終端です"),
     };
 }
@@ -206,7 +206,7 @@ int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会
 `SwitchAsync` が正常に完了すると、切替の応答を受信した順序を表す `Sequence` が返ります。[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) では、状態照会時に出力の数や入力番号も検査します。
 バイナリの電文、ログイン、状態の管理、機器からの要求、複数台の登録まで含めた書き方は、[機器クラスの書き方](./docs/device-guide.ja.md)で順に説明しています。
 
-同じ接続で機器が前の操作の `#` を重複して返すと、次の切替への応答と区別できません。`Sequence` は受信順を表すため、機器の要求番号との照合には使えません。機器が要求番号を返す場合は `Parse` で照合します。最終状態が重要な場合は、上の例なら `routing[0] == 7` まで確認します。
+同じ接続で機器が前の操作の `:OK\n` を重複して返すと、次の切替への応答と区別できません。`Sequence` は受信順を表すため、機器の要求番号との照合には使えません。機器が要求番号を返す場合は `Parse` で照合します。最終状態が重要な場合は、上の例なら `routing[0] == 7` まで確認します。
 
 ### 失敗したとき
 
@@ -308,34 +308,34 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 
 ### 応答のない電文
 
-付属の切替器は `X1=7` の成功時に `#` を返すので、`RequestAsync` を使います。次の表の 2 行目以降は、同じ電文でも成功時に応答しない別の機種を想定しています。
+付属の切替器は `PATCH 7 TO 1` の成功時に `:OK\n` を返すので、`RequestAsync` を使います。次の表の 2 行目以降は、同じ電文でも成功時に応答しない別の機種を想定しています。
 
 | 機器の動き | 書き方 |
 |---|---|
 | 必ず応答する | `RequestAsync`。`PrecededBy` や `SendAsync` は使わない |
-| 何があっても応答しない | `SendAsync("X1=7")`。書き込みが終わると完了する |
-| 応答しないが、状態を照会できる | `GetRouting.PrecededBy("X1=7")`。照会の応答で結果を確かめる |
+| 何があっても応答しない | `SendAsync("PATCH 7 TO 1")`。書き込みが終わると完了する |
+| 応答しないが、状態を照会できる | `GetRouting.PrecededBy("PATCH 7 TO 1")`。照会の応答で結果を確かめる |
 | 異常のときだけ応答する | `PrecededBy` に `Until` を加え、照会の応答まで受け取ってから判定する |
 
 #### 複数の応答電文を受け取る
 
-`PrecededBy` は照会の前に送る電文を指定します。次の機種では、切替が拒否されると `!` が届き、その後に照会の応答が届きます。`Until` で「終端が `#` の電文が届くまで待つ」と指定して、両方を `Parse` に渡します。
+`PrecededBy` は照会の前に送る電文を指定します。次の機種では、切替が拒否されると `:ARGS\n` が届き、その後に照会の応答が届きます。`Until` で「終端が `:OK\n` の電文が届くまで待つ」と指定して、両方を `Parse` に渡します。
 
 ```csharp
-// 切替に失敗すると、照会の応答より前に "!" が届く機器
+// 切替に失敗すると、照会の応答より前に ":ARGS\n" が届く機器
 static readonly Request<int[]> GetRouting = Request
-    .Create("P")
-    .Until(frame => frame.Terminator == "#")
+    .Create("ROUTES")
+    .Until(frame => frame.Terminator == ":OK\n")
     .Parse(response => response.Frames.Count > 1
         ? throw new DeviceException("機器が切替を拒否しました")
-        : response.Last.Text.Split(';').Select(int.Parse).ToArray());
+        : response.Last.Text.Split(',').Select(int.Parse).ToArray());
 ```
 
-この例では `await client.RequestAsync(GetRouting.PrecededBy("X1=7"))` で切替、照会の順に送ります。
+この例では `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` で切替、照会の順に送ります。
 
 `response.Frames` には、条件を満たした最後の電文も含めて、届いた順にすべて入ります。複数行の応答も同じように `Until` で受け取ります。
 
-`PrecededBy("X1=7", "X2=5")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
+`PrecededBy("PATCH 7 TO 1", "PATCH 5 TO 2")` のように、先に送る電文は複数でも構いません。間に他の要求は割り込みません。
 必ず応答が返る電文を `PrecededBy` に渡すと、その応答で要求が終わり、本来の応答が残ります。
 
 異常のときに応答が返ることがある電文を `SendAsync` で送らないでください。遅れて届いた応答が、次の要求の応答に見えるおそれがあります。
@@ -554,13 +554,13 @@ await using var server = new DenbunServer(new ServerOptions
 {
     Address = System.Net.IPAddress.Loopback,
     Port = 5000,
-    Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+    Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
 });
 server.Handle((session, frame, token) => Task.FromResult(frame.Text switch
 {
-    "P" => Reply.Text("1;2;3;4"),
-    "Q" => Reply.None,            // 応答しない
-    _ => Reply.Text("", "!"),     // 終端だけを変えて返す
+    "ROUTES" => Reply.Text("1,2,3,4"),
+    "SLEEP" => Reply.None,         // 応答しない
+    _ => Reply.Text("", ":CMD\n"), // 終端だけを変えて返す
 }));
 await server.StartAsync();
 Console.WriteLine($"127.0.0.1:{server.Port}");
@@ -569,7 +569,7 @@ Console.ReadLine();
 
 このスタブはローカルで Enter を押すまで待ち受けます。無応答は `Reply.None`、終端だけの返信は `Reply.Text("")` を使います。`Reply.Raw("")` は空なので指定できません。
 
-`Reply.Text` は終端を自動で付けます。`"1;2;3;4#"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
+`Reply.Text` は終端を自動で付けます。`"1,2,3,4:OK\n"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
 
 複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。
 
@@ -658,8 +658,8 @@ dotnet run --project samples/Denbun.Sample.Terminals -- B
 
 http://localhost:8080/ で「制御サーバー」を選ぶと端末側の通信が、「switcher」を選ぶと切替器側の通信が見られます。
 
-1. 両端末に `現在 INPUT 1` が出たら、A に `3` を入力します。サーバーは A に ID を照会し、切替器に `X1=3` を送ります。切替器が `#` を返すと、両端末に `!INPUT 3`、A に `切替完了` が表示されます。同じ入力への切替では変更通知を省きます。
-2. 切替器のコンソールで `lose` と入力し、B で `8` を入力します。切替器は操作を実行し、応答だけを返しません。2 秒で応答期限が切れると B に結果不明、両端末に `!OFFLINE` が出ます。結果と通知の表示順は前後します。切替を再送せず、再接続後に `P` で状態を照会し、両端末に `!INPUT 8` を通知します。
+1. 両端末に `現在 INPUT 1` が出たら、A に `3` を入力します。サーバーは A に ID を照会し、切替器に `PATCH 3 TO 1` を送ります。切替器が `:OK\n` を返すと、両端末に `!INPUT 3`、A に `切替完了` が表示されます。同じ入力への切替では変更通知を省きます。
+2. 切替器のコンソールで `lose` と入力し、B で `8` を入力します。切替器は操作を実行し、応答だけを返しません。2 秒で応答期限が切れると B に結果不明、両端末に `!OFFLINE` が出ます。結果と通知の表示順は前後します。切替を再送せず、再接続後に `ROUTES` で状態を照会し、両端末に `!INPUT 8` を通知します。
 3. 制御サーバーを再起動する前に履歴を確認します。監視画面で端末 B の `?SET 8` に付いた「操作 #番号」を押すと、[切替器から応答がなかったときの記録](./docs/images/webui-trace.png)を確認できます。端末 B で絞り込んだままでも、切替器への送信、端末 A・B への通知、B への返信が時系列で並びます。「この操作を保存」でその操作だけを書き出せます。再起動すると履歴は消えます。
 4. 制御サーバーだけを `quit` で終了して再起動すると、端末は再接続し、切替器が保持している入力 8 を取得します。端末だけを起動し直したときも現在の状態を照会します。
 5. 切替器を `quit` で終了すると、両端末に `!OFFLINE` が届きます。この間の操作は未送信と表示されます。切替器を起動し直すと、初期値の `!INPUT 1` が届きます。
@@ -700,7 +700,7 @@ var options = new ServerOptions
   "Switcher": {
     "Host": "192.0.2.10",
     "Port": 5000,
-    "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+    "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
     "ResponseTimeout": "00:00:02"
   }
 }
@@ -717,7 +717,7 @@ var configuration = new ConfigurationBuilder()
 
 await using var client = new DenbunClient(ClientOptions.FromConfiguration(configuration.GetSection("Switcher")));
 client.Start();
-Console.WriteLine((await client.RequestAsync("P")).Text);
+Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
 設定の読み込み時に、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
@@ -752,7 +752,7 @@ builder.Services.AddDenbun(denbun =>
       "switcher": {
         "Host": "192.0.2.10",
         "Port": 5000,
-        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
         "ResponseTimeout": "00:00:02"
       }
     }
@@ -798,7 +798,7 @@ finally
 ```json
 {
   "DeviceDefaults": {
-    "Framing": { "Encoding": "shift_jis", "Send": "\r", "Receive": ["#", "?", "!"] },
+    "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
     "ResponseTimeout": "00:00:02"
   }
 }
@@ -836,7 +836,7 @@ foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry
 dotnet run --project samples/Denbun.Sample.Emulator
 ```
 
-[切替器の画面](http://localhost:8081/#s0)で「異常設定・切断」を開き、「無応答」「操作のみ」「次の1回」を適用します。「試験用クライアント」から `X1=7` を送ると結果不明になります。再接続後に `P` を送ると出力 1 が入力 7 に変わっていることを確認できます。[外部アプリや 3 階層サンプルと組み合わせる手順](./samples/Denbun.Sample.Emulator/README.md)もあります。
+[切替器の画面](http://localhost:8081/#s0)で「異常設定・切断」を開き、「無応答」「操作のみ」「次の1回」を適用します。「試験用クライアント」から `PATCH 7 TO 1` を送ると結果不明になります。「試験用クライアント」が「接続中」に戻ってから `ROUTES` を送ると出力 1 が入力 7 に変わっていることを確認できます。[外部アプリや 3 階層サンプルと組み合わせる手順](./samples/Denbun.Sample.Emulator/README.md)もあります。
 
 ### 監視画面(Web UI)
 

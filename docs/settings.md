@@ -20,7 +20,7 @@ Defaults apply when you omit a setting. `null` in the tables describes an unset 
 
 ## Example
 
-Replace the host and port in this `appsettings.json` example with those of your switcher.
+This `appsettings.json` example uses a fictional video switcher. For your device, set the host and port under `switcher` and adjust the encoding and send and receive terminators under `Framing` to match its protocol.
 
 ```json
 {
@@ -29,7 +29,7 @@ Replace the host and port in this `appsettings.json` example with those of your 
       "switcher": {
         "Host": "192.0.2.10",
         "Port": 5000,
-        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
         "AutoReconnect": true,
         "MaxReconnectAttempts": 3,
         "ReconnectStrategy": "Fixed",

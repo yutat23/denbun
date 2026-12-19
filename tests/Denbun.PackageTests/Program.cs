@@ -18,25 +18,25 @@ var token = deadline.Token;
 await using var server = new DenbunServer(new ServerOptions
 {
   Address = IPAddress.Loopback,
-  Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+  Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
 });
 var device = new DeviceEmulator(server, (_, frame, _) => Task.FromResult(
-    frame.Text == "P" ? Reply.Text("1;2;3;4") : Reply.Text("", "!")));
+    frame.Text == "ROUTES" ? Reply.Text("1,2,3,4") : Reply.Text("", ":CMD\n")));
 await server.StartAsync(token);
 
 await using var client = new DenbunClient(new ClientOptions
 {
   Host = "127.0.0.1",
   Port = server.Port,
-  Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+  Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
 });
 await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
 ui.AddEmulator(device);
 ui.Add(client);
 await ui.StartAsync(token);
 client.Start();
-var frame = await client.RequestAsync("P", token);
-if (frame.Text != "1;2;3;4" || frame.Terminator != "#")
+var frame = await client.RequestAsync("ROUTES", token);
+if (frame.Text != "1,2,3,4" || frame.Terminator != ":OK\n")
 {
   throw new InvalidDataException("本文または終端が異なります。");
 }
@@ -55,7 +55,7 @@ await foreach (var targets in MonitorStream.ReadTargetsAsync(http, token))
   if (targets.Any(t => t.GetProperty("state").GetString() == "connected")
       && targets.Any(t => t.TryGetProperty("emulator", out _)))
   {
-    Console.WriteLine($"配布パッケージから照会、応答 {frame.Text}{frame.Terminator} と監視画面の配信を確認しました。");
+    Console.WriteLine($"配布パッケージから照会、応答 {frame.Text}{frame.Terminator.Replace("\n", @"\n")} と監視画面の配信を確認しました。");
     return;
   }
   break;

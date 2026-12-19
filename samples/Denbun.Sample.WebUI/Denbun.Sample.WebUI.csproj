@@ -9,4 +9,7 @@
     <ProjectReference Include="../../src/Denbun.WebUI/Denbun.WebUI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Denbun.Sample/SwitcherProtocol.cs" Link="SwitcherProtocol.cs" />
+  </ItemGroup>
 </Project>

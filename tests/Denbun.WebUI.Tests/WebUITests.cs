@@ -646,10 +646,10 @@ public class WebUITests
   {
     await using var site = await Site.StartAsync(o => (o.AllowSend, o.SendToken) = (allow, token));
     using var http = site.CreateHttp();
-    using var response = await SendAsync(http, header, new { instance = site.UI.Instance, target = "c0", message = "X1=2" });
+    using var response = await SendAsync(http, header, new { instance = site.UI.Instance, target = "c0", message = "PATCH 2 TO 1" });
 
     Assert.Equal(expected, response.StatusCode);
-    Assert.Equal(expected == HttpStatusCode.OK ? ["X1=2"] : [], site.ReceivedByDevice);
+    Assert.Equal(expected == HttpStatusCode.OK ? ["PATCH 2 TO 1"] : [], site.ReceivedByDevice);
   }
 
   [Theory]

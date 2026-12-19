@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text;
 using Denbun;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -29,7 +28,7 @@ if (mode == "device")
     Port = port,
     MaxConnections = 1,
     ReceiveIdleTimeout = TimeSpan.FromSeconds(10),
-    Framing = Framing.Delimited(Encoding.ASCII, "#", ["\r"]),
+    Framing = SwitcherProtocol.ServerFraming(),
   }, services.GetRequiredService<ILogger<DenbunServer>>()));
   builder.Services.AddHostedService(services => services.GetRequiredService<SwitcherStub>());
 }

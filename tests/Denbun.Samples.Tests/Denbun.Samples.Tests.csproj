@@ -26,6 +26,7 @@
     <Compile Include="../Denbun.Soak/ResourceSample.cs" Link="ResourceSample.cs" />
     <Compile Include="../Denbun.Tests/TestHelpers.cs" Link="TestHelpers.cs" />
     <Compile Include="../../samples/Denbun.Sample.Emulator/SwitcherEmulator.cs" Link="Samples/SwitcherEmulator.cs" />
+    <Compile Include="../../samples/Denbun.Sample/SwitcherProtocol.cs" Link="Samples/SwitcherProtocol.cs" />
     <Compile Include="../../samples/Denbun.Sample/Switcher.cs" Link="Samples/Switcher.cs" />
     <Compile Include="../../samples/Denbun.Sample/SwitcherStub.cs" Link="Samples/SwitcherStub.cs" />
     <Compile Include="../../samples/Denbun.Sample.Terminals/TerminalProtocol.cs" Link="Samples/TerminalProtocol.cs" />

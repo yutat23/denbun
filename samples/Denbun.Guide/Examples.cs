@@ -21,7 +21,7 @@ public static class Examples
   // 切替に何も返さない機種向け。照会の電文の前に切替の電文を送り、照会の応答で結果を確かめる。
   // 失敗のときだけ応答する機種では、このままだと失敗の応答を照会の応答として受け取ってしまう。Until も加える(README の「応答のない電文」)
   internal static Request<int[]> SwitchThenQuery(int output, int input)
-      => Switcher.Routing.PrecededBy($"X{output}={input}");
+      => Switcher.Routing.PrecededBy($"PATCH {input} TO {output}");
 
   public static async Task<int[]> UseSwitcherAsync()
   {
@@ -29,7 +29,7 @@ public static class Examples
     {
       Host = "192.0.2.10",
       Port = 5000,
-      Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+      Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
     });
     var switcher = new Switcher(client);
     client.Start();

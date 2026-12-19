@@ -114,10 +114,10 @@ DenbunClient  接続 → 使う → 終了理由を受け取る → 待つ → �
 ### フレーミング
 
 ```csharp
-var framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]);
+var framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]);
 
-frame.Text;        // "1;2;3"(終端を含まない。空白は保存する)
-frame.Terminator;  // "#"
+frame.Text;        // "1,2,3,4"(終端を含まない。空白は保存する)
+frame.Terminator;  // ":OK\n"
 frame.Payload;     // 本文のバイト列
 ```
 
@@ -184,32 +184,32 @@ await using var client = new DenbunClient(new ClientOptions
 });
 client.Start();                                   // 接続を維持し始める。接続完了は待たない
 
-await client.SendAsync("X1=2", ct);               // 片道。書き込み完了まで
-Frame frame = await client.RequestAsync("P", ct); // 応答 1 件
+await client.SendAsync("PATCH 2 TO 1", ct);           // 切替に応答しない機種。書き込み完了まで
+Frame frame = await client.RequestAsync("ROUTES", ct); // 応答 1 件
 ```
 
 要求は再利用できる不変オブジェクトとして定義する。
 
 ```csharp
-static readonly Request<int[]> GetStatus = Request.Create("P")
+static readonly Request<int[]> GetStatus = Request.Create("ROUTES")
     .Parse(r => r.Last.Terminator switch
     {
-        "#" => r.Last.Text.Split(';').Select(int.Parse).ToArray(),    // 数値でなければ、接続を作り直す
-        "?" or "!" => throw new DeviceException("機器が拒否しました"), // 接続は保つ
+        ":OK\n" => r.Last.Text.Split(',').Select(int.Parse).ToArray(),    // 数値でなければ、接続を作り直す
+        ":CMD\n" or ":ARGS\n" => throw new DeviceException("機器が拒否しました"), // 接続は保つ
         _ => throw new FormatException("未知の終端です"),             // 接続を作り直す
     });
 
 await client.RequestAsync(GetStatus, ct);
 
 // 成功しても応答のない電文を先に送る。間に何も割り込まない
-await client.RequestAsync(GetStatus.PrecededBy("X1=2"), ct);
+await client.RequestAsync(GetStatus.PrecededBy("PATCH 2 TO 1"), ct);
 
 // 複数行の応答や、先行電文が異常時だけ応答する機器
-Request.Create("P").PrecededBy("X1=2").Until(f => f.Text.Contains(';'));
+Request.Create("ROUTES").PrecededBy("PATCH 2 TO 1").Until(f => f.Terminator == ":OK\n");
 ```
 
 - 完了条件の既定は「最初の 1 件」。操作中に届いた電文は、応答に分類したものがすべて `Response.Frames` に残る。
-- 1 つの要求で待つのは、1 つの電文への応答だけ。`Create` は電文を 1 件しか受け取らない。`Create("X1=2", "P")` と書けると、どちらの電文に応答があるのかが読み取れない。
+- 1 つの要求で待つのは、1 つの電文への応答だけ。`Create` は電文を 1 件しか受け取らない。`Create("PATCH 2 TO 1", "ROUTES")` と書けると、どちらの電文に応答があるのかが読み取れない。
   電文ごとに応答が返る機器では、`await` を 2 つ並べる。間に他の制御が入って困る場合は、アプリ側で機種ごとの操作をまとめた[機器クラス](glossary.ja.md#機器クラスとクライアント)の中で `SemaphoreSlim` を使う。ただし `Poll` の定期照会は、この `SemaphoreSlim` を通らない。
 - 状態は `Stopped` / `Connecting` / `Connected` の 3 つ。「再接続中」は `Connecting` に含め、失敗の詳細は `GetSnapshot` で見る。
 
@@ -377,9 +377,9 @@ client.Poll(GetStatus, every: TimeSpan.FromSeconds(30), (status, ct) => state.Up
 ```csharp
 server.Handle((session, frame, ct) => Task.FromResult(frame.Text switch
 {
-    "P" => Reply.Text("1;2;3"),
-    "Q" => Reply.None,
-    _   => Reply.Text("", "!"),
+    "ROUTES" => Reply.Text("1,2,3,4"),
+    "SLEEP" => Reply.None,
+    _ => Reply.Text("", ":CMD\n"),
 }));
 await session.SendAsync("ALARM 01", ct);   // 自発的な通知
 ```

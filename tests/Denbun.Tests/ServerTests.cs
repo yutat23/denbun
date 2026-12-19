@@ -207,18 +207,18 @@ public class ServerTests
     await using var server = CreateServer();
     server.Handle((_, frame, _) => Task.FromResult(frame.Text switch
     {
-      "P" => Reply.Text("1;2"),
+      "STATUS" => Reply.Text("active"),
       "SILENT" => Reply.None,
       _ => Reply.Text("", "?"),
     }));
     await server.StartAsync();
     using var link = await ConnectAsync(server);
 
-    await link.WriteAsync("P\rSILENT\rX\rP\r");
+    await link.WriteAsync("STATUS\rSILENT\rX\rSTATUS\r");
 
-    Assert.Equal("1;2", await link.ReadAsync("#"));
+    Assert.Equal("active", await link.ReadAsync("#"));
     Assert.Equal("", await link.ReadAsync("?"));
-    Assert.Equal("1;2", await link.ReadAsync("#"));
+    Assert.Equal("active", await link.ReadAsync("#"));
   }
 
   [Fact]
@@ -665,13 +665,13 @@ public class ServerTests
   public async Task Rawは_終端を付けずにそのまま返す()
   {
     await using var server = CreateServer();
-    server.Handle((_, frame, _) => Task.FromResult(Reply.Raw(frame.Text == "P" ? "1;2;3#4;5?" : "broken")));
+    server.Handle((_, frame, _) => Task.FromResult(Reply.Raw(frame.Text == "READ" ? "abc#de?" : "broken")));
     await server.StartAsync();
     using var link = await ConnectAsync(server);
 
-    await link.WriteAsync("P\r");
-    Assert.Equal("1;2;3", await link.ReadAsync("#"));
-    Assert.Equal("4;5", await link.ReadAsync("?"));
+    await link.WriteAsync("READ\r");
+    Assert.Equal("abc", await link.ReadAsync("#"));
+    Assert.Equal("de", await link.ReadAsync("?"));
     await link.WriteAsync("Q\r");
     Assert.Equal("brok", await link.ReadAsync("en"));
     await link.AssertSilentAsync();

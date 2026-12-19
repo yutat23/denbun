@@ -20,7 +20,7 @@
 
 ## 設定例
 
-次は `appsettings.json` の例です。切替器のホスト名とポートは実際の機器に合わせます。
+次は架空の映像切替器を使った `appsettings.json` の例です。実機を使うときは、`switcher` のホスト名とポート、`Framing` の文字コードと送受信の終端を機器の仕様に合わせます。
 
 ```json
 {
@@ -29,7 +29,7 @@
       "switcher": {
         "Host": "192.0.2.10",
         "Port": 5000,
-        "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+        "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
         "AutoReconnect": true,
         "MaxReconnectAttempts": 3,
         "ReconnectStrategy": "Fixed",

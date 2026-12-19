@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Denbun.Sample/SwitcherProtocol.cs" Link="SwitcherProtocol.cs" />
     <Compile Include="../Denbun.Sample/Switcher.cs" Link="Switcher.cs" />
     <Compile Include="../Denbun.Sample/SwitcherStub.cs" Link="SwitcherStub.cs" />
   </ItemGroup>

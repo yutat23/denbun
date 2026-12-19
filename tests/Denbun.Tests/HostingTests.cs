@@ -37,7 +37,7 @@ public class HostingTests
     using var host = builder.Build();
     var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("a");
     using var poll = phase == "poll"
-        ? client.Poll(Request.Create("P").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, _) => Task.CompletedTask)
+        ? client.Poll(Request.Create("STATUS").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, _) => Task.CompletedTask)
         : null;
     await host.StartAsync().WaitAsync(Wait.Limit);
     using var link = await device.AcceptAsync();
@@ -59,10 +59,10 @@ public class HostingTests
       {
         if (phase == "response")
         {
-          pending = client.RequestAsync("P");
+          pending = client.RequestAsync("STATUS");
         }
 
-        Assert.Equal("P", await link.ReadAsync());
+        Assert.Equal("STATUS", await link.ReadAsync());
       }
     }
 
@@ -93,7 +93,7 @@ public class HostingTests
     builder.Services.AddDenbun(denbun => denbun
         .AddClient("switcher", Create.Options(device.Port))
         .Poll(
-            Request.Create("P").Parse(r => r.Last.Text),
+            Request.Create("STATUS").Parse(r => r.Last.Text),
             TimeSpan.FromSeconds(30),
             (services, status, _) =>
             {
@@ -104,9 +104,9 @@ public class HostingTests
 
     await host.StartAsync().WaitAsync(Wait.Limit);
     using var link = await device.AcceptAsync();
-    Assert.Equal("P", await link.ReadAsync());
-    await link.WriteAsync("1;2\r");
-    await Wait.UntilAsync(() => host.Services.GetRequiredService<StateStore>().Value == "1;2", "照会の結果");
+    Assert.Equal("STATUS", await link.ReadAsync());
+    await link.WriteAsync("active\r");
+    await Wait.UntilAsync(() => host.Services.GetRequiredService<StateStore>().Value == "active", "照会の結果");
 
     var registry = host.Services.GetRequiredService<IDenbunClientRegistry>();
     Assert.Same(registry.GetRequired("switcher"), registry.Clients.Single());
@@ -129,7 +129,7 @@ public class HostingTests
         .AddClient("switcher", Create.Options(device.Port))
         .Poll(
             "機器状態",
-            Request.Create("P").Parse<string>(r => throw new DeviceException("機器が拒否しました")),
+            Request.Create("STATUS").Parse<string>(r => throw new DeviceException("機器が拒否しました")),
             TimeSpan.FromSeconds(30),
             (_, _, _) => Task.CompletedTask,
             (services, exception, _) =>
@@ -141,7 +141,7 @@ public class HostingTests
 
     await host.StartAsync().WaitAsync(Wait.Limit);
     using var link = await device.AcceptAsync();
-    Assert.Equal("P", await link.ReadAsync());
+    Assert.Equal("STATUS", await link.ReadAsync());
     await link.WriteAsync("!\r");
     await Wait.UntilAsync(() => host.Services.GetRequiredService<StateStore>().Value == nameof(DeviceException), "失敗の処理");
     var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("switcher");
@@ -205,7 +205,7 @@ public class HostingTests
               "switcher": {
                 "Host": "192.0.2.10",
                 "Port": 10159,
-                "Framing": { "Encoding": "ASCII", "Send": "\r", "Receive": ["#", "?", "!"] },
+                "Framing": { "Encoding": "ASCII", "Send": "\n", "Receive": [":OK\n", ":CMD\n", ":ARGS\n"] },
                 "ResponseTimeout": "00:00:03",
                 "InitializationTimeout": "00:00:20",
                 "TcpKeepAlive": false,
@@ -313,7 +313,7 @@ public class HostingTests
     client.Start();
     using var link = await device.AcceptAsync();
 
-    var request = client.RequestAsync("P");
+    var request = client.RequestAsync("STATUS");
     await link.ReadAsync();
     await link.WriteAsync("ALARM 1\rp\r");
 

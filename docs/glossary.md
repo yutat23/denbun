@@ -6,12 +6,12 @@
 
 ## Device class and client
 
-Here is how the parts work together to route input 7 to output 1 on a video switcher.
+Here is how the parts work together to route input 7 to output 1 on a fictional video switcher.
 
 | Part | What it does in this example |
 |---|---|
 | Application | Passes the user's choices to `await switcher.SwitchAsync(1, 7)` |
-| Device class (`Switcher`) | Builds `X1=7`, recognizes `#` alone as success and either `?` or `!` as rejection |
+| Device class (`Switcher`) | Builds `PATCH 7 TO 1`, recognizes `:OK\n` alone as success and either `:CMD\n` or `:ARGS\n` as rejection |
 | Client (`DenbunClient`) | Manages the TCP connection, sends and receives messages according to your settings, and waits for a reply |
 
 A device class is a C# class you write for a device model. You can instantiate it directly without a denbun base class or registration with denbun. Registering it with your application's dependency injection container is optional. You can also [query a device directly](../README.md#connecting-and-querying). When several screens or applications need the same operations, [putting them in a device class](../README.md#putting-a-device-in-a-class) lets you maintain the message format in one place.
@@ -20,19 +20,19 @@ A device class is a C# class you write for a device model. You can instantiate i
 
 A **message** is one unit of data as defined by the device protocol. TCP can deliver part of a message or several messages in a single read. `Framing` specifies how to split the byte stream into messages.
 
-- A **terminator** marks the end of a message. In `P\r`, the `\r` is CR (carriage return, one byte with the value `0x0D`).
-- A **frame** (`Frame`) is one received message. Splitting `1;2;3;4#` at `#` gives you the body bytes in `Payload`, the string `1;2;3;4` in `Text` and `#` in `Terminator`.
+- A **terminator** marks the end of a message. In `ROUTES\n`, the `\n` is LF (line feed, one byte with the value `0x0A`).
+- A **frame** (`Frame`) is one received message. Splitting `1,2,3,4:OK\n` at `:OK\n` gives you the body bytes in `Payload`, the string `1,2,3,4` in `Text` and `:OK\n` in `Terminator`.
 - For [length-prefixed messages](../README.md#length-prefixed-and-binary-messages), use `Framing.Custom` to determine the total length. In this case `Payload` includes the entire message, including any header and checksum, and `Terminator` is an empty string.
 
 ## Requests and responses
 
 A **request** asks the peer to perform an operation or provide information. A **query** asks for the current state. The reply is the **response**.
 
-1. Define `GetRouting` as a `Request<int[]>`. It specifies the query `P` and how to convert the response to an array of input numbers. You can reuse this definition.
+1. Define `GetRouting` as a `Request<int[]>`. It specifies the query `ROUTES` and how to convert the response to an array of input numbers. You can reuse this definition.
 2. Call `await client.RequestAsync(GetRouting)` to send the query. Each call asks the device for its current state.
 3. Before the call returns the `int[]`, the function you supplied to `Parse` receives a `Response`. Its `Frames` collection contains this request's response messages in arrival order. `response.Last` is the last `Frame` in that collection.
 
-By default, one response message completes the request. For a multi-message response, use [`Until`](../README.md#receiving-multiple-response-messages) to specify when it is complete. Passing a string directly, as in `RequestAsync("P")`, gives you a single `Frame`.
+By default, one response message completes the request. For a multi-message response, use [`Until`](../README.md#receiving-multiple-response-messages) to specify when it is complete. Passing a string directly, as in `RequestAsync("ROUTES")`, gives you a single `Frame`.
 
 ## Classifying incoming messages
 

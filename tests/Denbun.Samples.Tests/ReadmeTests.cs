@@ -109,6 +109,10 @@ public sealed class ReadmeTests
     }
   }
 
+  [Fact]
+  public void 配布パッケージの照会例は英語版READMEとコメントも一致する()
+      => Assert.Equal(First("README.md"), First("src/Denbun/README.md"));
+
   [Theory]
   [InlineData("README.ja.md")]
   [InlineData("README.md")]
@@ -120,8 +124,8 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program)));
 
-    Assert.Equal(["1;2;3;4", "#"], Lines(output));
-    Assert.Equal(["P"], stub.Received);
+    Assert.Equal(["1,2,3,4", @":OK\n"], Lines(output));
+    Assert.Equal(["ROUTES"], stub.Received);
   }
 
   [Theory]
@@ -134,7 +138,7 @@ public sealed class ReadmeTests
       await using var server = new DenbunServer(new ServerOptions
       {
         Address = IPAddress.Loopback,
-        Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+        Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
       });
       _ = new Sample.SwitcherEmulator(server, Path.Combine(folder.FullName, "device.json"));
       await server.StartAsync();
@@ -150,7 +154,7 @@ public sealed class ReadmeTests
           }
           """;
       var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
-      Assert.Equal(["1;2;3;4", "#", "7,2,3,4", "rejected"], Lines(output));
+      Assert.Equal(["1,2,3,4", @":OK\n", "7,2,3,4", "rejected"], Lines(output));
     }
     finally
     {
@@ -167,8 +171,8 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
-    Assert.Equal(["1;2;3;4", "#", "7,2,3,4"], Lines(output));
-    Assert.Equal(["P", "X1=7", "P"], stub.Received);
+    Assert.Equal(["1,2,3,4", @":OK\n", "7,2,3,4"], Lines(output));
+    Assert.Equal(["ROUTES", "PATCH 7 TO 1", "ROUTES"], stub.Received);
     Assert.Equal(7, stub.Routing[0]);
   }
 
@@ -200,8 +204,8 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
-    Assert.Equal(["1;2;3;4", "#", "NotConnected / NotSent"], Lines(output));
-    Assert.Equal(["P", "X1=3"], stub.Received);
+    Assert.Equal(["1,2,3,4", @":OK\n", "NotConnected / NotSent"], Lines(output));
+    Assert.Equal(["ROUTES", "PATCH 3 TO 1"], stub.Received);
 
     // README と付属サンプルのどちらの Switcher にも、この接続条件の例を適用できる。
     var sample = File.ReadAllText(Path.Combine(Root, "samples", "Denbun.Sample", "Switcher.cs"));
@@ -231,7 +235,7 @@ public sealed class ReadmeTests
         {
             Host = "127.0.0.1",
             Port = {{stub.Port}},
-            Framing = Framing.Delimited(Encoding.ASCII, send: "\r", receive: ["#", "?", "!"]),
+            Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
             QueueTimeout = TimeSpan.FromSeconds(1),
             ResponseTimeout = TimeSpan.FromSeconds(1),
         });
@@ -253,7 +257,7 @@ public sealed class ReadmeTests
     }
 
     // どの失敗でも、送り直さない
-    Assert.Equal(mode == Mode.Stopped ? Array.Empty<string>() : ["X1=7"], stub.Received);
+    Assert.Equal(mode == Mode.Stopped ? Array.Empty<string>() : ["PATCH 7 TO 1"], stub.Received);
   }
 
   [Theory]
@@ -267,7 +271,7 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
-    Assert.Equal(["1;2;3;4", "#", "updated: 1,2,3,4"], Lines(output));
+    Assert.Equal(["1,2,3,4", @":OK\n", "updated: 1,2,3,4"], Lines(output));
   }
 
   [Theory]
@@ -281,7 +285,7 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
-    Assert.Equal(["", "!", "failed: DeviceException"], Lines(output));
+    Assert.Equal(["", @":ARGS\n", "failed: DeviceException"], Lines(output));
   }
 
   [Theory]
@@ -295,7 +299,7 @@ public sealed class ReadmeTests
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
 
-    Assert.Equal(["1;2;3;4", "#", "Routing 00:00:30 0", "10", "updated: 1,2,3,4"], Lines(output));
+    Assert.Equal(["1,2,3,4", @":OK\n", "Routing 00:00:30 0", "10", "updated: 1,2,3,4"], Lines(output));
   }
 
   [Theory]
@@ -318,8 +322,8 @@ public sealed class ReadmeTests
 
       var output = await RunAsync(Compile(("Program.cs", program)));
 
-      Assert.Equal(["1;2;3;4"], Lines(output));
-      Assert.Equal(["P"], stub.Received);
+      Assert.Equal(["1,2,3,4"], Lines(output));
+      Assert.Equal(["ROUTES"], stub.Received);
     }
     finally
     {
@@ -353,7 +357,7 @@ public sealed class ReadmeTests
 
       await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))), "--contentRoot", folder.FullName);
 
-      Assert.Equal(["X1=7"], stub.Received);
+      Assert.Equal(["PATCH 7 TO 1"], stub.Received);
     }
     finally
     {
@@ -403,7 +407,7 @@ public sealed class ReadmeTests
   }
 
   private static string First(string readme)
-    => Find(readme, "csharp", c => c.Contains("Frame frame = await client.RequestAsync(\"P\");"));
+    => Find(readme, "csharp", c => c.Contains("Frame frame = await client.RequestAsync(\"ROUTES\");"));
 
   private static string Switcher(string readme)
     => Find(readme, "csharp", c => c.StartsWith("// Switcher.cs\n", StringComparison.Ordinal));
@@ -528,7 +532,7 @@ public sealed class ReadmeTests
     throw new InvalidOperationException("リポジトリの場所が分かりません。");
   }
 
-  /// <summary>README の架空の切替器。P で状態を返し、X{出力}={入力} で切り替えて # だけを返す。</summary>
+  /// <summary>README の架空の切替器。ROUTES で状態を返し、PATCH {入力} TO {出力} で切り替えて :OK\n を返す。</summary>
   private sealed class Stub : IAsyncDisposable
   {
     private readonly DenbunServer _server;
@@ -541,7 +545,7 @@ public sealed class ReadmeTests
       _server = new DenbunServer(new ServerOptions
       {
         Address = IPAddress.Loopback,
-        Framing = Framing.Delimited(Encoding.ASCII, send: "#", receive: ["\r"]),
+        Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
       });
       _server.Handle((_, frame, _) => Task.FromResult(Respond(frame.Text)));
     }
@@ -573,32 +577,31 @@ public sealed class ReadmeTests
       _received.Enqueue(command);
       if (_mode == Mode.Reject)
       {
-        return Reply.Text("", "!");
+        return Reply.Text("", ":ARGS\n");
       }
 
-      if (command == "P")
+      if (command == "ROUTES")
       {
         lock (Routing)
         {
-          return Reply.Text(string.Join(';', Routing));
+          return Reply.Text(string.Join(',', Routing));
         }
       }
 
-      var match = Regex.Match(command, "^X(\\d+)=(\\d+)$");
-      if (!match.Success)
+      if (Sample.SwitcherProtocol.ParsePatch(command) is not { } patch)
       {
-        return Reply.Text("", "?");
+        return Sample.SwitcherProtocol.Reject(command);
       }
 
       lock (Routing)
       {
-        Routing[int.Parse(match.Groups[1].Value) - 1] = int.Parse(match.Groups[2].Value);
+        Routing[patch.Output - 1] = patch.Input;
       }
 
       return _mode switch
       {
         Mode.Silent => Reply.None,
-        Mode.QueryReply => Reply.Text(string.Join(';', Routing)),
+        Mode.QueryReply => Reply.Text(string.Join(',', Routing)),
         _ => Reply.Text(""),
       };
     }

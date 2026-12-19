@@ -69,20 +69,20 @@ public class ParseTests
   {
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port);
-    var request = Request.Create("P").Until(f => f.Terminator == "\r").Parse(r => r.Last.Text.Split(';').Select(int.Parse).ToArray());
+    var request = Request.Create("GET").Until(f => f.Terminator == "\r").Parse(r => r.Last.Text.Split(',').Select(int.Parse).ToArray());
 
     for (var i = 0; i < 50; i++)
     {
       using var link = await device.AcceptAsync();
-      var wrong = client.RequestAsync(request.PrecededBy("X1=9"));
-      var next = client.RequestAsync("X1=5");
-      Assert.Equal("X1=9", await link.ReadAsync());
-      Assert.Equal("P", await link.ReadAsync());
+      var wrong = client.RequestAsync(request.PrecededBy("SET 9"));
+      var next = client.RequestAsync("SET 5");
+      Assert.Equal("SET 9", await link.ReadAsync());
+      Assert.Equal("GET", await link.ReadAsync());
       await link.WriteAsync("\r");
       await Create.FailureAsync(wrong);
       try
       {
-        await link.WriteAsync("9;2;3\r");
+        await link.WriteAsync("9,2,3\r");
       }
       catch (IOException)
       {
@@ -90,7 +90,7 @@ public class ParseTests
       }
 
       using var fresh = await device.AcceptAsync();
-      Assert.Equal("X1=5", await fresh.ReadAsync());
+      Assert.Equal("SET 5", await fresh.ReadAsync());
       await fresh.WriteAsync("ok\r");
       Assert.Equal("ok", (await next).Text);
     }

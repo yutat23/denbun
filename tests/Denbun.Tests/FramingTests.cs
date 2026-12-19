@@ -28,13 +28,13 @@ public class FramingTests
   [Fact]
   public void 終端は本文から分離され_空白は残る()
   {
-    var framing = Framing.Delimited(Encoding.ASCII, "\r", ["#", "?", "!"]);
+    var framing = Framing.Delimited(Encoding.ASCII, "\n", [":OK\n", ":CMD\n", ":ARGS\n"]);
 
-    var frames = Decode(framing, " 1;2 #?");
+    var frames = Decode(framing, " 1,2 :OK\n:CMD\n");
 
-    Assert.Equal((" 1;2 ", "#"), (frames[0].Text, frames[0].Terminator));
-    Assert.Equal(("", "?"), (frames[1].Text, frames[1].Terminator));
-    Assert.Equal(" 1;2 "u8.ToArray(), frames[0].Payload.ToArray());
+    Assert.Equal((" 1,2 ", ":OK\n"), (frames[0].Text, frames[0].Terminator));
+    Assert.Equal(("", ":CMD\n"), (frames[1].Text, frames[1].Terminator));
+    Assert.Equal(" 1,2 "u8.ToArray(), frames[0].Payload.ToArray());
   }
 
   [Fact]

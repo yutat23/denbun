@@ -19,7 +19,7 @@ internal sealed class SwitcherEmulator
     }
 
     Device = new DeviceEmulator(server, (_, frame, _) => Task.FromResult(Respond(frame.Text)),
-        invalidReply: Reply.Raw("XXX;YYY;"), isOperation: frame => IsSwitch(frame.Text));
+        invalidReply: Reply.Raw("INCOMPLETE"), isOperation: frame => SwitcherProtocol.ParsePatch(frame.Text) is not null);
     ShowRouting();
   }
 
@@ -29,25 +29,23 @@ internal sealed class SwitcherEmulator
   public static string DefaultStateFileName(int port)
       => port == 0 ? $"routing-{Guid.NewGuid():N}.json" : $"routing-{port}.json";
 
-  private static bool IsSwitch(string text) => text is ['X', >= '1' and <= '4', '=', >= '1' and <= '8'];
-
   private Reply Respond(string command)
   {
     lock (_gate)
     {
-      if (command == "P")
+      if (command == "ROUTES")
       {
-        return Reply.Text(string.Join(";", _routing)).WithOutcome(RequestOutcome.Succeeded);
+        return Reply.Text(string.Join(',', _routing)).WithOutcome(RequestOutcome.Succeeded);
       }
 
-      if (!IsSwitch(command))
+      if (SwitcherProtocol.ParsePatch(command) is not { } patch)
       {
-        return Reply.Text("", command.StartsWith('X') ? "!" : "?").WithOutcome(RequestOutcome.Rejected);
+        return SwitcherProtocol.Reject(command);
       }
 
       // 保存に失敗したときは表示も現在値も変えない。返信を落としたときは実行結果が残る。
       int[] next = [.. _routing];
-      next[command[1] - '1'] = command[3] - '0';
+      next[patch.Output - 1] = patch.Input;
       _file.Save(next);
       _routing = next;
       ShowRouting();

@@ -33,17 +33,19 @@ public sealed class SwitcherTests
   }
 
   [Theory]
-  [InlineData("1;2;3")]
-  [InlineData("1;2;3;4;5")]
-  [InlineData("1;x;3;4")]
-  [InlineData("1;;3;4")]
-  [InlineData("0;2;3;4")]
-  [InlineData("-1;2;3;4")]
-  [InlineData(" 1;2;3;4")]
-  [InlineData("+1;2;3;4")]
-  [InlineData("99999999999;2;3;4")]
+  [InlineData("1,2,3")]
+  [InlineData("1,2,3,4,5")]
+  [InlineData("1,x,3,4")]
+  [InlineData("1,,3,4")]
+  [InlineData("0,2,3,4")]
+  [InlineData("9,2,3,4")]
+  [InlineData("01,2,3,4")]
+  [InlineData("-1,2,3,4")]
+  [InlineData(" 1,2,3,4")]
+  [InlineData("+1,2,3,4")]
+  [InlineData("99999999999,2,3,4")]
   [InlineData("")]
-  public async Task 状態の応答は_出力4個分の1以上の整数に限る(string body)
+  public async Task 状態の応答は_出力4個分の入力番号1から8に限る(string body)
   {
     using var device = new FakeDevice();
     using var client = Started(device.Port);
@@ -51,8 +53,8 @@ public sealed class SwitcherTests
 
     var routing = switcher.GetRoutingAsync();
     using var link = await device.AcceptAsync();
-    Assert.Equal("P", await link.ReadAsync());
-    await link.WriteAsync(body + "#");
+    Assert.Equal("ROUTES", await link.ReadAsync("\n"));
+    await link.WriteAsync(body + ":OK\n");
 
     var ex = await Create.FailureAsync(routing);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
@@ -68,8 +70,8 @@ public sealed class SwitcherTests
 
     var task = switcher.SwitchAsync(output: 1, input: 2);
     using var link = await device.AcceptAsync();
-    Assert.Equal("X1=2", await link.ReadAsync());
-    await link.WriteAsync("2;2;3;4#");
+    Assert.Equal("PATCH 2 TO 1", await link.ReadAsync("\n"));
+    await link.WriteAsync("2,2,3,4:OK\n");
 
     var ex = await Create.FailureAsync(task);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
@@ -83,13 +85,13 @@ public sealed class SwitcherTests
           ["Denbun:Servers:switcher-stub:Address"] = "127.0.0.1",
           ["Denbun:Servers:switcher-stub:Port"] = "0",
           ["Denbun:Servers:switcher-stub:Framing:Encoding"] = "ASCII",
-          ["Denbun:Servers:switcher-stub:Framing:Send"] = "#",
-          ["Denbun:Servers:switcher-stub:Framing:Receive:0"] = "\r",
+          ["Denbun:Servers:switcher-stub:Framing:Send"] = ":OK\n",
+          ["Denbun:Servers:switcher-stub:Framing:Receive:0"] = "\n",
         })
         .Build();
     return new SwitcherStub(configuration, NullLogger<DenbunServer>.Instance);
   }
 
   private static DenbunClient Started(int port)
-      => Create.Started(port, options => options.Framing = Framing.Delimited(Encoding.ASCII, "\r", ["#", "?", "!"]));
+      => Create.Started(port, options => options.Framing = Framing.Delimited(Encoding.ASCII, "\n", [":OK\n", ":CMD\n", ":ARGS\n"]));
 }
