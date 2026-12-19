@@ -251,7 +251,7 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 
 `Poll` はクライアントを開始する前でも後でも呼べます。戻り値を `Dispose` すると照会をやめます。呼んだ時点でつながっていれば、すぐに 1 回照会します。切れている間は照会せず、つながるたびに間隔を待たずに照会します。間隔は、前回の処理が終わってから数えます。起動時の操作(電源を入れるなど)を最初の照会より先に済ませたい場合は、その操作を終えてから `Poll` を呼びます。
 
-4 つ目の引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさないでください。画面の更新やデータベースの処理の失敗は、結果の処理の中で扱います。`onError` を省略すると、失敗は警告ログに残ります。
+省略可能な引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさないでください。画面の更新やデータベースの処理の失敗は、結果の処理の中で扱います。`onError` を省略すると、失敗は警告ログに残ります。
 
 ```csharp
 client.Poll(GetRouting, TimeSpan.FromSeconds(30),
@@ -260,6 +260,28 @@ client.Poll(GetRouting, TimeSpan.FromSeconds(30),
 ```
 
 DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。DI で指定した `Poll` はクライアントの開始前に登録されるため、接続した直後に照会します。起動時の操作を先に済ませたい場合は、DI の登録時には `Poll` を呼ばず、ホストを起動して操作を終えてから、`IDenbunClientRegistry` で取り出したクライアントの `Poll` を呼びます。どちらの方法で登録しても、つなぎ直した後も照会を続けます。
+
+#### 定期照会の一覧と個別操作
+
+同じクライアントに複数の照会を登録できます。`GetPolls()` は呼んだ時点の状態を登録順に返します。次の例では「Routing」という名前を 1 件だけ登録しています。
+
+```csharp
+using var registration = client.Poll("Routing", GetRouting, TimeSpan.FromSeconds(30), UpdateScreenAsync);
+
+var poll = client.GetPolls().Single(p => p.Name == "Routing");
+Console.WriteLine($"{poll.Name} {poll.Interval} {poll.ConsecutiveFailures}");
+
+client.PausePoll(poll.Id);
+client.ChangePollInterval(poll.Id, TimeSpan.FromSeconds(10));
+client.ResumePoll(poll.Id);
+```
+
+- 表示名は DI の `Poll` でも先頭に指定できます。省略すると `Poll #1` のように表示します。名前が同じでも、登録番号 `Id` はクライアント内で重複しません。登録を解除すると一覧から消え、その番号への操作は `false` を返します。
+- 一時停止しても、順番待ちや実行中の照会は最後まで処理します。再開すると接続中ならすぐ照会します。待機中に間隔を変えると、前回の処理完了から新しい間隔を数えます。
+- `SuccessCount` と `LastSuccessAt` は結果の処理まで成功すると更新します。失敗すると `FailureCount` と `ConsecutiveFailures` が増え、次に成功すると連続失敗だけが 0 に戻ります。再接続や一時停止で統計は消えません。
+- `LastFailureAt` と `LastFailure` は直近の失敗の時刻と種類です。`Request` は通信や応答の解釈の失敗、`Rejected` は機器の拒否、`ResultHandler` は結果の処理で起きた例外です。通信エラーの理由は `LastFailureReason` に残ります。
+
+#### 機器からの定期送信を監視する
 
 こちらから照会せず、機器が一定の間隔で送ってくる電文(生存確認の要求など)で動作を確かめる場合は、`ReceiveIdleTimeout` を設定します。何も受信しないままこの時間が過ぎると、接続を作り直します。
 
@@ -685,6 +707,8 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 `AddDenbun` で登録したクライアントと、DI に登録した `DenbunServer` が自動で並びます。要求と応答は 1 行にまとまり、かかった時間、失敗の理由、機器に届いた可能性があるかが分かります。
 既定では、同じコンピューターからしか開けず、画面からの送信もできません。ASP.NET Core のアプリに組み込む方法と設定は、[Denbun.WebUI の README](./src/Denbun.WebUI/README.md) にあります。
+
+[監視画面のサンプル](./samples/Denbun.Sample.WebUI)で「映像切替器」を選ぶと、[定期照会の一覧](./docs/images/webui-polls.png)で映像切替状態と機器温度の最終成功時刻や連続失敗回数を確認できます。表示名は `RecordMessages = false` でも見えるため、機密情報を含めないでください。
 
 [操作端末のサンプル](#操作端末と制御サーバー)で「制御サーバー」を選ぶと、各端末の状態、接続先のアドレス、接続・切断時刻、最終通信時刻、送受信件数を確認できます。端末の行を押すと、その端末の履歴に絞り込めます。
 

@@ -154,6 +154,20 @@ public sealed class ReadmeTests
 
   [Theory]
   [MemberData(nameof(Readmes))]
+  public async Task 定期照会の一覧から選んだ照会の間隔を変更できる(string readme)
+  {
+    await using var stub = await Stub.StartAsync();
+    var program = Connect(First(readme), stub) + "\n"
+        + Find(readme, "csharp", c => c.StartsWith("using var registration = client.Poll(", StringComparison.Ordinal))
+        + "\nConsole.WriteLine(client.GetPolls().Single().Interval.TotalSeconds);" + WaitForPoll;
+
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
+
+    Assert.Equal(["1;2;3", "#", "Routing 00:00:30 0", "10", "updated: 1,2,3"], Lines(output));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
   public async Task DIを使わない設定ファイルの例は_設定ファイルの接続先に照会する(string readme)
   {
     await using var stub = await Stub.StartAsync();

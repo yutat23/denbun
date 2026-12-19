@@ -253,7 +253,7 @@ Queries right after connecting and then at the given interval. Ordinary requests
 
 `Poll` can be called before or after the client starts. Dispose the returned object to stop polling. If the client is connected when `Poll` is called, the first query is sent right away. While disconnected it does not query; after each reconnection it queries without waiting for the interval. The interval is counted from the end of the previous run. To finish a startup operation (such as turning the power on) before the first query, call `Poll` after that operation has finished.
 
-The optional fourth argument `onError` receives not only polling failures but also exceptions thrown by the result handler (`UpdateScreenAsync` above). Do not treat a call as a device fault; handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
+The optional `onError` handler receives polling failures and exceptions thrown by the result handler (`UpdateScreenAsync` above). A callback error can occur even when the device replied successfully. Handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
 
 ```csharp
 client.Poll(GetRouting, TimeSpan.FromSeconds(30),
@@ -262,6 +262,28 @@ client.Poll(GetRouting, TimeSpan.FromSeconds(30),
 ```
 
 When registering with dependency injection, each handler takes an `IServiceProvider` as its first argument (`(services, exception, token) => ...`). A `Poll` registered with dependency injection is set up before the client starts, so it queries right after connecting. To finish a startup operation first, do not call `Poll` at registration; start the host, finish the operation, then call `Poll` on the client taken from `IDenbunClientRegistry`. Either way, polling continues after reconnecting.
+
+#### Inspecting and managing polls
+
+You can register multiple polls on one client. `GetPolls()` returns a snapshot in registration order. This example assumes a single poll named Routing.
+
+```csharp
+using var registration = client.Poll("Routing", GetRouting, TimeSpan.FromSeconds(30), UpdateScreenAsync);
+
+var poll = client.GetPolls().Single(p => p.Name == "Routing");
+Console.WriteLine($"{poll.Name} {poll.Interval} {poll.ConsecutiveFailures}");
+
+client.PausePoll(poll.Id);
+client.ChangePollInterval(poll.Id, TimeSpan.FromSeconds(10));
+client.ResumePoll(poll.Id);
+```
+
+- The DI overload also accepts a display name as the first argument. Unnamed polls appear as `Poll #1`, for example. Names may repeat. Each `Id` is unique within the client. Disposing the registration removes it from the list. Operations on that ID then return `false`.
+- Pausing allows a queued or active query to finish. Resuming queries immediately if connected. Changing the interval while waiting counts the new interval from completion of the previous run.
+- `SuccessCount` and `LastSuccessAt` update after the result handler succeeds. A failure increments `FailureCount` and `ConsecutiveFailures`. The next success resets only the consecutive count. Statistics survive pauses and reconnects.
+- `LastFailureAt` and `LastFailure` identify the most recent failure. `Request` covers communication and parsing errors, `Rejected` indicates a device rejection, and `ResultHandler` indicates an exception in the result handler. For communication errors, see `LastFailureReason`.
+
+#### Monitoring periodic messages from a device
 
 Some devices are never queried and instead show they are alive by sending something at regular intervals, such as a keep-alive request. For these, set `ReceiveIdleTimeout`. If nothing is received for that long, the connection is replaced.
 
@@ -687,6 +709,8 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI README](./src/Denbun.WebUI/README.md) (Japanese) for hosting it inside an ASP.NET Core application and for the options.
+
+Select `映像切替器` in the [Web UI sample](./samples/Denbun.Sample.WebUI) to see [the last success and consecutive failures](./docs/images/webui-polls.png) for routing and temperature queries. Poll names are visible even with `RecordMessages = false`, so keep secrets out of names.
 
 In the [terminal sample](#operator-terminals-and-control-server), select `制御サーバー` to see each terminal’s status, address, connection or disconnection time, last activity and message counts. Select a terminal to filter the history.
 
