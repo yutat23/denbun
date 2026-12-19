@@ -72,7 +72,7 @@ public class RepeatedNotificationFaultTests
       await ReceivedAsync();
     }
 
-    var steps = new Steps(session, failPending, state, sent);
+    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}", () => $"送った通知: {string.Join(", ", sent)}\n処理した通知: {string.Join(", ", session.Notifications)}\n状態の更新: {state}");
     var polled = session.Next();
     using var poll = session.PollGet(polled, Every, _ => true, r => r.WithQueueTimeout(Timeout));
 
@@ -220,7 +220,7 @@ public class RepeatedNotificationFaultTests
       poll.Dispose();
     });
 
-    await steps.RunAsync("全体の確認", async () =>
+    await steps.RunAsync(FaultSteps.Overall, async () =>
     {
       // 送った通知が、送った順に 1 回ずつ処理された。捨てた通知はない
       Assert.Equal(sent, session.Notifications);
@@ -320,28 +320,6 @@ public class RepeatedNotificationFaultTests
       lock (_gate)
       {
         return string.Join(", ", _log.Select(e => $"{e.Source}={e.Value}(受信順 {e.Sequence}{(e.Taken ? "" : "、採らない")})"));
-      }
-    }
-  }
-
-  /// <summary>場面ごとに実行し、失敗したら、その場面の間の記録と、試験側の状態の更新の経過を例外の文に入れる。</summary>
-  private sealed class Steps(FaultSession session, bool failPending, ObservedState state, List<string> sent)
-  {
-    public async Task RunAsync(string name, Func<Task> step)
-    {
-      var events = session.Device.Events.Count;
-      var traces = session.Traces.Count;
-      try
-      {
-        await step();
-      }
-      catch (Exception ex)
-      {
-        var from = name == "全体の確認" ? (0, 0) : (events, traces);
-        throw new Xunit.Sdk.XunitException(
-            $"{name}で失敗しました。FailPendingOnDisconnect={failPending}\n"
-            + $"送った通知: {string.Join(", ", sent)}\n処理した通知: {string.Join(", ", session.Notifications)}\n状態の更新: {state}\n"
-            + $"{ex}\n{session.DescribeSince(from.Item1, from.Item2)}");
       }
     }
   }

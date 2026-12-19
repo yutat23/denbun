@@ -23,7 +23,7 @@ public class RepeatedPollingFaultTests
       options.ResponseTimeout = Timeout;
       options.FailPendingOnDisconnect = failPending;
     });
-    var steps = new Steps(session, failPending);
+    var steps = new FaultSteps(session, $"FailPendingOnDisconnect={failPending}");
     var polled = session.Next();
     Operation? stale = null;
     Connection? staleTarget = null;
@@ -157,7 +157,7 @@ public class RepeatedPollingFaultTests
       poll.Dispose();
     });
 
-    await steps.RunAsync("全体の確認", async () =>
+    await steps.RunAsync(FaultSteps.Overall, async () =>
     {
       // 実行の記録、受信した応答、結果の処理に渡った値を先に照合する。その後で、場面ごとに届いた結果を予定と比べる
       session.AssertExecutedInOrder();
@@ -207,25 +207,5 @@ public class RepeatedPollingFaultTests
         .Select(g => g.Key)
         .ToList();
     Assert.True(resent.Count == 0, $"2 回以上受信した電文番号: {string.Join(", ", resent)}");
-  }
-
-  /// <summary>場面ごとに実行し、失敗したら、その場面の間の模擬機器の出来事とトレースを例外の文に入れる。</summary>
-  private sealed class Steps(FaultSession session, bool failPending)
-  {
-    public async Task RunAsync(string name, Func<Task> step)
-    {
-      var events = session.Device.Events.Count;
-      var traces = session.Traces.Count;
-      try
-      {
-        await step();
-      }
-      catch (Exception ex)
-      {
-        var from = name == "全体の確認" ? (0, 0) : (events, traces);
-        throw new Xunit.Sdk.XunitException(
-            $"{name}で失敗しました。FailPendingOnDisconnect={failPending}\n照会の結果: {string.Join(", ", session.PollEvents.Select(e => e.Error is null ? e.Value?.ToString(CultureInfo.InvariantCulture) : e.Error.GetType().Name))}\n{ex}\n{session.DescribeSince(from.Item1, from.Item2)}");
-      }
-    }
   }
 }
