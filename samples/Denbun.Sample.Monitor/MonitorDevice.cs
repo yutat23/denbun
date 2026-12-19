@@ -8,7 +8,7 @@ namespace Sample;
 /// POWER=1 / POWER=0   電源を入れる / 切る。受け付けると POWER:OK、拒否すると POWER:NG
 /// POWER?              電源の状態。POWER=1 か POWER=0、照会できないときは POWER:NG
 /// </code>
-/// POWER:OK は、電源を切り替え終えたことを表す。そのため、応答を受信した時点の状態として覚えてよい。
+/// POWER:OK は電源操作の完了を示すため、応答を受信した時点の状態として記録できる。
 /// </summary>
 /// <param name="client">このモニターとの接続。</param>
 /// <param name="id">機器ID。応答がこの機器のものかを確かめるのにも使う。</param>
