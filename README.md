@@ -538,6 +538,8 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 3. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
 4. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
 
+After step 2, click the `操作 #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `この操作を保存` to export just this request and its related traffic.
+
 Select `switcher` to see the `映像切替状態` poll. It runs on connection and one second after each run finishes. A terminal's `?GET` triggers a separate query. The controller checks the response sequence and connection count to discard stale readings. Polling pauses while disconnected, so the controller listens to `StateChanged` for disconnects.
 
 All addresses are 127.0.0.1. To customize ports, use the argument order shown in `device 15202`, `controller 15201 15202`, `A 15201` and `B 15201`.
@@ -721,6 +723,10 @@ In the [terminal sample](#operator-terminals-and-control-server), select `制御
 Here, B disconnected from session #2 and reconnected as #3. Use `すべての接続` to follow both sessions, or select just #2 to save the traffic before the disconnect. Without terminal registration or with `RecordMessages = false`, the page lists each session separately.
 
 To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete. Handlers may be called from several threads at once. Operation results do not necessarily arrive in the order the operations were accepted (when the connection drops, failures of operations waiting to be sent can arrive before the failure of the operation being sent). Match the events of one operation by `OperationId`.
+
+Use `CorrelationId` to group several operations by the incoming server request. The request, communications started in its `Handle` callback in the same process, and the reply share this ID. With `Classify`, tracing starts for `FrameKind.Request` only. Without it, tracing starts for every message passed to `Handle`. The ID stays off the wire. Independent polls do not inherit it.
+
+`TraceKind.RequestFinished` reports elapsed time from receipt through completion. If the server can reply but the device outcome is uncertain, use `Reply.Text("UNKNOWN").WithOutcome(RequestOutcome.Unknown)`. Without an explicit outcome, the page labels a completed reply as `返信済み` (replied).
 
 With `SendInterval` set and `PrecededBy` in use, a single operation emits a `TraceKind.Sending` trace for each write, all with the same `OperationId`. The operation's result trace includes the number of messages it planned to send (`PlannedMessages`) and the number of messages written (`WrittenMessages`). If the connection drops partway through, this shows how many writes completed. It does not show whether the device received them; use `Delivery` to decide whether to resend.
 
