@@ -25,7 +25,7 @@ public sealed partial class Session
       if (!await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
       {
         task.Forget();
-        _logger.LogDebug("{Name}: セッション {Id} の登録を期限切れまたは停止で終了しました", _options.Name, Id);
+        _logger.LogDebug("{Name}: Registration of session {Id} timed out or was stopped", _options.Name, Id);
         return false;
       }
 
@@ -35,7 +35,7 @@ public sealed partial class Session
     catch (Exception ex)
     {
       // 登録電文やアプリの例外には認証情報が含まれることがある。
-      _logger.LogWarning("{Name}: セッション {Id} の登録に失敗しました ({Type})", _options.Name, Id, ex.GetType().Name);
+      _logger.LogWarning("{Name}: Registration of session {Id} failed ({Type})", _options.Name, Id, ex.GetType().Name);
       return false;
     }
   }
@@ -88,7 +88,7 @@ public sealed partial class Session
     }
     catch (AggregateException ex)
     {
-      _logger.LogError("{Name}: 端末登録のキャンセル処理が例外を投げました ({Types})",
+      _logger.LogError("{Name}: Terminal registration cancellation callbacks threw ({Types})",
           _options.Name, string.Join(", ", ex.InnerExceptions.Select(e => e.GetType().Name)));
     }
   }

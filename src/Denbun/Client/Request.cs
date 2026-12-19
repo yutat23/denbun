@@ -20,7 +20,7 @@ internal sealed class OutgoingMessage
   public static OutgoingMessage FromData(byte[] data) => new(null, CopyNonEmpty(data, nameof(data)));
 
   public static byte[] CopyNonEmpty(byte[] data, string parameterName)
-      => data.Length > 0 ? (byte[])data.Clone() : throw new ArgumentException("空のバイト列は送れません。", parameterName);
+      => data.Length > 0 ? (byte[])data.Clone() : throw new ArgumentException("Cannot send an empty byte array.", parameterName);
 }
 
 /// <summary>
@@ -97,7 +97,7 @@ public sealed class Request
   {
     if (messages is null || messages.Length == 0 || messages.Any(static m => m is null))
     {
-      throw new ArgumentException("電文を 1 つ以上指定してください。", parameterName);
+      throw new ArgumentException("Specify at least one message.", parameterName);
     }
 
     return new Request(this) { Messages = Array.AsReadOnly([.. messages.Select(create), .. Messages]) };
@@ -142,7 +142,7 @@ public sealed class Request
     // 完了を待たずに成功とみなすため、中で失敗しても気づけない
     if (TaskHelper.IsTask(typeof(T)))
     {
-      throw new ArgumentException("非同期の処理は渡せません。応答の変換だけをして、残りは結果を受け取ってから進めてください。", nameof(parse));
+      throw new ArgumentException("The parser must be synchronous. Convert the response here and do any further work after receiving the result.", nameof(parse));
     }
 
     return new Request<T>(this, parse);

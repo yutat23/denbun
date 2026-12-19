@@ -135,7 +135,7 @@ public class InitializationTests
     }
 
     var error = await WaitForErrorAsync(client, "InvalidOperationException");
-    Assert.Contains("3 番目の処理 ReceiveAsync の後で、InvalidOperationException が投げられました。", error, StringComparison.Ordinal);
+    Assert.Contains("after step 3 (ReceiveAsync): The callback threw InvalidOperationException.", error, StringComparison.Ordinal);
     await client.StopAsync();
 
     var texts = logger.Entries.Select(e => e.Message)
@@ -146,7 +146,7 @@ public class InitializationTests
     Assert.DoesNotContain(texts, t => t?.Contains(Secret, StringComparison.Ordinal) == true);
     Assert.DoesNotContain(texts, t => t?.Contains("WELCOME", StringComparison.Ordinal) == true);
     Assert.DoesNotContain(texts, t => t?.Contains("password", StringComparison.Ordinal) == true);
-    Assert.Contains(logger.Entries, e => e.Message.Contains("送信 12 バイト", StringComparison.Ordinal));
+    Assert.Contains(logger.Entries, e => e.Message.Contains("sent 12 bytes", StringComparison.Ordinal));
     Assert.DoesNotContain(traces, t => t.Kind is TraceKind.Sending or TraceKind.Received);
   }
 
@@ -406,14 +406,14 @@ public class InitializationTests
     }
 
     Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(5));
-    Assert.Contains("1 番目の処理 ReceiveAsync の途中に、0.2 秒の期限が切れました。", await WaitForErrorAsync(client, "途中"));
+    Assert.Contains("timed out after 0.2 s during step 1 (ReceiveAsync).", await WaitForErrorAsync(client, "during"));
 
     using (var second = await device.AcceptAsync())
     {
       await second.WaitForCloseAsync();
     }
 
-    Assert.Contains("送受信を始める前に", await WaitForErrorAsync(client, "始める前"));
+    Assert.Contains("before any I/O", await WaitForErrorAsync(client, "before"));
     release.Set();
   }
 
@@ -430,7 +430,7 @@ public class InitializationTests
     using var link = await device.AcceptAsync();
     await link.WaitForCloseAsync();
 
-    Assert.Contains("1 番目の処理 ReceiveAsync の途中で、送受信が終わる前に処理が戻りました。", await WaitForErrorAsync(client, "await"));
+    Assert.Contains("The callback returned during step 1 (ReceiveAsync) before I/O finished.", await WaitForErrorAsync(client, "await"));
   }
 
   [Fact]
@@ -476,11 +476,11 @@ public class InitializationTests
 
     var failure = await Assert.ThrowsAsync<DenbunException>(() => request);
     Assert.Equal(DenbunFailure.NotConnected, failure.Reason);
-    Assert.Contains("機器が拒否しました。機器の説明: 認証に失敗しました。", failure.InnerException?.Message, StringComparison.Ordinal);
-    Assert.Contains(logger.Entries, e => e.Message.Contains("機器の説明: 認証に失敗しました。", StringComparison.Ordinal));
+    Assert.Contains("The device rejected the request before any I/O. Device message: 認証に失敗しました。", failure.InnerException?.Message, StringComparison.Ordinal);
+    Assert.Contains(logger.Entries, e => e.Message.Contains("Device message: 認証に失敗しました。", StringComparison.Ordinal));
 
     var failed = Assert.Single(traces, t => t.Kind == TraceKind.ConnectFailed);
-    Assert.Equal("接続直後の処理に失敗しました。送受信を始める前で、機器が拒否しました。", failed.Error);
+    Assert.Equal("Connection initialization failed. The device rejected the request before any I/O.", failed.Error);
     Assert.Equal("認証に失敗しました。", failed.DeviceMessage);
     Assert.Equal(failed.Error, client.GetSnapshot().LastError);
   }
@@ -517,11 +517,11 @@ public class InitializationTests
     Assert.False(request.IsCompleted);
     // 説明は利用側が書くので受信内容が入り得る。監視画面などが分けて扱えるよう、LastError には入れない
     var snapshot = client.GetSnapshot();
-    Assert.Contains("機器が拒否しました。", snapshot.LastError, StringComparison.Ordinal);
+    Assert.Contains("The device rejected the request", snapshot.LastError, StringComparison.Ordinal);
     Assert.DoesNotContain("認証に失敗しました。", snapshot.LastError, StringComparison.Ordinal);
     Assert.Equal("認証に失敗しました。", snapshot.LastDeviceMessage);
     Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("認証に失敗しました。", StringComparison.Ordinal));
-    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("接続しました", StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("Connected to", StringComparison.Ordinal));
   }
 
   [Fact]
@@ -537,7 +537,7 @@ public class InitializationTests
 
     await link.WriteAsync(new string('x', 100));
     await link.WaitForCloseAsync();
-    Assert.Contains("1 番目の処理 ReceiveUntilAsync の中で、受信データを解釈できませんでした。", await WaitForErrorAsync(client, "解釈"));
+    Assert.Contains("in step 1 (ReceiveUntilAsync): Could not parse the received data.", await WaitForErrorAsync(client, "parse"));
   }
 
   [Fact]
@@ -757,7 +757,7 @@ public class InitializationTests
       await link.WaitForCloseAsync();
     }
 
-    Assert.Contains("1 番目の処理 ReceiveAsync の途中で送受信に失敗した後に、処理が戻りました。", await WaitForErrorAsync(client, "使いません"));
+    Assert.Contains("The callback returned after an I/O failure during step 1 (ReceiveAsync).", await WaitForErrorAsync(client, "discarded"));
     Assert.False(request.IsCompleted);
   }
 
@@ -774,7 +774,7 @@ public class InitializationTests
 
     await link.WriteAsync(new string('x', 60) + "password:");
     await link.WaitForCloseAsync();
-    Assert.Contains("受信データを解釈できませんでした。", await WaitForErrorAsync(client, "解釈"));
+    Assert.Contains("Could not parse the received data.", await WaitForErrorAsync(client, "parse"));
   }
   [Fact]
   public async Task 受信が成功する直前にキャンセルされて接続を閉じたら_成功にしない()
@@ -785,7 +785,7 @@ public class InitializationTests
     // 受信したバイト数を記録するのは、電文を返す直前
     var logger = new CallbackLogger<DenbunClient>(message =>
     {
-      if (message.Contains("受信", StringComparison.Ordinal))
+      if (message.Contains("received", StringComparison.Ordinal))
       {
         cancel.Cancel();
       }
@@ -799,7 +799,7 @@ public class InitializationTests
       await link.WaitForCloseAsync();
     }
 
-    Assert.Contains("1 番目の処理 ReceiveAsync の途中で送受信に失敗した後に", await WaitForErrorAsync(client, "使いません"));
+    Assert.Contains("The callback returned after an I/O failure during step 1 (ReceiveAsync).", await WaitForErrorAsync(client, "discarded"));
     Assert.False(request.IsCompleted);
   }
 
@@ -826,7 +826,7 @@ public class InitializationTests
 
     await Task.Delay(100);
     closed.Release();
-    Assert.Contains("相手が接続を閉じていました", await WaitForErrorAsync(client, "閉じていました"));
+    Assert.Contains("The peer had closed the connection", await WaitForErrorAsync(client, "closed"));
 
     // 閉じた接続には送らず、つなぎ直した接続で送る
     using var second = await device.AcceptAsync();
@@ -913,7 +913,7 @@ public class InitializationTests
     var waits = new List<TimeSpan>();
     var error = await Assert.ThrowsAsync<DenbunException>(() => WaitToWriteAsync(clock, waits));
     Assert.Equal((DenbunFailure.QueueTimeout, DeliveryState.NotSent), (error.Reason, error.Delivery));
-    Assert.Contains("期限が過ぎた", error.Message);
+    Assert.Contains("deadline expired", error.Message);
     Assert.Equal([TimeSpan.FromMilliseconds(400)], waits);
   }
 
@@ -960,9 +960,9 @@ public class InitializationTests
 
     var watch = Stopwatch.StartNew();
     Assert.Equal("USER", await link.ReadAsync());
-    var error = await WaitForErrorAsync(client, "送信の間隔");
+    var error = await WaitForErrorAsync(client, "send interval");
     Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(900));
-    Assert.Contains("2 番目の処理 SendAsync の中で、送信の間隔を空けると", error);
+    Assert.Contains("in step 2 (SendAsync): Nothing was sent because the send interval", error);
     Assert.Equal("", await link.ReadToEndAsync());
   }
 
@@ -1023,7 +1023,7 @@ public class InitializationTests
       await link.WaitForCloseAsync();
     }
 
-    Assert.Contains("InitializeAsync が null を返しました。", await WaitForErrorAsync(client, "null"));
+    Assert.Contains("InitializeAsync returned null.", await WaitForErrorAsync(client, "null"));
     Assert.False(request.IsCompleted);
   }
 
@@ -1131,7 +1131,7 @@ public class InitializationTests
       Assert.Equal(string.Empty, await link.ReadToEndAsync());
     }
 
-    Assert.Contains("機器が拒否しました。", await WaitForErrorAsync(client, "拒否"));
+    Assert.Contains("The device rejected the request", await WaitForErrorAsync(client, "rejected"));
     Assert.Equal("ログインを拒否されました。", client.GetSnapshot().LastDeviceMessage);
     Assert.False(request.IsCompleted);
   }

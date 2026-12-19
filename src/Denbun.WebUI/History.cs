@@ -45,6 +45,8 @@ internal sealed record Entry
 
   public string? Reason { get; init; }
 
+  public double? ResponseTimeoutMs { get; init; }
+
   public string? Delivery { get; init; }
 
   public bool Canceled { get; init; }

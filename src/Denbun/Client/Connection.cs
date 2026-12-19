@@ -12,7 +12,9 @@ internal sealed class CloseReason(DenbunFailure failure, string message, Excepti
 
   public Exception? Exception { get; } = exception;
 
-  public DenbunException ToException() => new(Failure, DeliveryState.PossiblySent, Message, Exception);
+  public TimeSpan? ResponseTimeout { get; init; }
+
+  public DenbunException ToException() => new(Failure, DeliveryState.PossiblySent, Message, Exception) { ResponseTimeout = this.ResponseTimeout };
 }
 
 /// <summary>接続がどう終わったか。</summary>
@@ -142,8 +144,8 @@ internal sealed class Connection
       Task.Run(ProcessRequestsAsync, CancellationToken.None).Forget();
     }
     using (stoppingToken.Register(() => Close(_session is null
-        ? new CloseReason(DenbunFailure.Stopped, "クライアントを停止しました。")
-        : new CloseReason(DenbunFailure.ConnectionLost, "セッションを終了しました。"))))
+        ? new CloseReason(DenbunFailure.Stopped, "The client stopped.")
+        : new CloseReason(DenbunFailure.ConnectionLost, "The session ended."))))
     {
       // ReceiveAsync は最初の await までに初期化・登録の未読分を検査する。
       var receiving = ReceiveAsync();
@@ -380,12 +382,15 @@ internal sealed class Connection
     {
       isExpired = Expire(exchange, new CloseReason(
           DenbunFailure.ResponseTimeout,
-          $"{operation.ResponseTimeout.TotalSeconds:0.###} 秒以内に{(operation.ExpectsResponse ? "応答がそろいません" : "送信が終わりません")}でした。"));
+          FormattableString.Invariant($"{(operation.ExpectsResponse ? "Response" : "Write")} timed out after {operation.ResponseTimeout.TotalSeconds:0.###} s."))
+      {
+        ResponseTimeout = operation.ExpectsResponse ? operation.ResponseTimeout : null,
+      });
     }
 
     if (write.IsFaulted || write.IsCanceled)
     {
-      Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception?.InnerException));
+      Close(new CloseReason(DenbunFailure.ConnectionLost, "The connection was lost while sending.", write.Exception?.InnerException));
     }
 
     // まだ書き込みが終わっていないのは、接続を閉じた場合だけ。閉じたので、書き込みはすぐに終わる
@@ -438,7 +443,7 @@ internal sealed class Connection
       {
         // 戻り値の型を object などにしていると、要求を作る時点では見分けられない
         (result as Task)?.Forget();
-        throw new InvalidOperationException($"{nameof(Request.Parse)} に非同期の処理は渡せません。");
+        throw new InvalidOperationException($"{nameof(Request.Parse)} does not accept an asynchronous callback.");
       }
     }
     catch (DeviceException ex)
@@ -452,7 +457,7 @@ internal sealed class Connection
     {
       // 例外のメッセージには受信内容が入ることがあるため、理由には種類だけを書く。詳しくは警告ログに残す
       var reason = new CloseReason(
-          DenbunFailure.ProtocolViolation, $"応答を解釈できませんでした({ex.GetType().Name})。", ex);
+          DenbunFailure.ProtocolViolation, $"Could not parse the response ({ex.GetType().Name}).", ex);
       _monitor.Uninterpretable(response);
       Close(reason, exchange);
       Fail(operation, reason, elapsed);
@@ -558,7 +563,7 @@ internal sealed class Connection
         var count = await ReadAsync(buffer).ConfigureAwait(false);
         if (count == 0)
         {
-          Close(new CloseReason(DenbunFailure.ConnectionLost, "相手が接続を閉じました。"));
+          Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
           return;
         }
 
@@ -611,7 +616,7 @@ internal sealed class Connection
     catch (Exception ex)
     {
       // こちらから閉じた場合もここに来るが、その理由は既に記録されている
-      Close(new CloseReason(DenbunFailure.ConnectionLost, "受信中に接続が切れました。", ex));
+      Close(new CloseReason(DenbunFailure.ConnectionLost, "The connection was lost while receiving.", ex));
     }
     finally
     {
@@ -632,7 +637,7 @@ internal sealed class Connection
     if (_options.ReceiveIdleTimeout is { } idle && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false))
     {
       read.Forget();
-      Close(new CloseReason(DenbunFailure.ConnectionLost, $"{idle.TotalSeconds:0.###} 秒、何も受信しなかったため切断しました。"));
+      Close(new CloseReason(DenbunFailure.ConnectionLost, $"Disconnected after {idle.TotalSeconds:0.###} s without receiving data."));
       return 0;
     }
 
@@ -692,7 +697,7 @@ internal sealed class Connection
     catch (FramingException) when (initial && _hideInitialFrames)
     {
       // 元の例外は、長さを読む処理が受信内容を含めて投げたものかもしれないので残さない
-      throw new FramingException("接続直後の処理の間に届いたデータを、電文として切り出せませんでした。");
+      throw new FramingException("Could not frame data received during connection initialization.");
     }
   }
 
@@ -714,7 +719,7 @@ internal sealed class Connection
     var kind = _options.Classify is { } classify ? Invoke(classify, frame, nameof(ClientOptions.Classify)) : FrameKind.Response;
     if (kind is not (FrameKind.Response or FrameKind.Notification or FrameKind.Request or FrameKind.Ignore))
     {
-      throw new DispatchException($"{nameof(ClientOptions.Classify)} が未知の値を返しました: {kind}");
+      throw new DispatchException($"{nameof(ClientOptions.Classify)} returned an unknown value: {kind}");
     }
 
     // 分割された余分な応答の出所が分かっている場合だけ、サーバー側でも捨てて次を読む。
@@ -762,8 +767,8 @@ internal sealed class Connection
       if (kind == FrameKind.Response || !_session.TryPost(frame, trace))
       {
         throw new DispatchException(kind == FrameKind.Response
-            ? "待っていない応答を受信しました。"
-            : "セッションの処理待ち件数が上限を超えました。");
+            ? "Received an unexpected response."
+            : "The session's pending request limit was exceeded.");
       }
 
       return;
@@ -778,7 +783,7 @@ internal sealed class Connection
       }
       else if (!_requests.Writer.TryWrite((frame, handler)))
       {
-        throw new DispatchException($"機器からの要求が、処理されないまま {MaxPendingRequests} 件たまりました。");
+        throw new DispatchException($"The device has {MaxPendingRequests} requests waiting for processing.");
       }
     }
     else if (!isResponse)
@@ -788,7 +793,7 @@ internal sealed class Connection
     else if (!isLast && exchange!.Frames.Count >= _options.MaxResponseFrames)
     {
       throw new DispatchException(
-          $"応答が上限の {_options.MaxResponseFrames} 件に達しても、完了条件を満たしませんでした。", cause: exchange);
+          $"The completion condition was still unmet after the maximum of {_options.MaxResponseFrames} response frames.", cause: exchange);
     }
   }
 
@@ -882,13 +887,13 @@ internal sealed class Connection
       {
         write.Forget();
         Close(new CloseReason(
-            DenbunFailure.ResponseTimeout, $"{_options.ResponseTimeout.TotalSeconds:0.###} 秒以内に、機器の要求への返信を書き込めませんでした。"));
+            DenbunFailure.ResponseTimeout, $"Timed out after {_options.ResponseTimeout.TotalSeconds:0.###} s writing a reply to a device request."));
         return;
       }
 
       if (!await SucceedsAsync(write).ConfigureAwait(false))
       {
-        Close(new CloseReason(DenbunFailure.ConnectionLost, "送信中に接続が切れました。", write.Exception?.InnerException));
+        Close(new CloseReason(DenbunFailure.ConnectionLost, "The connection was lost while sending.", write.Exception?.InnerException));
         return;
       }
 
@@ -914,7 +919,7 @@ internal sealed class Connection
     catch (Exception ex)
     {
       // 応答かどうかを決められないまま続けると、以降の対応がずれる
-      throw new DispatchException($"{name} に渡された処理が例外を投げました。", ex, exchange);
+      throw new DispatchException($"The callback passed to {name} threw an exception.", ex, exchange);
     }
   }
 

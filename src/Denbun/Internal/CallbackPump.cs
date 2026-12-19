@@ -40,7 +40,7 @@ internal sealed class CallbackPump<T>
       if (_dropWarning.Record() is > 0 and var since)
       {
         _logger.LogWarning(
-            "{Description}の処理が追いつかず、破棄しました(前回の警告から {Since} 件、累計 {Dropped} 件。以後 {Interval} 秒間に破棄した分は、次の警告でまとめて知らせます)",
+            "{Description} handler fell behind. Dropped events since the last warning: {Since} ({Dropped} total). The next warning will include any drops in the next {Interval} seconds",
             _description, since, dropped, DropWarningInterval.TotalSeconds);
       }
     }
@@ -75,7 +75,7 @@ internal sealed class CallbackPump<T>
         }
         catch (Exception ex)
         {
-          _logger.LogError(ex, "{Description}の処理が例外を投げました", _description);
+          _logger.LogError(ex, "{Description} handler threw an exception", _description);
         }
       }
     }

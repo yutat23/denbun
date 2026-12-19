@@ -49,7 +49,7 @@ internal sealed class SafeLogger(ILogger inner, bool suppressMessageContent = fa
       }
       else
       {
-        inner.Log(logLevel, eventId, "ログの内容は非表示です");
+        inner.Log(logLevel, eventId, "Log content hidden");
       }
     }
     catch (Exception)
@@ -64,6 +64,6 @@ internal sealed class SafeLogger(ILogger inner, bool suppressMessageContent = fa
         or "Bytes" or "Failures" or "Attempts" or "Max" or "Type" or "Types" or "Since"
         or "Dropped" or "Interval" or "Refused" or "Description" or "Remote" or "Setting" => field.Value,
     "Reason" when field.Value is DenbunFailure => field.Value,
-    _ => "(非表示)",
+    _ => "(hidden)",
   };
 }

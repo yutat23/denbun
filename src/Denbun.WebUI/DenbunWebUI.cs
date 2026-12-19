@@ -147,7 +147,7 @@ public sealed class DenbunWebUI : IAsyncDisposable
     _app = app;
     var bound = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
     Url = new UriBuilder("http", isLocal ? "localhost" : Dns.GetHostName(), bound.Port).Uri;
-    Logger.LogInformation("監視画面: {Url}", Url);
+    Logger.LogInformation("Web UI: {Url}", Url);
   }
 
   /// <summary>待ち受けをやめる。記録は残る。</summary>

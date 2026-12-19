@@ -186,7 +186,7 @@ internal sealed class Poller<T>(
     }
     catch (Exception ex)
     {
-      _logger.LogError(ex, "{Name}: 定期照会が停止しました", _client.Name);
+      _logger.LogError(ex, "{Name}: Polling stopped", _client.Name);
     }
     finally
     {
@@ -234,11 +234,11 @@ internal sealed class Poller<T>(
       {
         if (ex is DenbunException { InnerException: FramingException })
         {
-          _logger.LogWarning("{Name}: 定期照会に失敗しました: {Reason}", _client.Name, ex.Message);
+          _logger.LogWarning("{Name}: Poll failed: {Reason}", _client.Name, ex.Message);
         }
         else
         {
-          _logger.LogWarning(ex, "{Name}: 定期照会に失敗しました", _client.Name);
+          _logger.LogWarning(ex, "{Name}: Poll failed", _client.Name);
         }
         return;
       }
@@ -249,7 +249,7 @@ internal sealed class Poller<T>(
       }
       catch (Exception handlerError) when (!token.IsCancellationRequested)
       {
-        _logger.LogError(handlerError, "{Name}: 定期照会のエラー処理が例外を投げました", _client.Name);
+        _logger.LogError(handlerError, "{Name}: The poll error handler threw an exception", _client.Name);
       }
     }
   }

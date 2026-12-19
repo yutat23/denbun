@@ -33,7 +33,7 @@ internal static class ConfigurationReader
           {
             "EXPONENTIALBACKOFF" => ReconnectStrategy.ExponentialBackoff,
             "FIXED" => ReconnectStrategy.Fixed,
-            _ => throw Invalid(item, "ExponentialBackoff または Fixed"),
+            _ => throw Invalid(item, "ExponentialBackoff or Fixed"),
           };
           break;
         case "POLLONCONNECT": options.PollOnConnect = ReadBool(item); break;
@@ -62,7 +62,7 @@ internal static class ConfigurationReader
       {
         case "NAME": options.Name = item.Value; break;
         case "ADDRESS":
-          options.Address = IPAddress.TryParse(item.Value, out var address) ? address : throw Invalid(item, "IP アドレス");
+          options.Address = IPAddress.TryParse(item.Value, out var address) ? address : throw Invalid(item, "an IP address");
           break;
         case "PORT": options.Port = ReadInt(item); break;
         case "FRAMING": options.Framing = ReadFraming(item); break;
@@ -110,7 +110,7 @@ internal static class ConfigurationReader
 
     if (send is null)
     {
-      throw new FormatException($"設定 {section.Path}:Send がありません。送信時の終端を指定してください。");
+      throw new FormatException($"Missing setting {section.Path}:Send. Specify a send terminator.");
     }
 
     try
@@ -119,7 +119,7 @@ internal static class ConfigurationReader
     }
     catch (ArgumentException ex)
     {
-      throw new FormatException($"設定 {section.Path} に誤りがあります: {ex.Message}", ex);
+      throw new FormatException($"Invalid setting {section.Path}: {ex.Message}", ex);
     }
   }
 
@@ -154,26 +154,26 @@ internal static class ConfigurationReader
     }
 
     var items = section.GetChildren().ToArray();
-    return items.Length > 0 ? items : throw new FormatException($"設定 {section.Path} がありません。");
+    return items.Length > 0 ? items : throw new FormatException($"Missing setting {section.Path}.");
   }
 
   private static int ReadInt(IConfigurationSection item)
       => int.TryParse(item.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
           ? value
-          : throw Invalid(item, "整数");
+          : throw Invalid(item, "an integer");
 
   private static bool ReadBool(IConfigurationSection item)
-      => bool.TryParse(item.Value, out var value) ? value : throw Invalid(item, "true または false");
+      => bool.TryParse(item.Value, out var value) ? value : throw Invalid(item, "true or false");
 
   // "5" は TimeSpan では 5 日になる。秒のつもりで書いた値が黙って通らないよう、コロンを必須にする
   private static TimeSpan ReadTime(IConfigurationSection item)
       => item.Value?.Contains(":") == true && TimeSpan.TryParse(item.Value, CultureInfo.InvariantCulture, out var value)
           ? value
-          : throw Invalid(item, "時間(例: 5 秒は \"00:00:05\")");
+          : throw Invalid(item, "a duration (e.g. \"00:00:05\" for 5 seconds)");
 
   private static FormatException Invalid(IConfigurationSection item, string expected)
-      => new($"設定 {item.Path} の値 \"{item.Value}\" は{expected}として読めません。");
+      => new($"Invalid value \"{item.Value}\" for {item.Path}. Expected {expected}.");
 
   private static FormatException Unknown(IConfigurationSection item)
-      => new($"設定 {item.Path} は不明な項目です。項目名を確認してください。");
+      => new($"Unknown setting {item.Path}. Check the key name.");
 }

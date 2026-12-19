@@ -24,7 +24,7 @@ public class ClientIdleTests
     await Wait.UntilAsync(() => traces.Any(t => t.Kind == TraceKind.Disconnected), "切断の記録");
     var disconnected = traces.First(t => t.Kind == TraceKind.Disconnected);
     Assert.Equal(DenbunFailure.ConnectionLost, disconnected.Reason);
-    Assert.Contains("何も受信しなかった", disconnected.Error);
+    Assert.Contains("without receiving data", disconnected.Error);
   }
 
   [Fact]

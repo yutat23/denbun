@@ -46,7 +46,7 @@ public class ServerLimitTests
 
     // 拒否した接続を先に閉じてから、ログを書く
     await Wait.UntilAsync(
-        () => logger.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("上限の 1", StringComparison.Ordinal)),
+        () => logger.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("limit of 1", StringComparison.Ordinal)),
         "拒否した警告");
     await first.WriteAsync("B\r");
     Assert.Equal("ACK B", await first.ReadAsync());
@@ -109,7 +109,7 @@ public class ServerLimitTests
     await link.WaitForCloseAsync();
     Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(5));
     await Wait.UntilAsync(() => traces.Any(t => t.Kind == TraceKind.Disconnected), "切断の記録");
-    Assert.Equal("0.3 秒、何も受信しなかったため切断しました。", traces.First(t => t.Kind == TraceKind.Disconnected).Error);
+    Assert.Equal("Disconnected after 0.3 s without receiving data.", traces.First(t => t.Kind == TraceKind.Disconnected).Error);
   }
 
   [Fact]
@@ -188,8 +188,8 @@ public class ServerLimitTests
       await refused.ReadToEndAsync();
     }
 
-    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("接続を拒否しました", StringComparison.Ordinal)) == 5, "拒否した記録");
-    Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("接続を拒否しました", StringComparison.Ordinal));
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("Refused connection", StringComparison.Ordinal)) == 5, "拒否した記録");
+    Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("Refused connection", StringComparison.Ordinal));
   }
 
   [Fact]

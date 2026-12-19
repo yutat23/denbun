@@ -31,7 +31,7 @@ internal static class TaskHelper
     }
     catch (AggregateException ex)
     {
-      logger.LogError(ex, "キャンセル時に呼ばれた処理が例外を投げました");
+      logger.LogError(ex, "A cancellation callback threw an exception");
     }
   }
 

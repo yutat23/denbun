@@ -34,7 +34,7 @@ public sealed class DenbunBuilder
   {
     if (string.IsNullOrWhiteSpace(name))
     {
-      throw new ArgumentException("名前を指定してください。", nameof(name));
+      throw new ArgumentException("Specify a name.", nameof(name));
     }
 
     if (options is null)
@@ -44,7 +44,7 @@ public sealed class DenbunBuilder
 
     if (_registrations.Clients.Any(c => c.Name == name))
     {
-      throw new ArgumentException($"クライアント {name} は既に登録されています。", nameof(name));
+      throw new ArgumentException($"Client {name} is already registered.", nameof(name));
     }
 
     var registration = new ClientRegistration(name, options);
@@ -74,11 +74,11 @@ public sealed class DenbunBuilder
     if (clients.Length == 0)
     {
       var hint = string.Equals(section.Key, "Clients", StringComparison.OrdinalIgnoreCase)
-          ? $"Clients そのものではなく、それを含むセクションを渡してください(例: GetSection(\"{ParentPath(section.Path)}\"))。"
+          ? $"Pass the section containing Clients, for example GetSection(\"{ParentPath(section.Path)}\")."
           : section.Exists()
-              ? "項目名と、渡したセクションの場所を確認してください。"
-              : "渡したセクションが設定にありません。名前を確認してください。";
-      throw new FormatException($"設定 {section.Path}:Clients に、登録するクライアントがありません。{hint}");
+              ? "Check the key name and the section path."
+              : "The specified section does not exist. Check its name.";
+      throw new FormatException($"No clients to register in {section.Path}:Clients. {hint}");
     }
 
     foreach (var client in clients)
@@ -86,7 +86,7 @@ public sealed class DenbunBuilder
       // 名前はキーで決まる。中に書いた名前は使われないので、食い違いに気づけるよう誤りにする
       if (client.GetSection("Name").Exists())
       {
-        throw new FormatException($"設定 {client.Path}:Name は書けません。Clients のキー({client.Key})が名前になります。");
+        throw new FormatException($"Do not specify {client.Path}:Name. The key under Clients ({client.Key}) supplies the name.");
       }
 
       AddClient(client.Key, ClientOptions.FromConfiguration(client));
@@ -104,7 +104,7 @@ public sealed class DenbunBuilder
   /// <summary>登録済みのクライアントに、定期照会などを追加する。設定ファイルから登録したものに使う。</summary>
   public DenbunClientBuilder Client(string name)
       => new(_registrations.Clients.FirstOrDefault(c => c.Name == name)
-          ?? throw new ArgumentException($"クライアント {name} は登録されていません。", nameof(name)));
+          ?? throw new ArgumentException($"Client {name} is not registered.", nameof(name)));
 }
 
 /// <summary>登録したクライアント 1 つに、処理を追加する。</summary>
@@ -228,7 +228,7 @@ public sealed class DenbunClientBuilder
     if (_registration.Initialize is not null || _registration.Options.InitializeAsync is not null)
     {
       throw new InvalidOperationException(
-          $"クライアント {_registration.Name} には、接続直後の処理が既に設定されています。{nameof(ClientOptions.InitializeAsync)} と {nameof(OnInitialize)} は、どちらか 1 つだけ設定してください。");
+          $"Client {_registration.Name} already has an initializer. Set only one of {nameof(ClientOptions.InitializeAsync)} and {nameof(OnInitialize)}.");
     }
 
     _registration.Initialize = initialize;
@@ -266,7 +266,7 @@ internal sealed class ClientRegistration
         if (Initialize is not null && value.InitializeAsync is not null)
         {
           throw new ArgumentException(
-              $"{nameof(ClientOptions.InitializeAsync)} と {nameof(DenbunClientBuilder.OnInitialize)} は、どちらか 1 つだけ設定してください。");
+              $"Set only one of {nameof(ClientOptions.InitializeAsync)} and {nameof(DenbunClientBuilder.OnInitialize)}.");
         }
 
         _options = value.ValidatedCopy();
@@ -274,7 +274,7 @@ internal sealed class ClientRegistration
       }
       catch (ArgumentException ex)
       {
-        throw new ArgumentException($"クライアント {Name} の設定に誤りがあります: {ex.Message}", ex);
+        throw new ArgumentException($"Invalid configuration for client {Name}: {ex.Message}", ex);
       }
     }
   }

@@ -22,7 +22,7 @@ internal sealed class CustomFraming : Framing
   {
     if (maxFrameBytes <= 0)
     {
-      throw new ArgumentOutOfRangeException(nameof(maxFrameBytes), "1 以上を指定してください。");
+      throw new ArgumentOutOfRangeException(nameof(maxFrameBytes), "Specify a value of at least 1.");
     }
 
     _readLength = readLength ?? throw new ArgumentNullException(nameof(readLength));
@@ -49,7 +49,7 @@ internal sealed class CustomFraming : Framing
   internal override FrameDecoder CreateDecoder() => new Decoder(this);
 
   private static ArgumentException TextNotSupported()
-      => new("Framing.Custom では、文字列を送れません。組み立てたバイト列を Request.Raw、SendRawAsync、Reply.Raw で送ってください。");
+      => new("Framing.Custom cannot send text. Use Request.Raw, SendRawAsync or Reply.Raw to send a byte array.");
 
   private sealed class Decoder(CustomFraming framing) : FrameDecoder
   {
@@ -127,19 +127,19 @@ internal sealed class CustomFraming : Framing
       catch (Exception ex)
       {
         // 例外のメッセージには受信内容が入ることがあるため、種類だけを書く
-        throw new FramingException($"電文の長さを決められませんでした({ex.GetType().Name})。", ex);
+        throw new FramingException($"Could not determine the frame length ({ex.GetType().Name}).", ex);
       }
 
       if (length is null)
       {
         return Count >= framing._maxFrameBytes
-            ? throw new FramingException($"上限の {framing._maxFrameBytes} バイトを受信しても、電文の長さが分かりませんでした。")
+            ? throw new FramingException($"Could not determine the frame length after the maximum of {framing._maxFrameBytes} bytes.")
             : null;
       }
 
       return length is > 0 && length <= framing._maxFrameBytes
           ? length
-          : throw new FramingException($"電文の長さが不正です: {length}(1 から {framing._maxFrameBytes} まで)。");
+          : throw new FramingException($"Invalid frame length: {length}. Expected 1 to {framing._maxFrameBytes}.");
     }
   }
 }

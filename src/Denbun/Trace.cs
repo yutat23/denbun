@@ -119,6 +119,9 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>失敗または切断の理由。</summary>
   public DenbunFailure? Reason { get; internal set; }
 
+  /// <summary>応答待ちで期限を過ぎた場合に、その要求に適用した期限。それ以外は null。</summary>
+  public TimeSpan? ResponseTimeout { get; internal set; }
+
   /// <summary>失敗した操作の電文が、相手に届いた可能性があるか。</summary>
   public DeliveryState? Delivery { get; internal set; }
 
@@ -159,7 +162,7 @@ internal sealed class TraceSource(object sender, ILogger logger)
       }
       catch (Exception ex)
       {
-        logger.LogError(ex, "Traced の処理が例外を投げました");
+        logger.LogError(ex, "A Traced handler threw an exception");
       }
     }
   }

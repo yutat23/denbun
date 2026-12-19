@@ -9,7 +9,7 @@ internal static class Timeouts
   {
     if (value < TimeSpan.FromMilliseconds(1) || value > Max)
     {
-      throw new ArgumentOutOfRangeException(name, value, $"{name} は 1 から {int.MaxValue} ミリ秒の範囲で指定してください。");
+      throw new ArgumentOutOfRangeException(name, value, $"{name} must be between 1 and {int.MaxValue} milliseconds.");
     }
 
     return value;

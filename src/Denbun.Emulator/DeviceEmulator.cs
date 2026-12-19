@@ -25,7 +25,7 @@ public sealed class DeviceEmulator
     Server = server ?? throw new ArgumentNullException(nameof(server));
     _handler = handler ?? throw new ArgumentNullException(nameof(handler));
     _invalidReply = invalidReply is { IsNone: true }
-        ? throw new ArgumentException("不正な返信に Reply.None は指定できません。", nameof(invalidReply))
+        ? throw new ArgumentException("The invalid reply cannot be Reply.None.", nameof(invalidReply))
         : invalidReply;
     _isOperation = isOperation;
     Server.Handle(HandleAsync);
@@ -71,17 +71,17 @@ public sealed class DeviceEmulator
         || (rule.Fault == EmulatorFault.Delay ? rule.DelayMilliseconds is < 1 or > 600000 : rule.DelayMilliseconds != 0)
         || (rule.Fault == EmulatorFault.None && rule != new EmulatorRule()))
     {
-      throw new ArgumentException("異常の種類、発生確率、遅延時間を確認してください。", nameof(rule));
+      throw new ArgumentException("Check the fault type, probability and delay.", nameof(rule));
     }
 
     if (rule.Fault == EmulatorFault.InvalidReply && !CanSendInvalidReply)
     {
-      throw new ArgumentException("この機器に不正応答が指定されていません。", nameof(rule));
+      throw new ArgumentException("No invalid reply is configured for this device.", nameof(rule));
     }
 
     if (rule.OperationsOnly && !CanFilterOperations)
     {
-      throw new ArgumentException("この機器に操作の判定が指定されていません。", nameof(rule));
+      throw new ArgumentException("No operation filter is configured for this device.", nameof(rule));
     }
 
     lock (_gate)

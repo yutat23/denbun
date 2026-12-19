@@ -41,9 +41,9 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     _logger = new SafeLogger(logger ?? NullLogger<DenbunClient>.Instance, _options.SuppressMessageContent);
     _trace = new TraceSource(this, _logger);
     _monitor = new ClientMonitor(_options, _logger, _trace);
-    _notifications = new CallbackPump<Frame>($"{Name}: 通知", CallbackCapacity, HandleNotificationAsync, _logger);
+    _notifications = new CallbackPump<Frame>($"{Name}: Notification", CallbackCapacity, HandleNotificationAsync, _logger);
     _stateChanges = new CallbackPump<ConnectionStateChangedEventArgs>(
-        $"{Name}: 状態変化", CallbackCapacity, HandleStateChangeAsync, _logger);
+        $"{Name}: State change", CallbackCapacity, HandleStateChangeAsync, _logger);
   }
 
   /// <summary>接続の状態が変わったときに、変わった順に呼ばれる。</summary>
@@ -384,7 +384,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
 
     if (request.Inner.Policy.Number is not null)
     {
-      throw new ArgumentException("定期照会は接続ごとに再開するため、ForConnection で接続番号を指定できません。", nameof(request));
+      throw new ArgumentException("Polls resume on each connection. ForConnection cannot pin a poll to a specific connection.", nameof(request));
     }
   }
 
@@ -421,7 +421,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     }
 
     _logger.LogWarning(
-        "{Name}: 応答ではない電文を受信しましたが、OnNotification が設定されていません: {Message}",
+        "{Name}: Received a notification without an OnNotification handler: {Message}",
         Name, ControlText.Escape(frame.ToString()));
     return Task.CompletedTask;
   }
@@ -437,7 +437,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
       }
       catch (Exception ex)
       {
-        _logger.LogError(ex, "{Name}: StateChanged の処理が例外を投げました", Name);
+        _logger.LogError(ex, "{Name}: A StateChanged handler threw an exception", Name);
       }
     }
 

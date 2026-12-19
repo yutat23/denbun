@@ -18,7 +18,7 @@ public sealed class EmulatorStateFile<T>(string path) where T : class
     {
       using var stream = File.OpenRead(_path);
       return new DataContractJsonSerializer(typeof(T)).ReadObject(stream) as T
-          ?? throw new SerializationException("機器の状態が空です。");
+          ?? throw new SerializationException("The device state is empty.");
     }
     catch (FileNotFoundException)
     {

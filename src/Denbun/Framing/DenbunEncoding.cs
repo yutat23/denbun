@@ -16,7 +16,7 @@ public static class DenbunEncoding
   {
     if (string.IsNullOrWhiteSpace(name))
     {
-      throw new ArgumentException("文字コード名を指定してください。", nameof(name));
+      throw new ArgumentException("Specify an encoding name.", nameof(name));
     }
 
     switch (name.ToUpperInvariant())

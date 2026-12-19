@@ -113,7 +113,7 @@ public sealed class InitializationSession
   {
     if (string.IsNullOrEmpty(text))
     {
-      throw new ArgumentException("待つ文字列を指定してください。", nameof(text));
+      throw new ArgumentException("Specify the text to wait for.", nameof(text));
     }
 
     var pattern = _framing.TextEncoding.GetBytes(text);
@@ -132,7 +132,7 @@ public sealed class InitializationSession
   {
     if (Interlocked.CompareExchange(ref _state, HandshakeComplete, Idle) != Idle)
     {
-      throw new InvalidOperationException("送受信を終え、接続直後の処理から戻る前に 1 回だけ呼んでください。");
+      throw new InvalidOperationException("Call this once after completing all I/O and before returning from the initialization callback.");
     }
   }
 
@@ -177,17 +177,17 @@ public sealed class InitializationSession
         if (count == 0)
         {
           // 相手が既に閉じていれば、接続成功の通知や最初の操作の送信より前に分かる
-          MarkBroken("処理が戻った時点で、相手が接続を閉じていました。");
+          MarkBroken("The peer had closed the connection when the callback returned.");
           break;
         }
 
-        _monitor.InitializationTransfer("受信", count);
+        _monitor.InitializationTransfer("received", count);
         Decoder.Append(_buffer, count);
         collected += count;
         if (collected > MaxCollectedBytes)
         {
           // 残りを通常の受信に回すと、接続直後の処理の内容が現れる。この接続は使わない
-          MarkBroken($"処理が戻った時点で、{MaxCollectedBytes / 1024 / 1024} MiB を超えるデータが届いていました。");
+          MarkBroken($"More than {MaxCollectedBytes / 1024 / 1024} MiB of data had arrived when the callback returned.");
           break;
         }
       }
@@ -195,7 +195,7 @@ public sealed class InitializationSession
     catch (Exception ex) when (ex is ObjectDisposedException or SocketException)
     {
       // 回収できなかった分を通常の受信に回さない
-      MarkBroken("処理が戻った時点で届いていたデータを、受け取れませんでした。");
+      MarkBroken("Could not read data that had arrived when the callback returned.");
     }
 
     return false;
@@ -208,16 +208,16 @@ public sealed class InitializationSession
     var step = Volatile.Read(ref _step);
     if (step == 0)
     {
-      return "送受信を始める前";
+      return "before any I/O";
     }
 
-    var name = $"{step} 番目の処理 {Volatile.Read(ref _stepName)}";
+    var name = $"step {step} ({Volatile.Read(ref _stepName)})";
     if (Volatile.Read(ref _state) == Busy)
     {
-      return $"{name} の途中";
+      return $"during {name}";
     }
 
-    return isFailure && Volatile.Read(ref _stepFailed) ? $"{name} の中" : $"{name} の後";
+    return isFailure && Volatile.Read(ref _stepFailed) ? $"in {name}" : $"after {name}";
   }
 
   private async Task<T> RunAsync<T>(string name, CancellationToken cancellationToken, Func<Task<T>> action)
@@ -226,9 +226,9 @@ public sealed class InitializationSession
     {
       case HandshakeComplete:
       case Ended:
-        throw new InvalidOperationException("接続直後の処理は終わっています。この session は使えません。");
+        throw new InvalidOperationException("Initialization has finished. This session is no longer available.");
       case Busy:
-        throw new InvalidOperationException("送受信は 1 つずつ行ってください。前の処理を await してから呼びます。");
+        throw new InvalidOperationException("Only one I/O operation may run at a time. Await the preceding operation first.");
     }
 
     Volatile.Write(ref _stepName, name);
@@ -253,7 +253,7 @@ public sealed class InitializationSession
     catch (Exception ex) when (ex is IOException or ObjectDisposedException or SocketException)
     {
       cancellationToken.ThrowIfCancellationRequested();
-      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "接続が切れました。", ex);
+      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "The connection was lost.", ex);
     }
     catch (FramingException ex)
     {
@@ -272,7 +272,7 @@ public sealed class InitializationSession
   private bool Break()
   {
     Volatile.Write(ref _stepFailed, true);
-    MarkBroken($"{DescribePosition(isFailure: true)}で送受信に失敗した後に、処理が戻りました。失敗した接続は使いません。");
+    MarkBroken($"The callback returned after an I/O failure {DescribePosition(isFailure: true)}. The connection will be discarded.");
     return false;
   }
 
@@ -300,7 +300,7 @@ public sealed class InitializationSession
 
     // 確かめた直後に書き始める。記録は利用側のロガーを呼ぶので、その時間で期限を過ぎないよう後にする
     var writing = _wire.WriteAsync(data);
-    _monitor.InitializationTransfer("送信", data.Length);
+    _monitor.InitializationTransfer("sent", data.Length);
     await writing.ConfigureAwait(false);
     _lastActivity = _age.Elapsed;
   }
@@ -348,8 +348,8 @@ public sealed class InitializationSession
     }
   }
 
-  private const string DeadlinePassed = "接続直後の処理の期限が過ぎたため、送りませんでした。";
-  private const string IntervalTooLong = "送信の間隔を空けると、期限までに送り始められないため、送りませんでした。";
+  private const string DeadlinePassed = "Nothing was sent because the initialization deadline expired.";
+  private const string IntervalTooLong = "Nothing was sent because the send interval would delay the write past the deadline.";
 
   /// <summary>書き始める前に待つ時間。</summary>
   /// <param name="lastActivity">最後に書き込みを終えた時刻か、電文を受け取った時刻。まだなければ null。</param>
@@ -373,10 +373,10 @@ public sealed class InitializationSession
     var count = await _wire.ReadAsync(_buffer).ConfigureAwait(false);
     if (count == 0)
     {
-      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "相手が接続を閉じました。");
+      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "The peer closed the connection.");
     }
 
-    _monitor.InitializationTransfer("受信", count);
+    _monitor.InitializationTransfer("received", count);
     return count;
   }
 
@@ -426,7 +426,7 @@ public sealed class InitializationSession
 
       if (index >= 0 || _raw.Count >= _framing.MaxFrameBytes)
       {
-        throw new FramingException($"上限の {_framing.MaxFrameBytes} バイトを受信しても、待っている文字列が現れませんでした。");
+        throw new FramingException($"The expected text was missing after the maximum of {_framing.MaxFrameBytes} bytes.");
       }
 
       var count = await ReadMoreAsync().ConfigureAwait(false);
@@ -509,7 +509,7 @@ internal static class Initialization
       }).Forget();
       return stopping.IsCancellationRequested
           ? null
-          : new Failure($"{stoppedAt}に、{options.InitializationTimeout.TotalSeconds:0.###} 秒の期限が切れました。");
+          : new Failure($"Initialization timed out after {options.InitializationTimeout.TotalSeconds:0.###} s {stoppedAt}.");
     }
 
     cancel.Dispose();
@@ -523,24 +523,24 @@ internal static class Initialization
     if (task.Exception?.InnerException is { } exception)
     {
       return exception is DeviceException device
-          ? new Failure($"{position}で、機器が拒否しました。", device.Message)
-          : new Failure($"{position}で、{Describe(exception)}");
+          ? new Failure($"The device rejected the request {position}.", device.Message)
+          : new Failure($"Failure {position}: {Describe(exception)}");
     }
 
     if (task.IsCanceled)
     {
-      return new Failure($"{position}で、キャンセルされました。");
+      return new Failure($"Initialization was canceled {position}.");
     }
 
     if (returnedNull)
     {
       // 設定し忘れた処理を、何もせずに成功したとみなさない
-      return new Failure("InitializeAsync が null を返しました。何もしない場合は Task.CompletedTask を返してください。");
+      return new Failure("InitializeAsync returned null. Return Task.CompletedTask if there is no work to do.");
     }
 
     if (wasBusy)
     {
-      return new Failure($"{position}で、送受信が終わる前に処理が戻りました。await を忘れていないか確認してください。");
+      return new Failure($"The callback returned {position} before I/O finished. Check for a missing await.");
     }
 
     if (session.BrokenReason is { } reason)
@@ -554,10 +554,10 @@ internal static class Initialization
   /// <summary>例外の説明。待っていた文字列などを含み得るため、例外のメッセージは使わない。<see cref="DeviceException"/> は呼び出し元で別に扱う。</summary>
   private static string Describe(Exception exception) => exception switch
   {
-    DenbunException { Reason: DenbunFailure.ConnectionLost } => "接続が切れました。",
-    DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
+    DenbunException { Reason: DenbunFailure.ConnectionLost } => "The connection was lost.",
+    DenbunException { Reason: DenbunFailure.ProtocolViolation } => "Could not parse the received data.",
     // この処理が自分で投げた、内容を含まない説明だけ
     DenbunException { Reason: DenbunFailure.QueueTimeout } queue => queue.Message,
-    _ => $"{exception.GetType().Name} が投げられました。",
+    _ => $"The callback threw {exception.GetType().Name}.",
   };
 }

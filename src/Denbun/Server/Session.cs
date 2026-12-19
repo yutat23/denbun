@@ -112,7 +112,7 @@ public sealed partial class Session
         e.Reason = (ex as DenbunException)?.Reason;
         e.IsCanceled = ex is OperationCanceledException;
         e.Delivery = (ex as DenbunException)?.Delivery ?? DeliveryState.NotSent;
-        e.Error = "端末への送信が失敗しました。";
+        e.Error = "Failed to send to the terminal.";
       });
       throw;
     }
@@ -138,7 +138,7 @@ public sealed partial class Session
       if (waiting > _options.MaxQueuedSends)
       {
         throw new DenbunException(DenbunFailure.QueueFull, DeliveryState.NotSent,
-            $"片道送信の待ち件数が上限の {_options.MaxQueuedSends} 件に達しています。");
+            $"The one-way send queue has reached its limit of {_options.MaxQueuedSends} messages.");
       }
 
       await _sending.WaitAsync(token).ConfigureAwait(false);
@@ -156,14 +156,14 @@ public sealed partial class Session
     {
       if (!IsConnected)
       {
-        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "相手は既に切断しています。");
+        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The peer has already disconnected.");
       }
 
       // 送るかどうかは、記録の前に決める。記録した後にやめると、送っていない電文が送信記録に残る
       cancellationToken.ThrowIfCancellationRequested();
 
       // 書き込んだ後に記録すると、それを受けた相手の次の電文の方が先に記録されることがある
-      Log("送信", text);
+      Log("Sent", text);
       Trace(TraceKind.Sending, e =>
       {
         e.CorrelationId = correlationId;
@@ -180,7 +180,7 @@ public sealed partial class Session
         Disconnect();
         throw new DenbunException(
             DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent,
-            $"{_options.SendTimeout.TotalSeconds:0.###} 秒以内に書き込めなかったため、切断しました。");
+            $"Disconnected because the write did not finish within {_options.SendTimeout.TotalSeconds:0.###} s.");
       }
 
       await write.ConfigureAwait(false);
@@ -188,7 +188,7 @@ public sealed partial class Session
     catch (Exception ex) when (ex is IOException or ObjectDisposedException)
     {
       Disconnect();
-      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "送信中に接続が切れました。", ex);
+      throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "The connection was lost while sending.", ex);
     }
     finally
     {
@@ -268,7 +268,7 @@ public sealed partial class Session
         }
         else if (item.Trace is { } trace)
         {
-          FinishRequest(trace, null, "処理を始める前に切断しました。");
+          FinishRequest(trace, null, "Disconnected before processing started.");
         }
       }
     }
@@ -287,7 +287,7 @@ public sealed partial class Session
         {
           decoder.ClearPending();
           var trace = new RequestTrace(frame.Sequence);
-          Log("受信", frame.ToString());
+          Log("Received", frame.ToString());
           Trace(TraceKind.Received, e =>
           {
             e.Frame = frame;
@@ -309,12 +309,12 @@ public sealed partial class Session
     }
     catch (FramingException ex)
     {
-      _logger.LogWarning("{Name}: セッション {Id} を切断します: {Reason}", _options.Name, Id, ex.Message);
+      _logger.LogWarning("{Name}: Disconnecting session {Id}: {Reason}", _options.Name, Id, ex.Message);
       Disconnect();
     }
     catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
     {
-      _logger.LogDebug(ex, "{Name}: セッション {Id} の受信が終わりました", _options.Name, Id);
+      _logger.LogDebug(ex, "{Name}: Session {Id} finished receiving", _options.Name, Id);
       Disconnect();
     }
     finally
@@ -324,7 +324,7 @@ public sealed partial class Session
       if (_incompleteData is not null)
       {
         _logger.LogWarning(
-            "{Name}: セッション {Id} で、終端のない受信データが残っていました。終端の設定が相手と合っているか確認してください: {Data}",
+            "{Name}: Session {Id} had data without a terminator. Check the peer's terminator settings: {Data}",
             _options.Name, Id, ControlText.Escape(_incompleteData));
       }
 
@@ -343,10 +343,10 @@ public sealed partial class Session
     {
       // 切断を確定したときだけ、理由を残す。停止などで先に切断していれば、無受信は理由ではない。
       // 確定した後に読み終えたデータは、もう処理しない
-      var reason = $"{idle.TotalSeconds:0.###} 秒、何も受信しなかったため切断しました。";
+      var reason = $"Disconnected after {idle.TotalSeconds:0.###} s without receiving data.";
       Volatile.Write(ref _disconnectReason, reason);
       read.Forget();
-      _logger.LogInformation("{Name}: セッション {Id}: {Reason}", _options.Name, Id, reason);
+      _logger.LogInformation("{Name}: Session {Id}: {Reason}", _options.Name, Id, reason);
       return 0;
     }
 
@@ -359,7 +359,7 @@ public sealed partial class Session
     if (!await write.CompletesWithinAsync(_options.BacklogTimeout, CancellationToken.None).ConfigureAwait(false))
     {
       // 受信を止めている間は相手の切断に気づけない。処理が切断を待っていると、いつまでも終わらない
-      _logger.LogWarning("{Name}: セッション {Id} を切断します: 受信した電文の処理が進みません", _options.Name, Id);
+      _logger.LogWarning("{Name}: Disconnecting session {Id}: processing stalled", _options.Name, Id);
       Disconnect();
     }
 
@@ -369,7 +369,7 @@ public sealed partial class Session
     }
     catch (OperationCanceledException)
     {
-      FinishRequest(trace, null, "処理待ちの列に入る前に切断しました。");
+      FinishRequest(trace, null, "Disconnected before the request could be queued.");
       throw;
     }
   }
@@ -390,18 +390,18 @@ public sealed partial class Session
     }
     catch (OperationCanceledException) when (!IsConnected)
     {
-      error = "処理中に切断しました。";
+      error = "Disconnected during processing.";
     }
     catch (DenbunException ex)
     {
-      error = reply is null ? "要求の処理中に通信が失敗しました。" : "返信に失敗しました。";
-      _logger.LogInformation("{Name}: セッション {Id} に返信できませんでした: {Reason}", _options.Name, Id, ex.Message);
+      error = reply is null ? "Communication failed while handling the request." : "Failed to send the reply.";
+      _logger.LogInformation("{Name}: Could not reply to session {Id}: {Reason}", _options.Name, Id, ex.Message);
     }
     catch (Exception ex)
     {
-      error = reply is null ? "要求の処理で例外が発生しました。" : "返信に失敗しました。";
+      error = reply is null ? "The request handler threw an exception." : "Failed to send the reply.";
       // 1 件の処理の失敗で、他の電文やセッションを巻き込まない
-      _logger.LogError(ex, "{Name}: セッション {Id} の電文の処理が例外を投げました", _options.Name, Id);
+      _logger.LogError(ex, "{Name}: A message handler for session {Id} threw an exception", _options.Name, Id);
     }
     finally
     {
@@ -429,7 +429,7 @@ public sealed partial class Session
   {
     if (_logger.IsEnabled(_messageLevel))
     {
-      _logger.Log(_messageLevel, "{Name}: セッション {Id} {Direction} {Message}", _options.Name, Id, direction, ControlText.Escape(text));
+      _logger.Log(_messageLevel, "{Name}: Session {Id} {Direction} {Message}", _options.Name, Id, direction, ControlText.Escape(text));
     }
   }
 }

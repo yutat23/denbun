@@ -254,7 +254,7 @@ internal static class Endpoints
         return;
     }
 
-    ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} を操作しました。{Action} {Rule} {SessionId}",
+    ui.Logger.LogInformation("Web UI ({RemoteAddress}) controlled {Name}: {Action} {Rule} {SessionId}",
         context.Connection.RemoteIpAddress, device.Server.Name, action, request.Rule, request.SessionId);
     await WriteAsync(200, result).ConfigureAwait(false);
 
@@ -307,12 +307,12 @@ internal static class Endpoints
     if (record)
     {
       ui.Logger.LogInformation(
-          "監視画面({RemoteAddress})から {Name} へ送信します: {Message}", remote, client.Name, JsonSerializer.Serialize(message));
+          "Web UI ({RemoteAddress}) sending to {Name}: {Message}", remote, client.Name, JsonSerializer.Serialize(message));
     }
     else
     {
       ui.Logger.LogInformation(
-          "監視画面({RemoteAddress})から {Name} へ {Length} 文字の電文を送信します(内容は記録しない設定です)", remote, client.Name, message.Length);
+          "Web UI ({RemoteAddress}) sending to {Name}: {Length} characters (content hidden)", remote, client.Name, message.Length);
     }
 
     // 結果の種類は、送信の呼び出しだけで決める。後でログや応答の書き込みに失敗しても、送っていないと取り違えない
@@ -350,23 +350,23 @@ internal static class Endpoints
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
     {
-      ui.Logger.LogInformation("監視画面({RemoteAddress})が閉じられたため、{Name} への送信の結果を待つのをやめました", remote, client.Name);
+      ui.Logger.LogInformation("Web UI ({RemoteAddress}) closed. No longer waiting for the send result for {Name}", remote, client.Name);
       return;
     }
 
     switch (outcome)
     {
       case SendOutcome.Written:
-        ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} への書き込みを終えました(応答は待っていません)", remote, client.Name);
+        ui.Logger.LogInformation("Web UI ({RemoteAddress}) finished writing to {Name} without waiting for a response", remote, client.Name);
         break;
       case SendOutcome.Answered:
-        ui.Logger.LogInformation("監視画面({RemoteAddress})から {Name} へ送信し、応答を受信しました", remote, client.Name);
+        ui.Logger.LogInformation("Web UI ({RemoteAddress}) sent a message to {Name} and received a response", remote, client.Name);
         break;
       default:
         // 内容を記録しない設定でも、送っていないのか届いたかどうか分からないのかは残す
         ui.Logger.LogWarning(
-            "監視画面({RemoteAddress})から {Name} への送信が失敗しました(結果: {Outcome}): {Error}",
-            remote, client.Name, outcome == SendOutcome.Unknown ? "届いたかどうか分からない" : "送っていない", logged);
+            "Web UI ({RemoteAddress}) failed to send to {Name} (outcome: {Outcome}): {Error}",
+            remote, client.Name, outcome == SendOutcome.Unknown ? "delivery unknown" : "not sent", logged);
         break;
     }
 
@@ -385,10 +385,10 @@ internal static class Endpoints
   /// </summary>
   private static string DescribeWithoutContent(Exception exception) => exception switch
   {
-    DenbunException { Reason: DenbunFailure.ProtocolViolation } => "受信データを解釈できませんでした。",
+    DenbunException { Reason: DenbunFailure.ProtocolViolation } => "Could not parse the received data.",
     DenbunException => exception.Message,
-    EncoderFallbackException => "文字コードで表せない文字が含まれています(内容を記録しない設定のため、文字は示しません)。",
-    _ => "電文を組み立てられませんでした。文字コードと終端を確かめてください(内容を記録しない設定のため、詳しい説明は示しません)。",
+    EncoderFallbackException => "The encoding cannot represent a character. The character is hidden because message recording is off.",
+    _ => "Could not build the message. Check the encoding and terminators. Details are hidden because message recording is off.",
   };
 
   /// <returns>大きすぎるか、形式が違えば null。</returns>

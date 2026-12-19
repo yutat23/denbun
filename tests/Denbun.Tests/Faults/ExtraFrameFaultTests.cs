@@ -250,7 +250,7 @@ public class ExtraFrameFaultTests
   }
 
   private static int Warnings(ListLogger<DenbunClient> logger, int number)
-      => logger.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("OnNotification が設定されていません") && e.Message.Contains($"OK {number}"));
+      => logger.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("without an OnNotification handler") && e.Message.Contains($"OK {number}"));
 
   /// <returns>同じ読み取りで届き、確かめ終えたら true。読み取りが分かれていたと記録で分かったら false。</returns>
   private static async Task<bool> TryTrailerAsync(bool failPending)

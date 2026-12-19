@@ -63,6 +63,9 @@ public sealed class DenbunException : Exception
   /// <summary>失敗した理由。</summary>
   public DenbunFailure Reason { get; }
 
+  /// <summary>応答待ちで期限を過ぎた場合に、その要求に適用した期限。それ以外は null。</summary>
+  public TimeSpan? ResponseTimeout { get; internal init; }
+
   /// <summary>電文が相手に届いた可能性があるか。送り直してよいかの判断に使う。</summary>
   public DeliveryState Delivery { get; }
 }
@@ -75,8 +78,8 @@ public sealed class DenbunCanceledException : OperationCanceledException
   internal DenbunCanceledException(DeliveryState delivery, CancellationToken cancellationToken)
       : base(
           delivery == DeliveryState.NotSent
-              ? "送信する前にキャンセルされました。"
-              : "キャンセルされましたが、電文は相手に届いた可能性があります。",
+              ? "Canceled before sending."
+              : "Canceled, but the message may have reached the peer.",
           cancellationToken)
   {
     Delivery = delivery;

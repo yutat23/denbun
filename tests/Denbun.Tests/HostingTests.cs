@@ -329,7 +329,7 @@ public class HostingTests
         .AddClient("a", Create.Options(1))
         .ConfigureOptions(o => o.Port = 0)));
 
-    Assert.Contains("クライアント a", error.Message);
+    Assert.Contains("client a", error.Message);
   }
 
   [Fact]
@@ -370,9 +370,9 @@ public class HostingTests
   }
 
   [Theory]
-  [InlineData("Denbun", "{ \"Denbun\": { \"Clinets\": { \"a\": { \"Port\": 1 } } } }", "項目名と")]
-  [InlineData("Denbun", "{ \"Denbun\": { \"Servers\": { \"a\": { \"Port\": 1 } } } }", "項目名と")]
-  [InlineData("Denbon", "{ \"Denbun\": { \"Clients\": { \"a\": { \"Port\": 1 } } } }", "設定にありません")]
+  [InlineData("Denbun", "{ \"Denbun\": { \"Clinets\": { \"a\": { \"Port\": 1 } } } }", "key name and")]
+  [InlineData("Denbun", "{ \"Denbun\": { \"Servers\": { \"a\": { \"Port\": 1 } } } }", "key name and")]
+  [InlineData("Denbon", "{ \"Denbun\": { \"Clients\": { \"a\": { \"Port\": 1 } } } }", "does not exist")]
   [InlineData("Denbun:Clients", "{ \"Denbun\": { \"Clients\": { \"a\": { \"Port\": 1 } } } }", "GetSection(\"Denbun\")")]
   public void 設定の場所を間違えて1台も登録されないときは_場所を示す例外になる(string path, string json, string hint)
   {
@@ -429,7 +429,7 @@ public class HostingTests
 
     var error = Assert.ThrowsAny<Exception>(() => provider.GetRequiredService<IDenbunClientRegistry>());
 
-    Assert.Contains("Configure に渡した処理の中で", (error as InvalidOperationException ?? error.InnerException)?.Message);
+    Assert.Contains("a Configure callback", (error as InvalidOperationException ?? error.InnerException)?.Message);
   }
 
   [Fact]

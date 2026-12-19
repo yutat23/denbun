@@ -110,6 +110,7 @@ internal abstract class Target(string id, History history, bool recordMessages, 
       Size = e.Kind is TraceKind.Sending or TraceKind.Received ? payload.Length : null,
       Ms = e.Elapsed?.TotalMilliseconds,
       Reason = e.Reason?.ToString(),
+      ResponseTimeoutMs = e.ResponseTimeout?.TotalMilliseconds,
       Delivery = e.Delivery?.ToString(),
       Canceled = e.IsCanceled,
       Ignored = e.IsIgnored,
@@ -133,7 +134,7 @@ internal abstract class Target(string id, History history, bool recordMessages, 
   {
     if (RecordMessages)
     {
-      return e.DeviceMessage is null ? e.Error : $"{e.Error} 機器の説明: {e.DeviceMessage}";
+      return e.DeviceMessage is null ? e.Error : $"{e.Error} Device message: {e.DeviceMessage}";
     }
 
     // 受信ヘッダーの値や利用側の説明を含み得る。履歴と現在の状態で同じ説明を使う。
@@ -141,7 +142,7 @@ internal abstract class Target(string id, History history, bool recordMessages, 
     {
       TraceKind.Rejected => null,
       TraceKind.Disconnected when e.Session is not null => null,
-      _ when e.Reason == DenbunFailure.ProtocolViolation => "受信データを解釈できませんでした。",
+      _ when e.Reason == DenbunFailure.ProtocolViolation => "Could not parse the received data.",
       _ => e.Error,
     };
   }

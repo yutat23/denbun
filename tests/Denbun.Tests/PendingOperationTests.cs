@@ -98,7 +98,7 @@ public class PendingOperationTests
     Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.PossiblySent), (a.Reason, a.Delivery));
     Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (b.Reason, b.Delivery));
     Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (c.Reason, c.Delivery));
-    Assert.Contains("送信を待っている間に接続が切れました", b.Message, StringComparison.Ordinal);
+    Assert.Contains("The connection was lost while waiting to send", b.Message, StringComparison.Ordinal);
 
     using var again = await device.AcceptAsync();
     await again.AssertSilentAsync();

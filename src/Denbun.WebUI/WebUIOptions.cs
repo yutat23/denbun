@@ -48,30 +48,30 @@ public sealed class WebUIOptions
   {
     if (!IPAddress.TryParse(Address, out var address))
     {
-      throw new ArgumentException($"{nameof(Address)} は IP アドレスで指定してください: {Address}");
+      throw new ArgumentException($"{nameof(Address)} must be an IP address. Received: {Address}");
     }
 
     if (Port is < 0 or > 65535)
     {
-      throw new ArgumentException($"{nameof(Port)} は 0 から 65535 で指定してください: {Port}");
+      throw new ArgumentException($"{nameof(Port)} must be between 0 and 65535. Received: {Port}");
     }
 
     if (HistoryCapacity < 1)
     {
-      throw new ArgumentException($"{nameof(HistoryCapacity)} は 1 以上にしてください。");
+      throw new ArgumentException($"{nameof(HistoryCapacity)} must be at least 1.");
     }
 
     var hasToken = !string.IsNullOrWhiteSpace(SendToken);
     if (SendToken is not null && !hasToken)
     {
-      throw new ArgumentException($"{nameof(SendToken)} に空文字は指定できません。");
+      throw new ArgumentException($"{nameof(SendToken)} cannot be blank.");
     }
 
     if ((AllowSend || AllowEmulatorControl) && !hasToken && Port is not null && !IPAddress.IsLoopback(address))
     {
       throw new ArgumentException(
-          $"他の PC から開ける画面で {nameof(AllowSend)} または {nameof(AllowEmulatorControl)} を有効にするには、{nameof(SendToken)} を指定してください。" +
-          "指定しないと、画面を開ける人は誰でも機器を操作できます。");
+          $"Set {nameof(SendToken)} to enable {nameof(AllowSend)} or {nameof(AllowEmulatorControl)} on a web UI accessible from other machines. " +
+          "Otherwise anyone with access to the page could operate the device.");
     }
 
     return (WebUIOptions)MemberwiseClone();

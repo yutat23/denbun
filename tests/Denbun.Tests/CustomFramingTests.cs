@@ -80,9 +80,9 @@ public class CustomFramingTests
   }
 
   [Theory]
-  [InlineData(0xFE, "長さを決められませんでした(FormatException)")]
-  [InlineData(0xFF, "上限の 100 バイトを受信しても")]
-  [InlineData(0xFD, "電文の長さが不正です: 256")]
+  [InlineData(0xFE, "determine the frame length (FormatException)")]
+  [InlineData(0xFF, "after the maximum of 100 bytes")]
+  [InlineData(0xFD, "Invalid frame length: 256")]
   public void 長さを決められない電文は_接続を作り直す理由になる(byte first, string expected)
   {
     var framing = Framing.Custom(

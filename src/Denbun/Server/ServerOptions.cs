@@ -101,17 +101,17 @@ public sealed class ServerOptions
   {
     if (Address is null)
     {
-      throw new ArgumentException($"{nameof(Address)} を指定してください。");
+      throw new ArgumentException($"{nameof(Address)} is required.");
     }
 
     if (Port is < 0 or > 65535)
     {
-      throw new ArgumentException($"{nameof(Port)} は 0 から 65535 で指定してください: {Port}");
+      throw new ArgumentException($"{nameof(Port)} must be between 0 and 65535. Received: {Port}");
     }
 
     if (Framing is null)
     {
-      throw new ArgumentException($"{nameof(Framing)} を指定してください。例: Framing.Delimited(Encoding.ASCII, \"\\r\")");
+      throw new ArgumentException($"{nameof(Framing)} is required. Example: Framing.Delimited(Encoding.ASCII, \"\\r\")");
     }
 
     Timeouts.Validate(RegistrationTimeout, nameof(RegistrationTimeout));
@@ -119,19 +119,19 @@ public sealed class ServerOptions
     Timeouts.Validate(ResponseTimeout, nameof(ResponseTimeout));
     if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)
     {
-      throw new ArgumentException("要求の待ち件数と応答電文数の上限は 1 以上にしてください。");
+      throw new ArgumentException("The limits for queued requests and response frames must both be at least 1.");
     }
 
     if (MaxQueuedSends < 1)
     {
-      throw new ArgumentException($"{nameof(MaxQueuedSends)} は 1 以上にしてください: {MaxQueuedSends}");
+      throw new ArgumentException($"{nameof(MaxQueuedSends)} must be at least 1. Received: {MaxQueuedSends}");
     }
 
     Timeouts.Validate(SendTimeout, nameof(SendTimeout));
     Timeouts.Validate(DisconnectGracePeriod, nameof(DisconnectGracePeriod));
     if (MaxConnections is < 1)
     {
-      throw new ArgumentException($"{nameof(MaxConnections)} は 1 以上か、無制限の null にしてください: {MaxConnections}");
+      throw new ArgumentException($"{nameof(MaxConnections)} must be at least 1 or null for unlimited connections. Received: {MaxConnections}");
     }
 
     if (ReceiveIdleTimeout is { } idle)

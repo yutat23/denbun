@@ -66,7 +66,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   public void Connected(int failures)
   {
     logger.LogInformation(
-        "{Name}: {Host}:{Port} に接続しました(失敗 {Failures} 回の後)", options.Name, options.Host, options.Port, failures);
+        "{Name}: Connected to {Host}:{Port} after {Failures} failed attempts", options.Name, options.Host, options.Port, failures);
     if (trace.IsEnabled)
     {
       trace.Publish(new TraceEventArgs(TraceKind.Connected));
@@ -81,7 +81,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     logger.Log(
         failures == 1 ? LogLevel.Warning : LogLevel.Debug,
         exception,
-        "{Name}: {Host}:{Port} に接続できません({Failures} 回目)",
+        "{Name}: Could not connect to {Host}:{Port} (attempt {Failures})",
         options.Name, options.Host, options.Port, failures);
     if (trace.IsEnabled)
     {
@@ -96,12 +96,12 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   /// <returns>呼び出し側に返す説明。<paramref name="deviceMessage"/> も含む。</returns>
   public string InitializationFailed(string message, string? deviceMessage, int failures)
   {
-    var error = $"接続直後の処理に失敗しました。{message}";
-    var detailed = deviceMessage is null ? error : $"{error}機器の説明: {deviceMessage}";
+    var error = $"Connection initialization failed. {message}";
+    var detailed = deviceMessage is null ? error : $"{error} Device message: {deviceMessage}";
 
     // 説明は利用側が書くので、受信内容が入っていることがある。監視画面などが別に扱えるよう、分けて残す
     RecordError(error, deviceMessage);
-    logger.LogWarning("{Name}: {Error}({Failures} 回目)", options.Name, detailed, failures);
+    logger.LogWarning("{Name}: {Error} (attempt {Failures})", options.Name, detailed, failures);
     if (trace.IsEnabled)
     {
       trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error, DeviceMessage = deviceMessage });
@@ -120,7 +120,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     catch (AggregateException ex)
     {
       logger.LogError(
-          "{Name}: 接続直後の処理で、キャンセル時に呼ばれた処理が例外を投げました: {Types}",
+          "{Name}: Cancellation callbacks threw during connection initialization: {Types}",
           options.Name,
           string.Join(", ", ex.InnerExceptions.Select(e => e.GetType().Name)));
     }
@@ -128,11 +128,11 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   /// <summary>接続直後の送受信。内容は秘密を含み得るので、種類とバイト数だけを残す。</summary>
   public void InitializationTransfer(string direction, int bytes)
-      => logger.LogDebug("{Name}: 接続直後の処理で{Direction} {Bytes} バイト", options.Name, direction, bytes);
+      => logger.LogDebug("{Name}: Initialization: {Direction} {Bytes} bytes", options.Name, direction, bytes);
 
   /// <summary>接続直後の処理が終わる前に届いたバイトを含む電文。内容を残さずに捨てる。</summary>
   public void HiddenFrame(int bytes)
-      => logger.LogDebug("{Name}: 接続直後の処理の間に届いたデータを含む電文を捨てました({Bytes} バイト)", options.Name, bytes);
+      => logger.LogDebug("{Name}: Discarded a frame containing data received during initialization ({Bytes} bytes)", options.Name, bytes);
 
   /// <param name="reason">接続が終わった理由。</param>
   /// <param name="incompleteData">終端が届かずに残っていたデータ。</param>
@@ -143,6 +143,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       trace.Publish(new TraceEventArgs(TraceKind.Disconnected)
       {
         Reason = reason.Failure,
+        ResponseTimeout = reason.ResponseTimeout,
         Error = reason.Message,
         IncompleteData = incompleteData,
       });
@@ -150,26 +151,26 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
     if (reason.Failure == DenbunFailure.Stopped)
     {
-      logger.LogInformation("{Name}: 切断しました", options.Name);
+      logger.LogInformation("{Name}: Disconnected", options.Name);
       return;
     }
 
     // 長さを読む処理の例外には受信内容が入り得る。呼び出し側にだけ元の例外を渡す
     logger.LogWarning(reason.Exception is FramingException ? null : reason.Exception,
-        "{Name}: 接続を失いました: {Reason}", options.Name, options.SuppressMessageContent ? reason.Failure : reason.Message);
+        "{Name}: Connection lost: {Reason}", options.Name, options.SuppressMessageContent ? reason.Failure : reason.Message);
     if (incompleteData is not null)
     {
       logger.LogWarning(
-          "{Name}: 終端のない受信データが残っていました。終端の設定が機器と合っているか確認してください: {Data}",
+          "{Name}: Received data without a terminator. Check the device's terminator settings: {Data}",
           options.Name, ControlText.Escape(incompleteData));
     }
   }
 
   public void Crashed(Exception exception)
-      => logger.LogCritical(exception, "{Name}: 想定外の例外で停止しました", options.Name);
+      => logger.LogCritical(exception, "{Name}: Stopped due to an unexpected exception", options.Name);
 
   public void ReconnectStopped(int attempts)
-      => logger.LogWarning("{Name}: 再接続の設定により停止しました。再試行 {Attempts} 回", options.Name, attempts);
+      => logger.LogWarning("{Name}: Reconnect policy stopped the client after {Attempts} retries", options.Name, attempts);
 
   public void Cancel(CancellationTokenSource source) => source.CancelSafely(logger);
 
@@ -180,7 +181,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     {
       foreach (var message in messages)
       {
-        logger.Log(MessageLevel, "{Name}: 送信 {Message}", options.Name, ControlText.Escape(message));
+        logger.Log(MessageLevel, "{Name}: Sent {Message}", options.Name, ControlText.Escape(message));
       }
     }
 
@@ -218,7 +219,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   /// <summary>仕様書と見比べられるよう、解釈できなかった応答をそのまま残す。例外は、続く切断の記録に残る。</summary>
   public void Uninterpretable(Response response)
       => logger.LogWarning(
-          "{Name}: 応答を解釈できないため、接続を作り直します: {Response}",
+          "{Name}: Could not parse the response. Reconnecting: {Response}",
           options.Name, string.Join(" ", response.Frames.Select(static f => ControlText.Escape(f.ToString()))));
 
   /// <param name="operation">失敗した操作。</param>
@@ -231,6 +232,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       var e = CreateTrace(TraceKind.Failed, operation, elapsed);
       e.Error = exception.Message;
       e.Reason = (exception as DenbunException)?.Reason;
+      e.ResponseTimeout = (exception as DenbunException)?.ResponseTimeout;
       e.Delivery = exception is DenbunCanceledException canceled ? canceled.Delivery : (exception as DenbunException)?.Delivery;
       e.IsCanceled = exception is OperationCanceledException;
       trace.Publish(e);
@@ -254,7 +256,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   {
     if (logger.IsEnabled(MessageLevel))
     {
-      logger.Log(MessageLevel, "{Name}: 送信(要求への返信) {Message}", options.Name, ControlText.Escape(text));
+      logger.Log(MessageLevel, "{Name}: Sent reply {Message}", options.Name, ControlText.Escape(text));
     }
 
     if (trace.IsEnabled)
@@ -265,12 +267,12 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   public void RequestNotHandled(Frame frame)
       => logger.LogWarning(
-          "{Name}: 機器からの要求に返信できません。OnRequest で処理を設定してください: {Message}",
+          "{Name}: No handler for the device request. Register one with OnRequest: {Message}",
           options.Name, ControlText.Escape(frame.ToString()));
 
   public void RequestFailed(Frame frame, Exception exception)
       => logger.LogError(
-          exception, "{Name}: 機器からの要求の処理が失敗しました: {Message}", options.Name, ControlText.Escape(frame.ToString()));
+          exception, "{Name}: Failed to handle the device request: {Message}", options.Name, ControlText.Escape(frame.ToString()));
 
   /// <param name="frame">受信した電文。</param>
   /// <param name="operation">応答とした操作。応答でなければ null。</param>
@@ -289,9 +291,9 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     {
       logger.Log(
           level,
-          "{Name}: 受信({Kind}) {Message}",
+          "{Name}: Received ({Kind}) {Message}",
           options.Name,
-          kind switch { FrameKind.Ignore => "無視", FrameKind.Request => "要求", _ => operation is null ? "通知" : "応答" },
+          kind switch { FrameKind.Ignore => "ignored", FrameKind.Request => "request", _ => operation is null ? "notification" : "response" },
           ControlText.Escape(frame.ToString()));
     }
 

@@ -143,7 +143,7 @@ public class TraceTests
         Request.Raw("Q"u8.ToArray()).Parse(static _ => 0), TimeSpan.FromSeconds(10), static (_, _) => Task.CompletedTask);
     await link.ReadBytesAsync(1);
     await link.WriteAsync("ABCD");
-    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("定期照会に失敗", StringComparison.Ordinal)), "定期照会の失敗");
+    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("Poll failed", StringComparison.Ordinal)), "定期照会の失敗");
     await client.StopAsync();
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(exception.Message, StringComparison.Ordinal));
     Assert.DoesNotContain(logger.Exceptions, e => e.ToString().Contains(exception.Message, StringComparison.Ordinal));
@@ -247,16 +247,21 @@ public class TraceTests
     client.Start();
     using var link = await device.AcceptAsync();
 
-    var request = client.RequestAsync("P");
+    var deadline = TimeSpan.FromMilliseconds(450);
+    var request = client.RequestAsync(Request.Create("P").WithResponseTimeout(deadline));
     await link.ReadAsync();
     await link.WriteAsync("status=on!");
-    await Create.FailureAsync(request);
+    var error = await Create.FailureAsync(request);
+    Assert.Equal(deadline, error.ResponseTimeout);
+    Assert.Equal("Response timed out after 0.45 s.", error.Message);
 
     await Wait.UntilAsync(() => traces.Any(e => e.Kind == TraceKind.Disconnected), "切断");
     var failed = traces.Single(e => e.Kind == TraceKind.Failed);
     Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failed.Reason, failed.Delivery));
+    Assert.Equal(deadline, failed.ResponseTimeout);
+    Assert.Equal(deadline, traces.First(e => e.Kind == TraceKind.Disconnected).ResponseTimeout);
     Assert.Equal("status=on!", traces.First(e => e.Kind == TraceKind.Disconnected).IncompleteData);
-    Assert.Contains(logger.Entries, e => e.Message.Contains("終端の設定") && e.Message.Contains("status=on!"));
+    Assert.Contains(logger.Entries, e => e.Message.Contains("terminator settings") && e.Message.Contains("status=on!"));
   }
 
   [Fact]

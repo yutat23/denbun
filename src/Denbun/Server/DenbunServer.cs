@@ -162,7 +162,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   {
     if (string.IsNullOrWhiteSpace(terminalId))
     {
-      throw new ArgumentException("端末 ID を指定してください。", nameof(terminalId));
+      throw new ArgumentException("Specify a terminal ID.", nameof(terminalId));
     }
 
     lock (_gate)
@@ -202,7 +202,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     {
       if (_listener is not null)
       {
-        throw new InvalidOperationException("Handle は StartAsync より前に呼んでください。");
+        throw new InvalidOperationException("Call Handle before StartAsync.");
       }
 
       if (handler is null)
@@ -235,7 +235,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
         return Task.CompletedTask;
       }
 
-      var handler = _handler ?? throw new InvalidOperationException("先に Handle で受信処理を設定してください。");
+      var handler = _handler ?? throw new InvalidOperationException("Register a message handler with Handle first.");
       var listener = new Socket(_options.Address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
       try
       {
@@ -253,7 +253,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       _accepting = Task.Run(() => AcceptAsync(listener, handler), CancellationToken.None);
     }
 
-    _logger.LogInformation("{Name}: ポート {Port} で待ち受けを始めました", Name, Port);
+    _logger.LogInformation("{Name}: Listening on port {Port}", Name, Port);
     return Task.CompletedTask;
   }
 
@@ -287,7 +287,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     await WaitAsync(Task.WhenAll([accepting, .. running]), cancellationToken).ConfigureAwait(false);
     if (listener is not null)
     {
-      _logger.LogInformation("{Name}: 停止しました", Name);
+      _logger.LogInformation("{Name}: Stopped", Name);
     }
   }
 
@@ -329,7 +329,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
         }
 
         // ハンドル不足などの一時的な失敗で、待ち受けそのものを終わらせない
-        _logger.LogError(ex, "{Name}: 接続の受け付けに失敗しました", Name);
+        _logger.LogError(ex, "{Name}: Could not accept the connection", Name);
         await Task.Delay(100).ConfigureAwait(false);
         continue;
       }
@@ -341,7 +341,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
       {
         // 受け付けた直後に相手が切断した
-        _logger.LogDebug(ex, "{Name}: 接続はすぐに切断されました", Name);
+        _logger.LogDebug(ex, "{Name}: The peer disconnected immediately", Name);
         socket.Dispose();
       }
     }
@@ -389,12 +389,12 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     var refused = _refusalWarning.Record();
     if (refused == 0)
     {
-      _logger.LogDebug("{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を拒否しました", Name, _options.MaxConnections, remote);
+      _logger.LogDebug("{Name}: Connection limit of {Max} reached. Refused connection from {RemoteEndPoint}", Name, _options.MaxConnections, remote);
     }
     else
     {
       _logger.LogWarning(
-          "{Name}: 接続数が上限の {Max} に達しているため、{RemoteEndPoint} からの接続を拒否しました(前回の警告から {Refused} 件。以後 {Interval} 秒間はデバッグログだけに残します)",
+          "{Name}: Connection limit of {Max} reached. Refused connection from {RemoteEndPoint} ({Refused} since the last warning). Logging refusals at Debug for the next {Interval} seconds",
           Name, _options.MaxConnections, remote, refused, RefusalWarningInterval.TotalSeconds);
     }
   }
@@ -414,7 +414,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
         }
       }
 
-      _logger.LogInformation("{Name}: セッション {Id} が {RemoteEndPoint} から接続しました", Name, session.Id, session.RemoteEndPoint);
+      _logger.LogInformation("{Name}: Session {Id} connected from {RemoteEndPoint}", Name, session.Id, session.RemoteEndPoint);
       session.TraceConnected();
       announced = true;
       Raise(SessionConnected, session);
@@ -422,7 +422,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     }
     catch (Exception ex)
     {
-      _logger.LogError(ex, "{Name}: セッション {Id} が想定外の例外で終わりました", Name, session.Id);
+      _logger.LogError(ex, "{Name}: Session {Id} ended with an unexpected exception", Name, session.Id);
     }
     finally
     {
@@ -434,7 +434,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
       if (announced)
       {
-        _logger.LogInformation("{Name}: セッション {Id} が切断しました", Name, session.Id);
+        _logger.LogInformation("{Name}: Session {Id} disconnected", Name, session.Id);
         Raise(SessionDisconnected, session);
       }
     }
@@ -451,7 +451,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       }
       catch (Exception ex)
       {
-        _logger.LogError(ex, "{Name}: イベントの処理が例外を投げました", Name);
+        _logger.LogError(ex, "{Name}: An event handler threw an exception", Name);
       }
     }
   }

@@ -486,7 +486,7 @@ public class WebUITests
       }
 
       Assert.Equal(record, texts.Any(static t => t.Contains("re:PW-4271")));
-      Assert.Contains("機器が拒否しました", failed.Value.GetProperty("error").GetString());
+      Assert.Contains("The device rejected the request", failed.Value.GetProperty("error").GetString());
     }
 
     // 失敗した後に画面を開く
@@ -502,7 +502,7 @@ public class WebUITests
       var update = (await stream.ReadAsync()).Data;
       var target = update.GetProperty("targets").EnumerateArray().Single(t => t.GetProperty("name").GetString() == "ログインする機器");
       var failed = update.GetProperty("entries").EnumerateArray().Single(e => e.GetProperty("kind").GetString() == "connectFailed");
-      Assert.Contains("機器が拒否しました", target.GetProperty("problem").GetString());
+      Assert.Contains("The device rejected the request", target.GetProperty("problem").GetString());
       Assert.Equal(record, target.GetProperty("problem").GetString()!.Contains("re:PW-4271"));
       Assert.Equal(record, failed.GetProperty("error").GetString()!.Contains("re:PW-4271"));
       Assert.Equal(record, update.GetRawText().Contains("re:PW-4271"));
@@ -524,17 +524,17 @@ public class WebUITests
     using var unencodable = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SECRET\u3042" });
     var unencodableError = (await unencodable.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()!;
     Assert.Equal(record, unencodableError.Contains("3042", StringComparison.Ordinal));
-    Assert.Equal(!record, unencodableError.Contains("文字コードで表せない文字", StringComparison.Ordinal));
+    Assert.Equal(!record, unencodableError.Contains("encoding cannot represent", StringComparison.Ordinal));
 
     var logs = site.Logs.Messages;
     Assert.Contains(logs, m => m.Contains("127.0.0.1", StringComparison.Ordinal) && m.Contains(site.Client.Name, StringComparison.Ordinal)
-        && m.Contains("応答を受信しました", StringComparison.Ordinal));
-    Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains(record ? "応答" : "ResponseTimeout", StringComparison.Ordinal)
-        && m.Contains("結果: 届いたかどうか分からない", StringComparison.Ordinal));
-    Assert.Contains(logs, m => m.Contains("失敗しました", StringComparison.Ordinal) && m.Contains("結果: 送っていない", StringComparison.Ordinal));
+        && m.Contains("received a response", StringComparison.Ordinal));
+    Assert.Contains(logs, m => m.Contains("failed to send", StringComparison.Ordinal) && m.Contains(record ? "Response" : "ResponseTimeout", StringComparison.Ordinal)
+        && m.Contains("outcome: delivery unknown", StringComparison.Ordinal));
+    Assert.Contains(logs, m => m.Contains("failed to send", StringComparison.Ordinal) && m.Contains("outcome: not sent", StringComparison.Ordinal));
     Assert.Equal(record, logs.Any(m => m.Contains("SECRETCMD", StringComparison.Ordinal)));
     Assert.Equal(record, logs.Any(m => m.Contains("SILENT", StringComparison.Ordinal)));
-    Assert.Equal(!record, logs.Any(m => m.Contains("9 文字", StringComparison.Ordinal)));
+    Assert.Equal(!record, logs.Any(m => m.Contains("9 characters", StringComparison.Ordinal)));
     Assert.Equal(record, logs.Any(m => m.Contains("3042", StringComparison.Ordinal)));
   }
 
@@ -551,8 +551,8 @@ public class WebUITests
   }
 
   [Theory]
-  [InlineData(false, "応答を受信しました")]
-  [InlineData(true, "書き込みを終えました")]
+  [InlineData(false, "received a response")]
+  [InlineData(true, "finished writing")]
   public async Task 送った後のログが失敗しても_送っていないとは返さない(bool noResponse, string log)
   {
     await using var site = await Site.StartAsync(o => o.AllowSend = true);
@@ -609,7 +609,7 @@ public class WebUITests
 
     Assert.Equal(record, error.Contains("4271", StringComparison.Ordinal));
     Assert.Equal(record, site.Logs.Messages.Any(static m => m.Contains("4271", StringComparison.Ordinal)));
-    Assert.Equal(!record, error.Contains("文字コードと終端", StringComparison.Ordinal));
+    Assert.Equal(!record, error.Contains("encoding and terminators", StringComparison.Ordinal));
   }
 
   /// <summary>ASCII と同じだが、~ を含む文字列では、その文字列を入れた例外を投げる文字コード。</summary>
@@ -724,7 +724,7 @@ public class WebUITests
     using var failed = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT" });
     Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
     var failure = await failed.Content.ReadFromJsonAsync<JsonElement>();
-    Assert.Contains("応答", failure.GetProperty("error").GetString());
+    Assert.Contains("Response", failure.GetProperty("error").GetString());
 
     // 書いた後に応答が来なかったので、届いたかどうか分からない
     Assert.Equal("unknown", failure.GetProperty("outcome").GetString());

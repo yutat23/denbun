@@ -65,7 +65,7 @@ public static class DenbunWebUIExtensions
   {
     ArgumentNullException.ThrowIfNull(endpoints);
     var ui = endpoints.ServiceProvider.GetService<DenbunWebUI>()
-        ?? throw new InvalidOperationException("先に services.AddDenbunWebUI() を呼んでください。");
+        ?? throw new InvalidOperationException("Call services.AddDenbunWebUI() first.");
     return ui.Options.Enabled
         ? Endpoints.Map(endpoints, ui, pattern, isLocal: false)
         : endpoints.MapGroup(pattern);
@@ -87,7 +87,7 @@ internal sealed class DenbunWebUIHostedService(DenbunWebUI ui) : IHostedLifecycl
     catch (IOException ex)
     {
       // 監視画面のポートが使えないだけで、機器を制御するアプリを止めない
-      ui.Logger.LogError(ex, "監視画面を開始できませんでした。ポート {Port} が使われていないか確認してください", ui.Options.Port);
+      ui.Logger.LogError(ex, "Could not start the web UI. Check whether port {Port} is in use", ui.Options.Port);
     }
   }
 

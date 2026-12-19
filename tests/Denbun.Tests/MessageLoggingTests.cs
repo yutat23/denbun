@@ -59,7 +59,7 @@ public class MessageLoggingTests
       await link.WriteAsync("SECRET");
     }
 
-    await Wait.UntilAsync(() => log.Entries.Any(e => e.Message.Contains("終端のない")), "未完成の警告");
+    await Wait.UntilAsync(() => log.Entries.Any(e => e.Message.Contains("without a terminator")), "未完成の警告");
     AssertHidden(log);
   }
 

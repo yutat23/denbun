@@ -62,7 +62,7 @@ public class ClientTests
     }, logger);
 
     // 100 + 200 + 400 ミリ秒の後、次の待ち時間は 800 ミリ秒になる
-    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("接続できません")) == 4, "4 回の接続失敗");
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("Could not connect")) == 4, "4 回の接続失敗");
     await Task.Delay(150);
     var watch = System.Diagnostics.Stopwatch.StartNew();
 
@@ -84,7 +84,7 @@ public class ClientTests
     }, logger);
 
     // 接続の拒否が分かるまでの時間は OS で異なるので、回数ではなく間隔を確かめる
-    int Failures() => logger.Entries.Count(e => e.Message.Contains("接続できません"));
+    int Failures() => logger.Entries.Count(e => e.Message.Contains("Could not connect"));
     await Wait.UntilAsync(() => Failures() >= 1, "最初の接続失敗");
     var watch = System.Diagnostics.Stopwatch.StartNew();
     while (Failures() < 5)
@@ -321,8 +321,8 @@ public class ClientTests
       await entered.Task.WaitAsync(Wait.Limit);
       await link.WriteAsync(string.Concat(Enumerable.Repeat("N\r", 11_000)));
       await Wait.UntilAsync(() => client.GetSnapshot().DroppedNotifications == 10_000, "破棄");
-      var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("破棄しました", StringComparison.Ordinal));
-      Assert.Contains("前回の警告から 1 件、累計 1 件", warning.Message);
+      var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Dropped", StringComparison.Ordinal));
+      Assert.Contains("since the last warning: 1 (1 total)", warning.Message);
     }
     finally
     {
@@ -349,9 +349,9 @@ public class ClientTests
       await client.RequestAsync("A");
     }
 
-    var messages = logger.Entries.Select(e => e.Message).Where(m => m.Contains("送信") || m.Contains("受信")).ToArray();
+    var messages = logger.Entries.Select(e => e.Message).Where(m => m.Contains("Sent") || m.Contains("Received")).ToArray();
     Assert.Equal(600, messages.Length);
-    Assert.All(messages.Chunk(2), pair => Assert.True(pair[0].Contains("送信 A") && pair[1].Contains("受信(応答) re:A")));
+    Assert.All(messages.Chunk(2), pair => Assert.True(pair[0].Contains("Sent A") && pair[1].Contains("Received (response) re:A")));
     Assert.Equal((300L, 300L), (client.GetSnapshot().MessagesSent, client.GetSnapshot().MessagesReceived));
   }
 
@@ -504,7 +504,7 @@ public class ClientTests
     var logger = new ListLogger<DenbunClient>();
     await using var client = Create.Started(GetUnusedPort(), logger: logger);
 
-    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("接続できません")) >= 4, "接続の失敗");
+    await Wait.UntilAsync(() => logger.Entries.Count(e => e.Message.Contains("Could not connect")) >= 4, "接続の失敗");
 
     Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
   }

@@ -215,7 +215,7 @@ public class InvariantTests
         System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
     holder.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
     await using var client = Create.Started(((System.Net.IPEndPoint)holder.LocalEndPoint!).Port, logger: logger);
-    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("接続できません")), "接続の失敗");
+    await Wait.UntilAsync(() => logger.Entries.Any(e => e.Message.Contains("Could not connect")), "接続の失敗");
 
     var failure = await Create.FailureAsync(client.RequestAsync(Request.Create("B").WithQueueTimeout(Short)));
 

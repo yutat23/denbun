@@ -17,7 +17,7 @@ public sealed partial class Session
 
     if (trace is not null)
     {
-      FinishRequest(trace, null, "処理待ちの件数が上限を超えました。");
+      FinishRequest(trace, null, "The pending request limit was exceeded.");
     }
 
     return false;
@@ -49,7 +49,7 @@ public sealed partial class Session
   }
 
   private SessionRequests Requests => _requests
-      ?? throw new InvalidOperationException("サーバーから要求を送るには ServerOptions.Classify で応答を区別してください。");
+      ?? throw new InvalidOperationException("To send requests from the server, use ServerOptions.Classify to identify responses.");
 
   // クライアントと同じ期限、応答判定、キャンセルの処理を使う。再接続はせず、列もこの接続だけで使う。
   private sealed class SessionRequests
@@ -62,7 +62,7 @@ public sealed partial class Session
     {
       _options = new ClientOptions
       {
-        Name = $"{options.Name} セッション {session.Id}",
+        Name = $"{options.Name} session {session.Id}",
         Framing = options.Framing,
         Classify = options.Classify,
         QueueTimeout = options.QueueTimeout,

@@ -87,7 +87,7 @@ public class PollTests
     await next.WriteAsync("OK\r");
     await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == 1, "再開後の照会");
     Assert.Equal(0, client.GetPolls()[0].FailureCount);
-    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("定期照会が停止しました", StringComparison.Ordinal));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("Polling stopped", StringComparison.Ordinal));
   }
 
   [Fact]

@@ -18,7 +18,7 @@ internal sealed class DelimitedFraming : Framing
 
     if (maxFrameBytes <= 0)
     {
-      throw new ArgumentOutOfRangeException(nameof(maxFrameBytes), "1 以上を指定してください。");
+      throw new ArgumentOutOfRangeException(nameof(maxFrameBytes), "Specify a value of at least 1.");
     }
 
     // 送信: 変換できない文字を黙って '?' に変えない('?' が異常終端の機器では誤動作になる)。
@@ -30,7 +30,7 @@ internal sealed class DelimitedFraming : Framing
     // 1 文字が 2 バイト以上になる UTF-16 などでは、終端のバイト列が文字の途中にも現れる
     if (_encoding.GetByteCount("\r") != 1)
     {
-      throw new ArgumentException($"{encoding.WebName} は ASCII と互換がないため使えません。", nameof(encoding));
+      throw new ArgumentException($"{encoding.WebName} is not compatible with ASCII.", nameof(encoding));
     }
 
     _send = CreateTerminator(send, nameof(send));
@@ -39,7 +39,7 @@ internal sealed class DelimitedFraming : Framing
         : receive.Select(text => CreateTerminator(text, nameof(receive))).ToArray();
     if (_receive.Length == 0)
     {
-      throw new ArgumentException("受信時の終端を 1 つ以上指定してください。", nameof(receive));
+      throw new ArgumentException("Specify at least one receive terminator.", nameof(receive));
     }
 
     // 同じ位置で一致した候補のうち、最初に見つかったものが最長になるように並べる
@@ -66,8 +66,8 @@ internal sealed class DelimitedFraming : Framing
     if (result.AsSpan().IndexOf(end.Bytes) != body.Length || (uint)result.AsSpan().IndexOf(_send.Bytes) < (uint)body.Length)
     {
       throw new ArgumentException(
-          "本文に終端が含まれています。終端は自動で付くので本文に含めないでください。" +
-          "応答のない電文を先に送る場合は PrecededBy を使います。",
+          "The message body contains a terminator. Omit the terminator because it is appended automatically. " +
+          "Use PrecededBy to send messages that do not receive a response before a query.",
           nameof(text));
     }
 
@@ -92,7 +92,7 @@ internal sealed class DelimitedFraming : Framing
   {
     if (string.IsNullOrEmpty(text))
     {
-      throw new ArgumentException("終端に空文字は指定できません。", parameterName);
+      throw new ArgumentException("A terminator cannot be empty.", parameterName);
     }
 
     return new Terminator(text, _encoding.GetBytes(text));
@@ -308,7 +308,7 @@ internal sealed class DelimitedFraming : Framing
     {
       if (length > framing._maxFrameBytes)
       {
-        throw new FramingException($"電文が上限の {framing._maxFrameBytes} バイトを超えました。終端の設定を確認してください。");
+        throw new FramingException($"The frame exceeded the limit of {framing._maxFrameBytes} bytes. Check the terminator settings.");
       }
     }
   }

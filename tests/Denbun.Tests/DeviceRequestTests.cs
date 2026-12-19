@@ -270,7 +270,7 @@ public class DeviceRequestTests
 
     await link.WriteAsync("REQ1\rREQ2\r");
     Assert.Equal("ACK", await link.ReadAsync());
-    Assert.Contains(logger.Entries, e => e.Message.Contains("要求の処理が失敗"));
+    Assert.Contains(logger.Entries, e => e.Message.Contains("Failed to handle the device request"));
     var request = client.RequestAsync("A");
     Assert.Equal("A", await link.ReadAsync());
     await link.WriteAsync("a\r");

@@ -91,8 +91,8 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
           connected ? DenbunFailure.QueueTimeout : DenbunFailure.NotConnected,
           DeliveryState.NotSent,
           connected
-              ? $"接続していますが、{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に送信を始められませんでした。先に並んだ操作、送信の間隔、機器の要求への返信のいずれかを待っていました。"
-              : $"{operation.QueueTimeout.TotalSeconds:0.###} 秒以内に接続できませんでした。",
+              ? $"Connected, but sending did not start within {operation.QueueTimeout.TotalSeconds:0.###} s. Waiting for earlier operations, the send interval, or a reply to a device request."
+              : $"Could not connect within {operation.QueueTimeout.TotalSeconds:0.###} s.",
           supervisor?.LastConnectError));
     }
 
@@ -124,7 +124,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     {
       if (_disconnected)
       {
-        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "この接続は終了しました。");
+        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "This connection has ended.");
       }
 
       if (_closed)
@@ -142,7 +142,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       // 切断の確定と同じロックで判定する。切断後の指示が次の接続に紛れ込まないようにする。
       if (sessionId is { } id && !operation.Policy.Matches(id))
       {
-        throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, "指定した接続番号と異なるため送信しませんでした。");
+        throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, "Nothing was sent because the connection number did not match.");
       }
 
       if (!operation.IsPoll && supervisor is not null && (operation.Policy.RequireCurrent ?? supervisor.FailIfNotConnected))
@@ -151,14 +151,14 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
         if (current is null || !operation.Policy.Matches(current.Number))
         {
           throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent,
-              current is null ? "接続していないため送信しませんでした。" : "接続が変わったため送信しませんでした。", supervisor.LastConnectError);
+              current is null ? "Not connected. Nothing was sent." : "The connection changed. Nothing was sent.", supervisor.LastConnectError);
         }
       }
 
       if (_operations.Count >= capacity && !operation.IsPoll)
       {
         throw new DenbunException(
-            DenbunFailure.QueueFull, DeliveryState.NotSent, $"送信を待つ操作が上限の {capacity} 件に達しています。");
+            DenbunFailure.QueueFull, DeliveryState.NotSent, $"The send queue has reached its limit of {capacity} operations.");
       }
 
       GetList(operation).AddLast(operation);
@@ -280,7 +280,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
 
         _operations.Remove(node);
         // 期限切れやキャンセルで取り下げた操作は、そちらで結果を確定する
-        var failure = new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信を待っている間に接続が切れました。");
+        var failure = new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The connection was lost while waiting to send.");
         if (!operation.IsWithdrawn && operation.Fail(failure))
         {
           failed.Add((operation, failure));
@@ -312,10 +312,10 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   }
 
   public static DenbunException Stopped()
-      => new(DenbunFailure.Stopped, DeliveryState.NotSent, "クライアントは開始していないか、停止しています。");
+      => new(DenbunFailure.Stopped, DeliveryState.NotSent, "The client has not started or has stopped.");
 
   private static void DiscardPoll(Operation poll)
-      => poll.Fail(new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信する前に接続が切れました。"));
+      => poll.Fail(new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The connection was lost before sending."));
 
   private LinkedList<Operation> GetList(Operation operation) => operation.IsPoll ? _polls : _operations;
 }

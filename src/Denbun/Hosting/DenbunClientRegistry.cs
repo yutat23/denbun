@@ -32,9 +32,9 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
     {
       // そのままでは、DI がこのクラスを作り直し続け、止まったように見えた後でスタックオーバーフローになる
       throw new InvalidOperationException(
-          $"{nameof(IDenbunClientRegistry)} を作る途中で、もう一度 {nameof(IDenbunClientRegistry)} が必要になりました。"
-          + "Configure に渡した処理の中で、クライアントを使うサービス(機器クラスなど)を取り出していないか確かめてください。"
-          + "そのサービスは、通知や定期照会の結果を受け取る処理の中など、起動した後に取り出してください。");
+          $"A service requested {nameof(IDenbunClientRegistry)} while it was being constructed. "
+          + "Check whether a Configure callback resolves a service that uses a client, such as a device class. "
+          + "Resolve that service after startup, for example in a notification or poll result handler.");
     }
 
     var clients = new List<DenbunClient>();
@@ -82,7 +82,7 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
 
   public DenbunClient GetRequired(string name)
       => Find(name) ?? throw new KeyNotFoundException(
-          $"クライアント {name} は登録されていません。登録済み: {string.Join(", ", _byName.Keys)}");
+          $"Client {name} is not registered. Registered clients: {string.Join(", ", _byName.Keys)}");
 
   public DenbunClient? Find(string name) => _byName.TryGetValue(name, out var client) ? client : null;
 

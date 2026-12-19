@@ -184,17 +184,17 @@ public sealed class ClientOptions
   {
     if (string.IsNullOrWhiteSpace(Host))
     {
-      throw new ArgumentException($"{nameof(Host)} を指定してください。");
+      throw new ArgumentException($"{nameof(Host)} is required.");
     }
 
     if (Port is < 1 or > 65535)
     {
-      throw new ArgumentException($"{nameof(Port)} は 1 から 65535 で指定してください: {Port}");
+      throw new ArgumentException($"{nameof(Port)} must be between 1 and 65535. Received: {Port}");
     }
 
     if (Framing is null)
     {
-      throw new ArgumentException($"{nameof(Framing)} を指定してください。例: Framing.Delimited(Encoding.ASCII, \"\\r\")");
+      throw new ArgumentException($"{nameof(Framing)} is required. Example: Framing.Delimited(Encoding.ASCII, \"\\r\")");
     }
 
     Timeouts.Validate(ConnectTimeout, nameof(ConnectTimeout));
@@ -210,7 +210,7 @@ public sealed class ClientOptions
 
     if (MaxReconnectAttempts < 0)
     {
-      throw new ArgumentOutOfRangeException(nameof(MaxReconnectAttempts), "再接続の上限は 0 以上か、無制限の null にしてください。");
+      throw new ArgumentOutOfRangeException(nameof(MaxReconnectAttempts), "The retry limit must be nonnegative or null for unlimited retries.");
     }
 
     if (ReconnectStrategy is not (ReconnectStrategy.ExponentialBackoff or ReconnectStrategy.Fixed))
@@ -220,12 +220,12 @@ public sealed class ClientOptions
 
     if (ReconnectStrategy == ReconnectStrategy.ExponentialBackoff && ReconnectMaxDelay < ReconnectInitialDelay)
     {
-      throw new ArgumentException($"{nameof(ReconnectMaxDelay)} は {nameof(ReconnectInitialDelay)} 以上にしてください。");
+      throw new ArgumentException($"{nameof(ReconnectMaxDelay)} must be at least {nameof(ReconnectInitialDelay)}.");
     }
 
     if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)
     {
-      throw new ArgumentException($"{nameof(MaxQueuedOperations)} と {nameof(MaxResponseFrames)} は 1 以上にしてください。");
+      throw new ArgumentException($"{nameof(MaxQueuedOperations)} and {nameof(MaxResponseFrames)} must both be at least 1.");
     }
 
     if (SendInterval != TimeSpan.Zero)

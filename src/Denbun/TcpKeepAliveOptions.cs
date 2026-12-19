@@ -28,7 +28,7 @@ public sealed class TcpKeepAliveOptions
   {
     if (Time < TimeSpan.FromSeconds(1) || Interval < TimeSpan.FromSeconds(1) || RetryCount < 1)
     {
-      throw new ArgumentException("TcpKeepAlive の Time と Interval は 1 秒以上、RetryCount は 1 以上を指定してください。");
+      throw new ArgumentException("TcpKeepAlive requires Time and Interval of at least 1 second and RetryCount of at least 1.");
     }
   }
 
@@ -53,7 +53,7 @@ public sealed class TcpKeepAliveOptions
     }
     catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException)
     {
-      logger.LogDebug(ex, "{Remote}: TcpKeepAlive の {Setting} に {Value} を設定できません。OS の既定値で続けます",
+      logger.LogDebug(ex, "{Remote}: Could not set TCP keepalive option {Setting} to {Value}. Using the OS default",
           socket.RemoteEndPoint, setting, value);
     }
   }

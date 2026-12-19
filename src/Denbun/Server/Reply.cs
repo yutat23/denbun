@@ -73,7 +73,7 @@ public sealed class Reply
       => new(data switch
       {
         null => throw new ArgumentNullException(nameof(data)),
-        "" => throw new ArgumentException("返信しない場合は Reply.None、終端だけを返す場合は Reply.Text(空文字) を使ってください。", nameof(data)),
+        "" => throw new ArgumentException("Use Reply.None for no reply or Reply.Text(\"\") for a terminator alone.", nameof(data)),
         _ => data,
       }, isRaw: true);
 
@@ -104,7 +104,7 @@ public sealed class Reply
     {
       // 相手からは無応答に見えて原因が分かりにくいので、直し方まで伝える
       throw new ArgumentException(
-          $"返信 \"{ControlText.Escape(Content!)}\" を送れません。{ex.Message} 終端込みの文字列をそのまま返すには Reply.Raw を使います。", ex);
+          $"Cannot send reply \"{ControlText.Escape(Content!)}\". {ex.Message} Use Reply.Raw to send text that already includes the terminator.", ex);
     }
   }
 }
