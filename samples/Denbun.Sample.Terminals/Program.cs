@@ -69,7 +69,7 @@ else
     .Poll("映像切替状態", Request.Create("?GET").Parse(r => r.Last.Text), TimeSpan.FromMinutes(1), (_, state, _) =>
     {
       // 再接続時にも照会する。切断中の通知は届かない。
-      Console.WriteLine($"現在 {state}");
+      Console.WriteLine(state == "UNAVAILABLE" ? "現在の入力を確認できませんでした。" : $"現在 {state}");
       return Task.CompletedTask;
     }));
 }

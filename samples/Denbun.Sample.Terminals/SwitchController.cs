@@ -73,17 +73,26 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     await _operations.WaitAsync(token);
     try
     {
-      // 応答を待つ間は操作を優先する。通知の順番が来るまでに切り替わったり、つなぎ直した場合は捨てる。
-      if (IsCurrent(reading.Connection) && reading.Sequence > _lastSequence)
-      {
-        _lastSequence = reading.Sequence;
-        await PublishAsync($"INPUT {reading.Input}");
-      }
+      await ApplyReadingAsync(reading);
     }
     finally
     {
       _operations.Release();
     }
+  }
+
+  // _operations を取得してから呼ぶ。順番待ちの間に切り替わったり、つなぎ直した場合は捨てる。
+  private async Task<string?> ApplyReadingAsync((int Input, long Sequence, long Connection) reading)
+  {
+    if (!IsCurrent(reading.Connection) || reading.Sequence <= _lastSequence)
+    {
+      return null;
+    }
+
+    _lastSequence = reading.Sequence;
+    var state = $"INPUT {reading.Input}";
+    await PublishAsync(state);
+    return state;
   }
 
   private bool IsCurrent(long connection)
@@ -96,8 +105,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
   {
     if (frame.Text == "?GET")
     {
-      var state = await RefreshAsync(token);
-      return Reply.Text(state).WithOutcome(state == "OFFLINE" ? RequestOutcome.Failed : RequestOutcome.Succeeded);
+      return await RefreshAsync(token);
     }
 
     if (!TerminalProtocol.IsSwitch(frame))
@@ -154,7 +162,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     }
   }
 
-  private async Task<string> RefreshAsync(CancellationToken token)
+  private async Task<Reply> RefreshAsync(CancellationToken token)
   {
     await _operations.WaitAsync(token);
     try
@@ -164,12 +172,9 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
       try
       {
         var reading = await device.RequestAsync(query, token);
-        if (IsCurrent(reading.Connection))
+        if (await ApplyReadingAsync(reading) is { } state)
         {
-          _lastSequence = reading.Sequence;
-          var state = $"INPUT {reading.Input}";
-          await PublishAsync(state);
-          return state;
+          return Reply.Text(state).WithOutcome(RequestOutcome.Succeeded);
         }
       }
       catch (Exception ex) when (ex is DenbunException or DeviceException)
@@ -177,11 +182,14 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
         Console.WriteLine($"切替器の照会に失敗しました。{ex.Message}");
       }
 
-      if (!device.IsConnected)
+      // 送信待ちの期限切れなどで照会に失敗しても、接続中なら切断とは伝えない。
+      if (device.IsConnected)
       {
-        await PublishAsync("OFFLINE");
+        return Reply.Text("UNAVAILABLE").WithOutcome(RequestOutcome.Failed);
       }
-      return "OFFLINE";
+
+      await PublishAsync("OFFLINE");
+      return Reply.Text("OFFLINE").WithOutcome(RequestOutcome.Failed);
     }
     finally
     {

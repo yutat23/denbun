@@ -46,6 +46,7 @@ public sealed class SwitchControllerTests
 
     using var second = await stub.AcceptAsync();
     Assert.Equal("P", await second.ReadAsync());
+    device.PausePoll(Assert.Single(device.GetPolls()).Id);
     await second.WriteAsync("4;2;3;4#");
     await Wait.UntilAsync(() => notices.Contains("!INPUT 4"), "再接続後の照会");
     resume.SetResult();
@@ -90,6 +91,35 @@ public sealed class SwitchControllerTests
     Assert.Equal("P", await second.ReadAsync());
     await second.WriteAsync("6;2;3;4#");
     Assert.Equal("INPUT 6", (await query.WaitAsync(Wait.Limit)).Text);
+    await controller.StopAsync(default);
+  }
+
+  [Fact]
+  public async Task 切替器と接続中に端末の照会が送信待ちで期限切れになっても切断とは伝えない()
+  {
+    using var stub = new FakeDevice();
+    var options = SwitchController.Device(stub.Port);
+    options.QueueTimeout = TimeSpan.FromMilliseconds(100);
+    options.ResponseTimeout = TimeSpan.FromSeconds(5);
+    await using var device = new DenbunClient(options);
+    await using var server = new DenbunServer(TerminalProtocol.Server(0));
+    using var controller = new SwitchController(server, device);
+    await controller.StartAsync(default);
+    await server.StartAsync();
+    var notices = new ConcurrentQueue<string>();
+    await using var terminal = StartTerminal("A", server.Port, notices);
+    await terminal.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    device.Start();
+    using var link = await stub.AcceptAsync();
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("1;2;3;4#");
+    await Wait.UntilAsync(() => notices.Contains("!INPUT 1"), "最初の状態");
+
+    Assert.Equal("P", await link.ReadAsync());
+    Assert.Equal("UNAVAILABLE", (await terminal.RequestAsync("?GET").WaitAsync(Wait.Limit)).Text);
+    await link.WriteAsync("1;2;3;4#");
+    await Wait.UntilAsync(() => device.GetPolls()[0].SuccessCount == 2, "同じ状態を再確認");
+    Assert.Equal(["!INPUT 1"], notices);
     await controller.StopAsync(default);
   }
 
