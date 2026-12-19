@@ -172,6 +172,7 @@ catch (DenbunException ex)
 
 - 電文を自動で送り直すことはありません。
 - 接続が切れたとき、まだ送信を始めていない要求は、既定では `QueueTimeout` まで次の接続を待って送ります。つなぎ直した後に古い指示で機器が動くと困る場合は、`ClientOptions.FailPendingOnDisconnect` を `true` にします。すると、切れた時点で送信を待っていた要求は、`ConnectionLost` / `NotSent` で失敗します。切断後や初回接続前に受け付ける新しい要求の扱いは、別に `FailIfNotConnected` で選びます。
+- 同じクライアントで操作と照会を使い分けるには、操作に `Request.Create("ON").WithConnectionPolicy(ConnectionPolicy.CurrentOnly)` を指定します。未接続なら直ちに `NotConnected`、送信待ちに切れたら `ConnectionLost` になり、どちらも `NotSent` です。照会を期限内で次の接続まで待たせるには `ConnectionPolicy.WaitForConnection` を指定します。指定しなければ `FailIfNotConnected` と `FailPendingOnDisconnect` の設定に従います。
 - 応答の期限が切れると接続を作り直します。遅れて届いた応答を、次の要求の応答と取り違えないためです。
 - つなぎ直した後も期限切れや解釈できない応答が続く場合は、再接続の待ち時間を `ReconnectMaxDelay`(既定 30 秒)まで延ばします。ただし、送信を待つ要求がある間は、待ち時間を `ReconnectInitialDelay`(既定 1 秒)まで短縮します。
 - 理由の `NotConnected` は、接続できないまま待ち期限(`ClientOptions.QueueTimeout`)を過ぎた場合と、`FailIfNotConnected = true` で未接続のため直ちに断った場合です。理由の `QueueTimeout` は、接続していても期限内に送信を始められなかった場合です(先に並んだ要求、送信の間隔、機器からの要求への返信を待っていたなど)。

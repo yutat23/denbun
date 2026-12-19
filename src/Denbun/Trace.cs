@@ -96,7 +96,7 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>
   /// 対象の電文に、組み立て済みのバイト列か終端を付けずにそのまま送った文字列が含まれるか。
   /// 対象は、送信では今回書き込む分、操作の結果では送る予定だった全電文。
-  /// <see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/>、<see cref="Reply.Raw(string)"/> などが該当する。
+  /// <see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync(byte[], CancellationToken)"/>、<see cref="Reply.Raw(byte[])"/>、<see cref="Reply.Raw(string)"/> などが該当する。
   /// true のとき、<see cref="Messages"/> の内容を通常の文字列として送り直しても、元の電文になるとは限らない。
   /// </summary>
   public bool IsRaw { get; internal set; }

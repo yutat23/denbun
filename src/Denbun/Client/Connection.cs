@@ -85,6 +85,8 @@ internal sealed class Connection
   /// <summary>処理を待てる、機器からの要求の数。超えたら接続を作り直す。</summary>
   public const int MaxPendingRequests = 100;
 
+  public long Number { get; set; }
+
   /// <param name="wire">つながったソケット。</param>
   /// <param name="options">設定。</param>
   /// <param name="queue">実行する操作の列。</param>
@@ -920,9 +922,9 @@ internal sealed class Connection
 
         // 完了していないと確かめた後に応答を受け付けないよう、同じロックの中で決める
         isClosing = TryEnd(reason, exchange);
-        return isClosing && _options.FailPendingOnDisconnect;
+        return isClosing;
       }
-    }, permanent: _session is not null);
+    }, permanent: _session is not null, failPending: _options.FailPendingOnDisconnect);
 
     if (isClosing)
     {
@@ -946,9 +948,9 @@ internal sealed class Connection
         isClosing = TryEnd(reason, cause);
 
         // 停止では、残った操作は停止の理由で失敗する
-        return isClosing && _options.FailPendingOnDisconnect && reason.Failure != DenbunFailure.Stopped;
+        return isClosing && reason.Failure != DenbunFailure.Stopped;
       }
-    }, permanent: _session is not null);
+    }, permanent: _session is not null, failPending: _options.FailPendingOnDisconnect);
 
     if (isClosing)
     {

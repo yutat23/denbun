@@ -152,11 +152,12 @@ public class AppScriptTests
   public void 複数行の送信は_最初の設定のまま1行ずつ送り_届いたと確かめられない行で止める(string name, string[] replies, int calls, string tone, string text)
   {
     var engine = Load(
-        "nameOf", "OUTCOMES", "isDelivered", "readSendResult", "sendResultText", "sendSummary", "sendTone", "showResult", "sendAll", "sendOne", "send");
+        "nameOf", "OUTCOMES", "isDelivered", "readSendResult", "sendResultText", "sendSummary", "sendTone", "showResult", "sendAll", "sendOne", "canSendTo", "renderSend", "send");
     engine.Execute($$"""
-        var instance = 'i1', selected = 'c0', sendMode = 'token', following = false;
-        var targets = [{ id: 'c0', name: '機器A' }, { id: 'c1', name: '機器B' }];
+        var sending = false, instance = 'i1', selected = 'c0', sendMode = 'token', following = false;
+        var targets = [{ id: 'c0', name: '機器A', connections: 5 }, { id: 'c1', name: '機器B', state: 'connected' }];
         var ui = {
+          send: {},
           sendButton: { disabled: false },
           sendResult: { hidden: true, textContent: '', className: '' },
           sendText: { value: 'X\nY\nZ' },
@@ -169,6 +170,7 @@ public class AppScriptTests
           calls.push({ token: init.headers['X-Denbun-Send'], body: JSON.parse(init.body) });
           if (calls.length === 1) {
             // 1 行目の結果を待つ間に、アプリの再起動を知り、送信先、合言葉、応答を待つか、電文を変える
+            targets[0].connections++;
             instance = 'i2';
             selected = 'c1';
             ui.sendToken.value = 't2';
@@ -186,7 +188,7 @@ public class AppScriptTests
     var expected = JsonSerializer.Serialize(new[] { "X", "Y", "Z" }.Take(calls).Select(static m => new
     {
       token = "t1",
-      body = new { instance = "i1", target = "c0", message = m, noResponse = false },
+      body = new { instance = "i1", target = "c0", connection = 5, message = m, noResponse = false },
     }));
     Assert.True(expected == sent, $"{name}: {sent}");
     Assert.StartsWith(text, engine.Evaluate("ui.sendResult.textContent").AsString(), StringComparison.Ordinal);

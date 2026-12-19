@@ -45,7 +45,7 @@ public abstract class Framing
   /// <param name="maxFrameBytes">1 電文の全長の最大バイト数。超える長さが返った場合や、ここまで受信しても長さが分からない場合は、接続を作り直す。</param>
   /// <remarks>
   /// 切り出した電文は、ヘッダーや検査値も含めて <see cref="Frame.Payload"/> に入り、<see cref="Frame.Terminator"/> は空文字になる。
-  /// 送るときは、組み立てたバイト列を <see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/>、<see cref="Reply.Raw(byte[])"/> で渡す。
+  /// 送るときは、組み立てたバイト列を <see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync(byte[], CancellationToken)"/>、<see cref="Reply.Raw(byte[])"/> で渡す。
   /// 文字列を送ろうとすると <see cref="ArgumentException"/> になる。
   /// </remarks>
   /// <example>
@@ -59,7 +59,7 @@ public abstract class Framing
 
   /// <summary>
   /// 文字列の電文を送れるか。<see cref="Custom"/> では false で、組み立てたバイト列だけを送れる
-  /// (<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync"/> など)。
+  /// (<see cref="Request.Raw"/>、<see cref="DenbunClient.SendRawAsync(byte[], CancellationToken)"/> など)。
   /// </summary>
   /// <remarks>true でも、個々の電文を送れるとは限らない。文字コードで表せない文字や、本文中に終端を含む電文は、送るときに例外になる。</remarks>
   public virtual bool CanSendText => true;

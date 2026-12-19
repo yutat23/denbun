@@ -64,6 +64,7 @@ internal sealed class Operation
         IsComplete = request.IsComplete,
         IsPoll = pollTarget is not null,
         Target = pollTarget,
+        Policy = request.Policy,
         QueueTimeout = request.QueueTimeout ?? pollTimeout ?? options.QueueTimeout,
         ResponseTimeout = request.ResponseTimeout ?? options.ResponseTimeout,
         CancellationToken = cancellationToken,
@@ -102,6 +103,8 @@ internal sealed class Operation
 
   /// <summary>利用側が渡した変換処理。<see cref="GetSignature"/> で使う。</summary>
   public Delegate? Parser { get; init; }
+
+  public ConnectionPolicy Policy { get; init; }
 
   public TimeSpan QueueTimeout { get; init; }
 

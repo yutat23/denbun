@@ -160,18 +160,27 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>
   /// 組み立て済みのバイト列を、応答を待たずに送る。終端は付けず、調べもしない。書き込みが終わると完了する。
   /// </summary>
-  /// <remarks><inheritdoc cref="SendAsync" path="/remarks"/></remarks>
+  /// <remarks><inheritdoc cref="SendAsync(string, CancellationToken)" path="/remarks"/></remarks>
   /// <param name="data">送るバイト列。写しを取るので、後から書き換えても影響しない。</param>
-  /// <param name="cancellationToken"><inheritdoc cref="SendAsync" path="/param[@name='cancellationToken']"/></param>
+  /// <param name="cancellationToken"><inheritdoc cref="SendAsync(string, CancellationToken)" path="/param[@name='cancellationToken']"/></param>
   /// <exception cref="DenbunException">送れなかった場合。</exception>
   /// <exception cref="DenbunCanceledException">キャンセルした場合。電文が届いた可能性があるかも分かる。</exception>
   public Task SendRawAsync(byte[] data, CancellationToken cancellationToken = default)
       => Send(OutgoingMessage.FromData(data ?? throw new ArgumentNullException(nameof(data))), cancellationToken);
 
-  private Task Send(OutgoingMessage message, CancellationToken cancellationToken)
+  /// <summary>接続条件を指定して、応答を待たずに送る。</summary>
+  public Task SendAsync(string message, ConnectionPolicy policy, CancellationToken cancellationToken)
+      => Send(OutgoingMessage.FromText(message ?? throw new ArgumentNullException(nameof(message))), cancellationToken, policy);
+
+  /// <summary>接続条件を指定して、組み立て済みのバイト列を応答を待たずに送る。</summary>
+  public Task SendRawAsync(byte[] data, ConnectionPolicy policy, CancellationToken cancellationToken)
+      => Send(OutgoingMessage.FromData(data ?? throw new ArgumentNullException(nameof(data))), cancellationToken, policy);
+
+  private Task Send(OutgoingMessage message, CancellationToken cancellationToken, ConnectionPolicy policy = default)
   {
     var operation = new Operation([message], _options.Framing!)
     {
+      Policy = policy,
       QueueTimeout = _options.QueueTimeout,
       ResponseTimeout = _options.ResponseTimeout,
       CancellationToken = cancellationToken,

@@ -132,10 +132,14 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
 
       // 切断の確定と同じロックで判定する。切断後の指示が次の接続に紛れ込まないようにする。
-      if (!operation.IsPoll && supervisor is { FailIfNotConnected: true, Current: null })
+      if (!operation.IsPoll && supervisor is not null && (operation.Policy.RequireCurrent ?? supervisor.FailIfNotConnected))
       {
-        throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent,
-            "接続していないため送信しませんでした。", supervisor.LastConnectError);
+        var current = supervisor.Current;
+        if (current is null || (operation.Policy.Number is { } number && number != current.Number))
+        {
+          throw new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent,
+              current is null ? "接続していないため送信しませんでした。" : "接続が変わったため送信しませんでした。", supervisor.LastConnectError);
+        }
       }
 
       if (_operations.Count >= capacity && !operation.IsPoll)
@@ -222,12 +226,14 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   /// 確定より前に並んだ操作だけが失敗し、後に並んだ操作は次の接続を待つ。
   /// </summary>
   /// <param name="end">
-  /// 接続の終わりを確定する処理。初めて確定し、かつ待っている操作を失敗させる設定のときだけ true を返す。既に確定していたときは false。
+  /// 接続の終わりを確定する処理。停止以外で初めて確定したときだけ true を返す。既に確定していたときは false。
   /// 接続のロックを取ってよい。
   /// </param>
   /// <param name="permanent">接続を作り直さないセッションでは、この時点から新しい要求も受け付けない。</param>
+  /// <param name="failPending">接続条件を指定しなかった操作を失敗させるか。</param>
   /// <returns>失敗させた操作。結果は確定済み。記録は、呼び出し側がロックの外で残す。</returns>
-  public IReadOnlyList<(Operation Operation, DenbunException Failure)> EndConnection(Func<bool> end, bool permanent = false)
+  public IReadOnlyList<(Operation Operation, DenbunException Failure)> EndConnection(
+      Func<bool> end, bool permanent = false, bool failPending = true)
   {
     lock (_gate)
     {
@@ -243,8 +249,17 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
 
       var failed = new List<(Operation, DenbunException)>();
-      foreach (var operation in _operations)
+      var next = _operations.First;
+      while (next is { } node)
       {
+        next = node.Next;
+        var operation = node.Value;
+        if (!permanent && !(operation.Policy.RequireCurrent ?? failPending))
+        {
+          continue;
+        }
+
+        _operations.Remove(node);
         // 期限切れやキャンセルで取り下げた操作は、そちらで結果を確定する
         var failure = new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "送信を待っている間に接続が切れました。");
         if (!operation.IsWithdrawn && operation.Fail(failure))
@@ -253,7 +268,6 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
         }
       }
 
-      _operations.Clear();
       return failed;
     }
   }

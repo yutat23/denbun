@@ -208,6 +208,7 @@ internal sealed class ConnectionSupervisor
     var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _onNotification, _getRequestHandler, suspect, initialized);
     // 接続通知を受けた側からすぐ送っても、未接続として拒否しない。
     var change = _monitor.ChangeState(ConnectionState.Connected);
+    connection.Number = _monitor.ConnectionCount;
     _connected.TrySetResult(connection);
     _monitor.Connected(failures);
     if (change is not null)

@@ -413,6 +413,18 @@ public class WebUITests
   }
 
   [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 画面で選んだ接続と違う場合は手動送信しない(bool noResponse)
+  {
+    await using var site = await Site.StartAsync(o => o.AllowSend = true);
+    using var http = site.CreateHttp();
+    using var response = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", connection = 2, message = "A", noResponse });
+    Assert.Contains("notSent", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    Assert.Empty(site.ReceivedByDevice);
+  }
+
+  [Theory]
   [InlineData(false, "応答を受信しました")]
   [InlineData(true, "書き込みを終えました")]
   public async Task 送った後のログが失敗しても_送っていないとは返さない(bool noResponse, string log)
@@ -591,6 +603,7 @@ public class WebUITests
     // 書いた後に応答が来なかったので、届いたかどうか分からない
     Assert.Equal("unknown", failure.GetProperty("outcome").GetString());
 
+    await site.Client.WaitForConnectionAsync();
     using var noResponse = await SendAsync(http, "1", new { instance = site.UI.Instance, target = "c0", message = "SILENT", noResponse = true });
     var written = await noResponse.Content.ReadFromJsonAsync<JsonElement>();
     Assert.False(written.TryGetProperty("error", out _));

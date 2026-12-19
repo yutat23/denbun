@@ -313,6 +313,15 @@ internal static class Endpoints
     }
 
     // 結果の種類は、送信の呼び出しだけで決める。後でログや応答の書き込みに失敗しても、送っていないと取り違えない
+    if (request.Connection is <= 0)
+    {
+      await WriteAsync(StatusCodes.Status400BadRequest, "接続番号が正しくありません。").ConfigureAwait(false);
+      return;
+    }
+
+    var policy = request.Connection is > 0
+        ? ConnectionPolicy.ForConnection(request.Connection.Value)
+        : ConnectionPolicy.CurrentOnly;
     SendOutcome outcome;
     string? error = null;
     string? logged = null;
@@ -320,12 +329,12 @@ internal static class Endpoints
     {
       if (request.NoResponse)
       {
-        await client.SendAsync(message, context.RequestAborted).ConfigureAwait(false);
+        await client.SendAsync(message, policy, context.RequestAborted).ConfigureAwait(false);
         outcome = SendOutcome.Written;
       }
       else
       {
-        await client.RequestAsync(message, context.RequestAborted).ConfigureAwait(false);
+        await client.RequestAsync(Request.Create(message).WithConnectionPolicy(policy), context.RequestAborted).ConfigureAwait(false);
         outcome = SendOutcome.Answered;
       }
     }
@@ -436,7 +445,7 @@ internal static class Endpoints
     public Entry[]? Entries { get; init; }
   }
 
-  private sealed record SendRequest(string? Instance, string? Target, string? Message, bool NoResponse);
+  private sealed record SendRequest(string? Instance, string? Target, string? Message, bool NoResponse, long? Connection);
 
   /// <param name="Outcome">画面が表示を決めるための結果の種類。例外の説明を画面で解釈しなくて済むようにする。</param>
   /// <param name="Error">失敗の説明。成功なら null。</param>

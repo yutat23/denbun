@@ -18,6 +18,8 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   private LogLevel MessageLevel { get; } = options.LogMessages ? LogLevel.Information : LogLevel.Debug;
 
+  public long ConnectionCount => Interlocked.Read(ref _connections);
+
   public ILogger Logger => logger;
 
   public ConnectionState State
@@ -47,7 +49,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       if (state == ConnectionState.Connected)
       {
         _connectedAt = DateTimeOffset.UtcNow;
-        _connections++;
+        Interlocked.Increment(ref _connections);
       }
 
       return change;

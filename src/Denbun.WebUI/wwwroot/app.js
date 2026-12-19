@@ -919,7 +919,10 @@ async function controlEmulator(action) {
 
 const canSendTo = (id) => sendMode !== 'off' && targets.some((t) => t.id === id && t.kind === 'client' && t.canSendText);
 
+let sending = false;
+
 function renderSend() {
+  ui.sendButton.disabled = sending || !targets.some((t) => t.id === selected && t.state === 'connected');
   ui.send.hidden = !canSendTo(selected);
   ui.sendToken.hidden = sendMode !== 'token';
   if (!ui.send.hidden) ui.sendButton.textContent = `${nameOf(selected)} へ送信`;
@@ -931,7 +934,7 @@ async function send(event) {
   // 送り始めた時点の設定で最後まで送る。途中で送信先や合言葉、応答を待つかどうかを変えても、残りの行の送り方は変えない。
   // アプリが再起動したら、番号が別の機器を指すかもしれないので、アプリ側で断られる
   const plan = {
-    destination: { instance, target: selected },
+    destination: { instance, target: selected, connection: targets.find((t) => t.id === selected).connections },
     name: nameOf(selected),
     noResponse: !ui.sendWait.checked,
     token: sendMode === 'token' ? ui.sendToken.value : null,
@@ -946,6 +949,7 @@ async function send(event) {
     showResult('電文を入力してください。', 'bad');
     return;
   }
+  sending = true;
   ui.sendButton.disabled = true;
   ui.sendResult.hidden = true;
   following = true;
@@ -953,7 +957,8 @@ async function send(event) {
     const results = await sendAll(plan, sendOne);
     showResult(sendSummary(plan.name, plan.messages.length, results), sendTone(results));
   } finally {
-    ui.sendButton.disabled = false;
+    sending = false;
+    renderSend();
   }
 }
 

@@ -6,6 +6,67 @@ namespace Denbun.Tests;
 /// <summary>切断の時点で、まだ送信を始めていない操作の扱い(<see cref="ClientOptions.FailPendingOnDisconnect"/>)。</summary>
 public class PendingOperationTests
 {
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 初期化中は要求の接続条件を既定より優先する(bool failIfOffline)
+  {
+    using var device = new FakeDevice();
+    var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.FailIfNotConnected = failIfOffline;
+      o.InitializeAsync = (_, token) => ready.Task.WaitAsync(token);
+    });
+    using var link = await device.AcceptAsync();
+    var query = Request.Create("A");
+    var pending = client.RequestAsync(query.WithConnectionPolicy(ConnectionPolicy.WaitForConnection));
+    var rejected = client.RequestAsync(query.WithConnectionPolicy(ConnectionPolicy.CurrentOnly));
+    Assert.True(rejected.IsCompleted);
+    Assert.Equal(DenbunFailure.NotConnected, (await Create.FailureAsync(rejected)).Reason);
+    ready.SetResult();
+    Assert.Equal("A", await link.ReadAsync());
+    await link.WriteAsync("OK\r");
+    await pending.WaitAsync(Wait.Limit);
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 同じ列で操作だけを破棄し照会は再接続後に順番どおり送る(bool failPending)
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o => o.FailPendingOnDisconnect = failPending));
+    client.Start();
+    using var link = await device.AcceptAsync();
+    var first = client.RequestAsync("BUSY");
+    Assert.Equal("BUSY", await link.ReadAsync());
+    var number = client.GetSnapshot().ConnectionCount;
+    var query = Request.Create("READ").WithConnectionPolicy(ConnectionPolicy.WaitForConnection);
+    var read = client.RequestAsync(query.WithQueueTimeout(Wait.Limit));
+    var set = client.RequestAsync(Request.Create("SET").Parse(_ => true)
+        .WithConnectionPolicy(ConnectionPolicy.CurrentOnly).WithResponseTimeout(Wait.Limit));
+    var raw = client.SendRawAsync([65, 13], ConnectionPolicy.ForConnection(number), default);
+    var next = client.SendAsync("NEXT", ConnectionPolicy.WaitForConnection, default);
+    link.Dispose();
+    Assert.Equal(DeliveryState.PossiblySent, (await Create.FailureAsync(first)).Delivery);
+    foreach (var task in new Task[] { set, raw })
+    {
+      var error = await Create.FailureAsync(task);
+      Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (error.Reason, error.Delivery));
+    }
+
+    using var again = await device.AcceptAsync();
+    Assert.Equal("READ", await again.ReadAsync());
+    await again.WriteAsync("ok\r");
+    await read.WaitAsync(Wait.Limit);
+    Assert.Equal("NEXT", await again.ReadAsync());
+    await next.WaitAsync(Wait.Limit);
+    var stale = await Create.FailureAsync(client.SendAsync("OLD", ConnectionPolicy.ForConnection(number), default));
+    Assert.Equal((DenbunFailure.NotConnected, DeliveryState.NotSent), (stale.Reason, stale.Delivery));
+    await again.AssertSilentAsync();
+  }
+
   [Fact]
   public async Task 失敗させる設定では_切断の時点で待っていた操作は_つながり直すのを待たずに送らずに失敗する()
   {

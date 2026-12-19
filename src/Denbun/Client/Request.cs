@@ -37,6 +37,7 @@ public sealed class Request
   {
     Messages = source.Messages;
     IsComplete = source.IsComplete;
+    Policy = source.Policy;
     QueueTimeout = source.QueueTimeout;
     ResponseTimeout = source.ResponseTimeout;
   }
@@ -45,6 +46,8 @@ public sealed class Request
   internal IReadOnlyList<OutgoingMessage> Messages { get; private set; }
 
   internal Func<Frame, bool>? IsComplete { get; private set; }
+
+  internal ConnectionPolicy Policy { get; private set; }
 
   internal TimeSpan? QueueTimeout { get; private set; }
 
@@ -99,6 +102,9 @@ public sealed class Request
 
     return new Request(this) { Messages = Array.AsReadOnly([.. messages.Select(create), .. Messages]) };
   }
+
+  /// <summary>クライアントの接続待ちと切断時の扱いを、この要求だけ変える。</summary>
+  public Request WithConnectionPolicy(ConnectionPolicy policy) => new(this) { Policy = policy };
 
   /// <summary>受け付けてから送信を始めるまでの期限を、この要求だけ変える。</summary>
   public Request WithQueueTimeout(TimeSpan timeout)
@@ -169,6 +175,9 @@ public sealed class Request<T>
 
   /// <inheritdoc cref="Request.Until"/>
   public Request<T> Until(Func<Frame, bool> isComplete) => new(Inner.Until(isComplete), _parse);
+
+  /// <inheritdoc cref="Request.WithConnectionPolicy"/>
+  public Request<T> WithConnectionPolicy(ConnectionPolicy policy) => new(Inner.WithConnectionPolicy(policy), _parse);
 
   /// <inheritdoc cref="Request.WithQueueTimeout"/>
   public Request<T> WithQueueTimeout(TimeSpan timeout) => new(Inner.WithQueueTimeout(timeout), _parse);
