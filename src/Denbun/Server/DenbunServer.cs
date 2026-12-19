@@ -46,7 +46,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private Task _accepting = Task.CompletedTask;
   private long _lastSessionId;
 
-  /// <summary>上限で拒否した接続の警告を、この間隔に 1 回にまとめる。つなぎ直しを繰り返す端末で、ログをあふれさせない。</summary>
+  /// <summary>上限で拒否した接続の警告を、この間隔に 1 回にまとめる。再接続を繰り返す端末で、ログをあふれさせない。</summary>
   internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
 
   private readonly WarningThrottle _refusalWarning = new(RefusalWarningInterval);
@@ -363,7 +363,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     {
       if (_listener == listener)
       {
-        // 相手が切断した後、既に届いている電文を処理しているだけのセッションは数えない。端末がすぐにつなぎ直せるように
+        // 相手が切断した後、既に届いている電文を処理しているだけのセッションは数えない。端末がすぐに再接続できるように
         isFull = _options.MaxConnections is { } max && _sessions.Values.Count(static s => s.Session.IsReceiving) >= max;
         if (!isFull)
         {

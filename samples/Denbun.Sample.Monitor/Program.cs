@@ -70,5 +70,5 @@ static async Task RunAsync(MonitorDevice lobby, MonitorDevice hall, MonitorStub 
   }
 
   Console.WriteLine($"確かめた状態は変えない: ロビー {lobby.LastKnownPower}");
-  Console.WriteLine($"つなぎ直して照会: ロビー {await lobby.GetPowerAsync()}(実際には切れていた)");
+  Console.WriteLine($"再接続後の照会: ロビー {await lobby.GetPowerAsync()}(実際には切れていた)");
 }

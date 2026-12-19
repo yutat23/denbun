@@ -1372,7 +1372,7 @@ function connect() {
   });
   source.onerror = () => {
     streamInterrupted();
-    // 中継サーバーのエラーなどで、ブラウザがつなぎ直すのをやめた場合
+    // 中継サーバーのエラーなどで、ブラウザが再接続を中止した場合
     if (source.readyState === EventSource.CLOSED) {
       if (lastMessageAt === null) ui.appSummary.textContent = msg('unavailable');
       setTimeout(connect, 3000);

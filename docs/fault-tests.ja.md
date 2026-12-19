@@ -31,11 +31,11 @@
 4. **`NotSent` は送られていない。** `Delivery` が `NotSent` の操作は、どの接続でも模擬機器に届いておらず、トレースに `Sending` がなく、結果のトレースの書き込み数(`WrittenMessages`)が 0。
 5. **トレースと結果が一致する。** 操作ごとに、トレースの結果(`Completed`、`Rejected`、`Failed`)がちょうど 1 件あり、その種類、`Reason`、`Delivery` が、呼び出し側が受け取った結果と一致する。ただし、送信後にキャンセルした操作は、呼び出し側にはキャンセルが返り、トレースには実際の結果が残る(不変条件 13)。また、古い接続に向けて並んでいた定期照会を新しい接続で取り下げた場合は、結果のトレースを残さず、`onError` も呼ばない。この場合は、取り下げた照会が古い接続に向けて並んでいたこと、送らずに `NotSent` で終わったこと、その `OperationId` のトレースがないこと、復旧した後の照会が余分に増えていないことを確かめる。
 6. **次の操作が成功する。** 故障の後に送る最初の正常な操作が、期限内に、正しい番号の応答で成功する。送り直しや再試行で成功した場合は失敗にする。
-7. **古い接続を使わない。** 接続を作り直すかつなぎ直す故障では、後の操作は新しい接続で送られ、古い接続には届かない。1 つの操作が複数の接続に送られない。試験側で止めていた進行を解除した後、古い接続は期限内にすべて終わる。故障のない運転では、同時接続は最大 1 本。
+7. **古い接続を使わない。** 再接続が必要な故障では、後の操作は新しい接続で送られ、古い接続には届かない。1 つの操作が複数の接続に送られない。試験側で止めていた進行を解除した後、古い接続は期限内にすべて終わる。故障のない運転では、同時接続は最大 1 本。
 
 ## 故障ごとの期待結果
 
-「実行」は、模擬機器がその操作を実行した回数。「次の接続」は、故障の後の操作がどの接続で送られるか。「作り直す」は、期限切れや解釈できない応答のために denbun が自分から接続を閉じ、新しくつなぐこと。「つなぎ直す」は、相手が接続を閉じたために新しくつなぐこと。再接続までの待ち時間の数え方が違う([設計](design.md))。
+「実行」は、模擬機器がその操作を実行した回数。「次の接続」は、故障の後の操作がどの接続で送られるか。「作り直す」は、期限切れや解釈できない応答のために denbun が接続を閉じて再接続すること。「再接続する」は、相手が接続を閉じた後に再び接続すること。再接続までの待ち時間の数え方が違う([設計](design.md))。
 
 各表の試験では、期限の直前と直後を避け、期限から十分離した時間で試す。期限の境界そのものは、下の「期限の境界」で別に試す。
 
@@ -62,12 +62,12 @@
 
 | 故障 | 実行 | 呼び出し側 | `Delivery` | 次の接続 |
 |---|---|---|---|---|
-| 受信した後、実行する前に切断 | 0 | `DenbunException`(`ConnectionLost`) | `PossiblySent` | つなぎ直す |
-| 実行した後、応答する前に切断 | 1 | 同上 | `PossiblySent` | つなぎ直す |
-| 操作 A の応答を途中まで送って切断する。次の操作 B の応答は新しい接続で届く | 1 | A は `DenbunException`(`ConnectionLost`)。古い接続の受信途中のデータは B の応答に混ざらない | `PossiblySent` | つなぎ直す |
+| 受信した後、実行する前に切断 | 0 | `DenbunException`(`ConnectionLost`) | `PossiblySent` | 再接続する |
+| 実行した後、応答する前に切断 | 1 | 同上 | `PossiblySent` | 再接続する |
+| 操作 A の応答を途中まで送って切断する。次の操作 B の応答は新しい接続で届く | 1 | A は `DenbunException`(`ConnectionLost`)。古い接続の受信途中のデータは B の応答に混ざらない | `PossiblySent` | 再接続する |
 | 応答を送り終えた直後に切断 | 1 | 成功 | — | クライアントが切断を検出した後に送る次の操作は、新しい接続で送る。検出の前に次の操作の送信が始まる場合は期待結果が変わるので、別に試す |
-| 送信を待っている間に切断(`FailPendingOnDisconnect` が false) | 1(次の接続で) | 成功(つなぎ直した後、`QueueTimeout` 内に送信を始められた場合) | — | つなぎ直した後に送る |
-| 同上で、`QueueTimeout` までにつながらない(期限を判定したときに未接続、再接続中、接続直後の処理の途中) | 0 | `DenbunException`(`NotConnected`) | `NotSent` | — |
+| 送信を待っている間に切断(`FailPendingOnDisconnect` が false) | 1(次の接続で) | 成功(再接続後、`QueueTimeout` 内に送信を始められた場合) | — | 再接続後に送る |
+| 同上で、`QueueTimeout` までに接続できない(期限を判定したときに未接続、再接続中、接続直後の処理の途中) | 0 | `DenbunException`(`NotConnected`) | `NotSent` | — |
 | 接続しているが、先の操作を待つ間に `QueueTimeout` に達する | 0 | `DenbunException`(`QueueTimeout`) | `NotSent` | そのまま |
 | 送信を待っている間に切断(`FailPendingOnDisconnect` が true) | 0 | `DenbunException`(`ConnectionLost`) | `NotSent` | 切断を確定した時点で待っていた操作は、次の接続でも送らない。確定の後に受け付けた操作は送る |
 | 2 つの電文を送る操作(`PrecededBy`、`SendInterval` あり)で、1 つ目を書き終えた後、2 つ目を書き始める前に切断 | 1 つ目だけ | `DenbunException`(`ConnectionLost`) | `PossiblySent` | 2 つ目は送らない。結果のトレースは、送る予定 2、書き込み 1 |
@@ -83,7 +83,7 @@
 | チェックサムが合わない(`Framing.Custom`。`Classify` が例外を投げる) | 1 | `DenbunException`(`ProtocolViolation`) | `PossiblySent` | 作り直す |
 | 長さの欄が実際より長いが最大長以下で、続きが届かない | 1 | `DenbunException`(`ResponseTimeout`) | `PossiblySent` | 作り直す |
 | 長さの欄が最大長を超える、または全長を返す処理が例外を投げる | 1 | `DenbunException`(`ProtocolViolation`) | `PossiblySent` | 作り直す |
-| 長さの欄が示す長さに達する前に、模擬機器が切断する | 1 | `DenbunException`(`ConnectionLost`) | `PossiblySent` | つなぎ直す |
+| 長さの欄が示す長さに達する前に、模擬機器が切断する | 1 | `DenbunException`(`ConnectionLost`) | `PossiblySent` | 再接続する |
 | 長さの欄が実際より短く、切り出した電文のチェックサムが合わない | 1 | `DenbunException`(`ProtocolViolation`) | `PossiblySent` | 作り直す |
 | 終端が届かず、最大長を超える(終端で区切る形) | 1 | `DenbunException`(`ProtocolViolation`) | `PossiblySent` | 作り直す |
 | 別の番号の応答(取り違え) | 1 | `DenbunException`(`ProtocolViolation`)。`Parse` が番号を確かめて例外を投げる | `PossiblySent` | 作り直す |
@@ -137,7 +137,7 @@ TCP では、模擬機器が書いた単位とクライアントが読み取る�
 | 拒否 | 同上 | `Rejected` | そのまま |
 | 無応答 | 同上 | `Failed`(`ResponseTimeout`) | 作り直す |
 | 解釈できない応答 | 同上 | `Failed`(`ProtocolViolation`) | 作り直す |
-| 切断 | 同上 | `Failed`(`ConnectionLost`) | つなぎ直す |
+| 切断 | 同上 | `Failed`(`ConnectionLost`) | 再接続する |
 
 ### キャンセルと応答の競合
 
@@ -150,7 +150,7 @@ TCP では、模擬機器が書いた単位とクライアントが読み取る�
 | 正常な応答 | `DenbunCanceledException`(`PossiblySent`) | 成功 | `Completed` | そのまま |
 | 拒否 | 同上 | `DeviceException` | `Rejected` | そのまま |
 | 解釈できない応答 | 同上 | `DenbunException`(`ProtocolViolation`) | `Failed`(`ProtocolViolation`) | 作り直す |
-| 切断 | 同上 | `DenbunException`(`ConnectionLost`) | `Failed`(`ConnectionLost`) | つなぎ直す |
+| 切断 | 同上 | `DenbunException`(`ConnectionLost`) | `Failed`(`ConnectionLost`) | 再接続する |
 
 無応答は応答と競わないので含めない。毎回、結果の記録を待ってから照会し、値が予定どおりであることと、接続が上の表どおりになっていることを確かめる。
 

@@ -216,7 +216,7 @@ internal sealed class Poller<T>(
       }
       catch (DenbunException ex) when (ex is { Delivery: DeliveryState.NotSent, Reason: not DenbunFailure.QueueTimeout })
       {
-        // 送る前に接続が切れた。つながったときに改めて照会する
+        // 送る前に接続が切れた。再接続後に改めて照会する
         return;
       }
 

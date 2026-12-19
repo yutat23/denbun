@@ -65,7 +65,7 @@ public sealed class ServerOptions
   /// </summary>
   /// <remarks>
   /// 上限に達したときは、新しい接続を拒否する。古い接続を切ると、誤った接続が、使っている端末を追い出せてしまうため。
-  /// 端末の電源断などで古い接続だけが残ると、端末はつなぎ直せなくなるので、<see cref="ReceiveIdleTimeout"/> も設定すること。
+  /// 端末の電源断などで古い接続だけが残ると、端末は再接続できなくなるので、<see cref="ReceiveIdleTimeout"/> も設定すること。
   /// 相手が切断した後、既に届いている電文を処理している間(<see cref="DisconnectGracePeriod"/>)のセッションは、接続数に含めない。
   /// </remarks>
   public int? MaxConnections { get; set; }

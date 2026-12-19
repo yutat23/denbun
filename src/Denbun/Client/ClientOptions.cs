@@ -46,7 +46,7 @@ public sealed class ClientOptions
   /// </summary>
   public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
-  /// <summary>接続失敗、初期化失敗、切断の後につなぎ直すか。false でも Start ごとに最初の 1 回は試す。</summary>
+  /// <summary>接続失敗、初期化失敗、切断の後に再接続するか。false でも Start ごとに最初の 1 回は試す。</summary>
   public bool AutoReconnect { get; set; } = true;
 
   /// <summary>
@@ -96,7 +96,7 @@ public sealed class ClientOptions
   /// 終わるまで、操作も定期照会も送らず、状態は <see cref="ConnectionState.Connecting"/> のままにする。
   /// </summary>
   /// <remarks>
-  /// <para>つなぎ直すたびに繰り返されるので、繰り返してよい処理だけを書く。認証の結果まで受け取ってから戻ること。</para>
+  /// <para>再接続時にも実行するため、繰り返してよい処理だけを書く。認証の結果まで受け取ってから戻ること。</para>
   /// <para>
   /// この中で、同じクライアントの通常の操作(<see cref="DenbunClient.RequestAsync(Request, CancellationToken)"/> など)を呼ばないこと。
   /// 通常の操作はこの処理が終わるのを待つので、期限が切れるまで進まない。送受信には <see cref="InitializationSession"/> を使う。
@@ -153,7 +153,7 @@ public sealed class ClientOptions
   /// <remarks>
   /// <para>
   /// true にすると、切断した時点で送信を待っていた操作は、<see cref="DenbunFailure.ConnectionLost"/>、<see cref="DeliveryState.NotSent"/> で失敗する。
-  /// つながり直した後に、古い指示で機器が動くと困る場合に使う(カメラの移動など)。
+  /// 再接続後に、古い指示で機器が動くと困る場合に使う(カメラの移動など)。
   /// 要求に <see cref="ConnectionPolicy"/> を指定すると、default の場合を除き、その指定を優先する。
   /// </para>
   /// <para>

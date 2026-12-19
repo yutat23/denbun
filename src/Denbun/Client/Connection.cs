@@ -38,7 +38,7 @@ internal sealed class ConnectionResult(CloseReason reason)
 }
 
 /// <summary>
-/// 確立した TCP 接続 1 本。つながっている間は使い続け、切れたら捨てる。
+/// 確立した TCP 接続 1 本。接続中は使い続け、切断時に捨てる。
 /// 受信途中のデータも応答待ちもこの接続が持つので、次の接続には何も残らない。
 /// </summary>
 internal sealed class Connection
@@ -91,7 +91,7 @@ internal sealed class Connection
   public long Number { get; set; }
   public PendingFrame? Pending => _decoder.Pending;
 
-  /// <param name="wire">つながったソケット。</param>
+  /// <param name="wire">接続済みのソケット。</param>
   /// <param name="options">設定。</param>
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
@@ -471,7 +471,7 @@ internal sealed class Connection
 
   /// <summary>
   /// 前の接続を使えなくした操作が、今度は応答を得たことを覚えておく。
-  /// つないだ直後だけ成功する機器もあるので、再接続の待ち時間の 10 倍を過ぎても成功した場合に限る。
+  /// 接続直後だけ成功する機器もあるので、再接続の待ち時間の 10 倍を過ぎても成功した場合に限る。
   /// こうすると、失敗を繰り返しても、待ち時間は全体の 1 割ほどで済む。
   /// </summary>
   private void MarkAnswered(Operation operation)

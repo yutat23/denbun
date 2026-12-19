@@ -135,7 +135,7 @@ internal static class Endpoints
     }
   }
 
-  /// <returns>つなぎ直した画面がどこまで受け取っているか。初めてか、アプリが再起動していれば null。</returns>
+  /// <returns>再接続した画面がどこまで受け取っているか。初めてか、アプリが再起動していれば null。</returns>
   private static long? GetResumePoint(HttpRequest request, DenbunWebUI ui)
   {
     var id = request.Headers["Last-Event-ID"].ToString();

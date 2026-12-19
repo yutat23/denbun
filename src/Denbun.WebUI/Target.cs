@@ -23,7 +23,7 @@ internal sealed record TargetStatus
   /// <summary>今の状態になった時刻。</summary>
   public DateTimeOffset? Since { get; init; }
 
-  /// <summary>つながっていない理由。</summary>
+  /// <summary>未接続の理由。</summary>
   public string? Problem { get; init; }
 
   public string? Reason { get; init; }

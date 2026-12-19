@@ -157,7 +157,7 @@ internal sealed class Switcher(DenbunClient client)
 
 - 応答の種類: 切替と照会は、どちらも成功時の終端が `:OK\n` です。本文があれば、切替の応答ではありません(`SwitchAsync`)。
 - 要素の数と値: 照会の応答は、出力の数（4 個）だけ、1～8 の入力番号が 1 桁ずつ並ぶはずです。`int.Parse` に任せると、`+1` や空白の付いた値も通ってしまいます(`ParseInput`)。
-- どの機器への応答か: 1 本の接続に複数の機器がつながる場合は、機器 ID も確かめます(第 3 章)。
+- どの機器への応答か: 複数の機器が 1 本の接続を共有する場合は、機器 ID も確かめます(第 3 章)。
 
 `Parse` は通信の処理の中で呼ばれます。呼び出し側がキャンセルした後にも、応答が届けば呼ばれます。応答の検査と値への変換だけを書き、状態は結果を受け取った側で保存します(第 5 章)。
 
@@ -749,7 +749,7 @@ public sealed class VolumeReading
 ```csharp
   /// <summary>
   /// 今も信じてよい音量を返す。次の場合は false。
-  /// 接続が切れている。つなぎ直してから、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
+  /// 接続が切れている。再接続後、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
   /// 切れている間や確かめるまでの間に、つまみで変えられたかもしれないため。
   /// </summary>
   public bool TryGetVolume(TimeSpan maxAge, out int volume)
@@ -771,8 +771,8 @@ public sealed class VolumeReading
   /// <summary>音量を設定する。</summary>
   /// <remarks>
   /// 切断している間に操作が長く残らないよう、2 秒以内に送れなければ、送らずに失敗させる。
-  /// 期限内につながり、送る順番が来れば送る。期限が切れた時点でつながっていなければ <see cref="DenbunFailure.NotConnected"/>、
-  /// つながっていれば <see cref="DenbunFailure.QueueTimeout"/> になる。送った後に、ミキサーがいつ実行するかまでは制限しない。
+  /// 期限内に接続が完了し、順番が来れば送信する。期限切れの時点で未接続なら <see cref="DenbunFailure.NotConnected"/>、
+  /// 接続済みなら <see cref="DenbunFailure.QueueTimeout"/> になる。送った後に、ミキサーがいつ実行するかまでは制限しない。
   /// </remarks>
   public async Task SetVolumeAsync(int value, CancellationToken cancellationToken = default)
   {
@@ -820,11 +820,11 @@ public sealed class VolumeReading
 ```
 
 - `LastVolume` は、最後に確かめた音量です。古いかもしれませんが、接続が切れた後も画面に表示するのに使えます。
-- `TryGetVolume` は、今も信じてよい音量だけを返します。接続が切れているとき、つなぎ直してからまだ確かめていないとき、最後に確かめてから `maxAge` を過ぎたときは、`false` を返します。その間に、つまみで変えられたかもしれないためです。
+- `TryGetVolume` は、今も信じてよい音量だけを返します。接続が切れているとき、再接続後にまだ確かめていないとき、最後に確かめてから `maxAge` を過ぎたときは、`false` を返します。その間に、つまみで変えられたかもしれないためです。
 - `GetVolumeAsync` が返すのは、その照会への応答です。`LastVolume` は、それより新しい通知で変わっていることがあります。
 - 不正な通知が届いたときは例外を投げ、覚えている音量を変えません。通知の処理が投げた例外は、エラーログに残り、次の通知の処理は続きます。
 
-ミキサーでは、つなぎ直した後の境目として、ログインの結果の電文(`LOGIN OK`)の `Sequence` を今の接続の始まりにしています(`BeginConnection`)。これより後に受信した音量だけを今の値とみなすので、前の接続の通知の処理が遅れて終わっても、今の値にはなりません。
+ミキサーでは、ログインの結果の電文(`LOGIN OK`)の `Sequence` を今の接続の始まりにしています(`BeginConnection`)。これより後に受信した音量だけを今の値とみなすので、前の接続の通知の処理が遅れて終わっても、今の値にはなりません。
 
 ### ログインや照会がない機器で接続を見分ける
 
@@ -1130,7 +1130,7 @@ public static class MixerRegistration
   Console.WriteLine(routing[1] == 5 ? "切替は実行されていた" : "切替は実行されていなかった");
 ```
 
-モニターのサンプルでは、電源は切れたのに、応答の BCC が壊れている場合を再現しています。応答を信用せず、確かめた状態は変えません。つなぎ直した後に照会すると、実際には切れていたことが分かります。
+モニターのサンプルでは、電源は切れたのに、応答の BCC が壊れている場合を再現しています。応答を信用せず、確かめた状態は変えません。再接続後に照会すると、実際には切れていたことが分かります。
 
 <!-- 出典: samples/Denbun.Sample.Monitor/Program.cs -->
 ```csharp
@@ -1146,7 +1146,7 @@ public static class MixerRegistration
   }
 
   Console.WriteLine($"確かめた状態は変えない: ロビー {lobby.LastKnownPower}");
-  Console.WriteLine($"つなぎ直して照会: ロビー {await lobby.GetPowerAsync()}(実際には切れていた)");
+  Console.WriteLine($"再接続後の照会: ロビー {await lobby.GetPowerAsync()}(実際には切れていた)");
 ```
 
 denbun は電文を自動では送り直しません。送り直してよいかは、機器と操作によって違うためです。
@@ -1186,7 +1186,7 @@ denbun は電文を自動では送り直しません。送り直してよいか�
 | 別のコマンドや、別の機器への応答 | `ProtocolViolation` |
 | 分割と結合 | 1 バイトずつ届いても、まとめて届いても、1 件ずつ切り出す |
 | 応答がない | `ResponseTimeout` / `PossiblySent` |
-| 切断と再接続 | つなぎ直した後、確かめるまで今の値として扱わない |
+| 切断と再接続 | 再接続後、確かめるまで今の値として扱わない |
 | 古い結果 | 後から渡された古い結果で、新しい状態を上書きしない |
 
 期待する電文は、機器クラスの組み立て処理を使わずに、仕様から自分で計算した値を書きます。機器クラスとスタブで同じ組み立て処理を使い回している場合、テストの期待値まで同じ処理で作ると、組み立て方そのものの誤りに気づけないためです。

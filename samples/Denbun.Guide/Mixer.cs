@@ -93,7 +93,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
 
   /// <summary>
   /// 今も信じてよい音量を返す。次の場合は false。
-  /// 接続が切れている。つなぎ直してから、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
+  /// 接続が切れている。再接続後、まだ音量を確かめていない。最後に確かめてから <paramref name="maxAge"/> を過ぎた。
   /// 切れている間や確かめるまでの間に、つまみで変えられたかもしれないため。
   /// </summary>
   public bool TryGetVolume(TimeSpan maxAge, out int volume)
@@ -115,8 +115,8 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   /// <summary>音量を設定する。</summary>
   /// <remarks>
   /// 切断している間に操作が長く残らないよう、2 秒以内に送れなければ、送らずに失敗させる。
-  /// 期限内につながり、送る順番が来れば送る。期限が切れた時点でつながっていなければ <see cref="DenbunFailure.NotConnected"/>、
-  /// つながっていれば <see cref="DenbunFailure.QueueTimeout"/> になる。送った後に、ミキサーがいつ実行するかまでは制限しない。
+  /// 期限内に接続が完了し、順番が来れば送信する。期限切れの時点で未接続なら <see cref="DenbunFailure.NotConnected"/>、
+  /// 接続済みなら <see cref="DenbunFailure.QueueTimeout"/> になる。送った後に、ミキサーがいつ実行するかまでは制限しない。
   /// </remarks>
   public async Task SetVolumeAsync(int value, CancellationToken cancellationToken = default)
   {

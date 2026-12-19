@@ -92,7 +92,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   public ConnectionState State => _monitor.State;
 
   /// <summary>
-  /// 接続しているか。画面表示や、つながっていなければすぐに失敗させたい場合に使う。
+  /// 接続しているか。画面表示や、未接続ならすぐに失敗させたい場合に使う。
   /// 送信の受付時に未接続なら断るには <see cref="ClientOptions.FailIfNotConnected"/> を使う。
   /// </summary>
   public bool IsConnected => State == ConnectionState.Connected;

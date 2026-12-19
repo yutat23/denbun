@@ -230,7 +230,10 @@ public class AppScriptTests
     Assert.Contains("bf2d27", engine.Evaluate("ui.icon.href").AsString());
     Assert.Contains("要再開", engine.Evaluate("targetNote(t)").AsString());
     Assert.Contains("切断", engine.Evaluate("problemText(t)").AsString());
-    Assert.DoesNotContain("自動でつなぎ直しています", engine.Evaluate("problemText(t)").AsString());
+    Assert.DoesNotContain("自動で再接続を試みています", engine.Evaluate("problemText(t)").AsString());
+    engine.Execute("const formatSince = () => '10:30'; t.state = 'failing';");
+    Assert.Contains("10:30 から未接続です", engine.Evaluate("problemText(t)").AsString());
+    Assert.Contains("自動で再接続を試みています", engine.Evaluate("problemText(t)").AsString());
     engine.Execute("t.state = 'stopped'; renderTargets();");
     Assert.Equal("監視", engine.Evaluate("document.title").AsString());
   }

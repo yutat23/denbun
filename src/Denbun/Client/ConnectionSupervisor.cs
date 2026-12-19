@@ -175,9 +175,9 @@ internal sealed class ConnectionSupervisor
         connected.Stop();
         _monitor.Disconnected(result.Reason, result.IncompleteData);
 
-        // しばらく使えていた接続が切れたなら、すぐにつなぎ直す。
-        // つながってもすぐ切れる場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
-        // 期限切れや解釈できない応答は、つなぎ直しても繰り返すことが多いので、すぐにつなぎ直すのは長く使えていた場合に限る。
+        // しばらく使えていた接続が切れたなら、すぐに再接続する。
+        // 接続直後に切断される場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
+        // 期限切れや解釈できない応答は、再接続しても繰り返すことが多いので、すぐに再接続するのは長く使えていた場合に限る。
         // ただし、前回失敗した操作が今回はしばらく成功していたなら、繰り返しではないので数え直す
         var stable = result.IsFaulty ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
         failures = connected.Elapsed >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;

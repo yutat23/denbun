@@ -43,7 +43,7 @@ builder.Services.AddDenbun(denbun =>
       .Poll("映像切替状態", Request.Create("ROUTES").Parse(response => response.Last.Text), TimeSpan.FromSeconds(3), (_, _, _) => Task.CompletedTask)
       .Poll("機器温度", Request.Create("TEMP").Parse(response => response.Last.Text), TimeSpan.FromSeconds(10), (_, _, _) => Task.CompletedTask);
 
-  // 電源が入っていない機器。つながらないときの見え方が分かる
+  // 電源が入っていない機器。接続できないときの表示が分かる
   denbun.AddClient("照明", new ClientOptions { Host = "127.0.0.1", Port = 15402, Framing = Framing.Delimited(Encoding.ASCII, "\r") });
 });
 

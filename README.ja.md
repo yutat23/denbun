@@ -103,7 +103,7 @@ await using var client = new DenbunClient(new ClientOptions
     // 送信時は LF を付け、受信時は結果を表す文字列と LF をまとめて終端とする
     Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
 });
-client.Start(); // 接続を始め、切れてもつなぎ直し続ける。接続の完了は待たない
+client.Start(); // 接続を開始し、完了を待たずに戻る。既定では切断後に自動で再接続する
 
 Frame frame = await client.RequestAsync("ROUTES");
 Console.WriteLine(frame.Text);       // "1,2,3,4"(終端は含まない)
@@ -244,7 +244,7 @@ catch (DenbunException ex)
 |---|---|---|
 | 期限内に送信を始められなかった | `DenbunException`(`NotConnected` / `QueueTimeout`)。電文は送らない | 変わらない |
 | 期限内に応答がそろわなかった | `DenbunException`(`ResponseTimeout`) | 作り直す |
-| 応答を待つ間に切れた | `DenbunException`(`ConnectionLost`) | つなぎ直す |
+| 応答待ちの間に切断された | `DenbunException`(`ConnectionLost`) | 再接続する |
 | 呼び出し側がキャンセルした | `DenbunCanceledException`(`OperationCanceledException` の派生) | キャンセルでは切れない |
 | 機器が拒否した | `Parse` の中で投げた `DeviceException` | そのまま |
 | 応答を解釈できなかった | `DenbunException`(`ProtocolViolation`)。元の例外は `InnerException` | 作り直す |
@@ -302,7 +302,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 | 機器が問い合わせてきて、返信が要る | [機器からの要求に返信する](#機器からの要求に返信する) |
 | 接続直後にログインなどが要る | [接続直後の処理(ログインなど)](#接続直後の処理ログインなど) |
 | 操作端末からの要求に応えるサーバーや機器のスタブを作りたい | [サーバー](#サーバー) |
-| 接続先を設定ファイルに書きたい(1 台、DI なし) | [設定ファイルから 1 台につなぐ](#設定ファイルから-1-台につなぐdi-を使わない場合) |
+| 接続先を設定ファイルに書きたい(1 台、DI なし) | [設定ファイルを使って 1 台の機器に接続する](#設定ファイルを使って-1-台の機器に接続するdi-を使わない場合) |
 | 複数台を設定ファイルで管理したい | [DI と設定ファイル](#di-と設定ファイル) |
 | 接続しているかを表示したい | [接続の状態](#接続の状態) |
 | 通信の様子を画面で見たい | [監視画面(Web UI)](#監視画面web-ui) |
@@ -372,7 +372,7 @@ client.Poll(GetRouting, TimeSpan.FromSeconds(30),
     onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
 
-DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。DI で指定した `Poll` はクライアントの開始前に登録されるため、既定では接続した直後に照会します。起動時の操作を先に済ませたい場合は、DI の登録時には `Poll` を呼ばず、ホストを起動して操作を終えてから、`IDenbunClientRegistry` で取り出したクライアントの `Poll` を呼びます。どちらの方法で登録しても、つなぎ直した後も照会を続けます。
+DI で登録するときは、それぞれの処理の最初の引数に `IServiceProvider` が加わります(`(services, exception, token) => ...`)。DI で指定した `Poll` はクライアントの開始前に登録されるため、既定では接続した直後に照会します。起動時の操作を先に済ませたい場合は、DI の登録時には `Poll` を呼ばず、ホストを起動して操作を終えてから、`IDenbunClientRegistry` で取り出したクライアントの `Poll` を呼びます。どちらの登録方法でも、再接続後に照会を再開します。
 
 #### 定期照会の一覧と個別操作
 
@@ -531,7 +531,7 @@ var options = new ClientOptions
 - `InitializeAsync` の中で、同じクライアントの `RequestAsync` などの通常の操作を呼ばないでください。通常の操作は接続直後の処理が終わるのを待つので、期限が切れるまで進みません。
 - **結果まで読んでから戻ってください。** 戻った後に届いたものは通常どおりログに残り、最初の要求の応答に見えることもあります。認証の後に何も返さない機器では、送るだけで戻って構いませんが、認証が通ったかは確かめられません。
 - `ReceiveUntilAsync` に渡す文字列には、プロンプトの末尾の記号や空白も含めてください。一致した文字列より後ろは、次の受信に残ります。
-- 処理の中で自分で書く待ちや読み込みにも、`token` を渡してください。期限が切れても戻らない処理は、つなぎ直した後も残ります。
+- 処理の中で自分で書く待ちや読み込みにも、`token` を渡してください。期限が切れても戻らない処理は、再接続後も残ります。
 - 接続直後の処理を待つ時間も、要求の `QueueTimeout` に含みます。
 - 初期化用の操作で送った内容と読み取った内容は、`LogMessages` を有効にしてもログ、トレース、監視画面に表示しません。Debug レベルで送受信の方向とバイト数だけを記録します。
 - 失敗したときは、何番目の処理で失敗したかと、例外の型だけを記録します。メッセージを残すのは `DeviceException` だけで、その `InnerException` は、ログに出さず、呼び出し側にも渡しません。
@@ -689,13 +689,13 @@ var options = new ServerOptions
 ```
 
 - `MaxConnections` に達すると、新しい接続は受け付けてすぐに閉じ、警告ログに残します。使っている接続を追い出すことはありません。警告は 30 秒に 1 回にまとめ、その間に拒否した数を添えます。
-- **`MaxConnections` を設定するなら、`ReceiveIdleTimeout` も設定してください。** 端末の電源断などで古い接続が残ると、それが切れるまで端末はつなぎ直せません。
+- **`MaxConnections` を設定するなら、`ReceiveIdleTimeout` も設定してください。** 端末の電源断などで接続数が上限に達したままになると、空きができるまで端末は再接続できません。
 - `ReceiveIdleTimeout` は、何か受信するたびに数え直します。電文が途中まででも、1 バイト届けば数え直します。端末へ送信しても数え直しません。一定の間隔で何かを送ってくる端末に向いています。
-- 相手が切断した後、既に届いている電文を処理している間のセッションは、`MaxConnections` の数にも `server.Sessions` にも含めません。そのため、古いセッションの `SessionDisconnected` が、つなぎ直した新しいセッションの `SessionConnected` より後に届くことがあります。端末ごとの状態を管理するときは、`Session.Id` で見分けてください。
+- 相手が切断した後、既に届いている電文を処理している間のセッションは、`MaxConnections` の数にも `server.Sessions` にも含めません。そのため、古いセッションの `SessionDisconnected` が、再接続後のセッションの `SessionConnected` より後に届くことがあります。端末ごとの状態を管理するときは、`Session.Id` で見分けてください。
 - `Classify` を指定すると、相手が送信を閉じたときや、処理待ちが 100 件を超えたときに切断します。
 - `Classify` を省いた場合、相手が切断してから `DisconnectGracePeriod` が過ぎても残りの電文を処理していれば、処理に渡したトークンをキャンセルしますが、処理を打ち切るわけではありません。キャンセルを無視する処理があると、サーバーの停止もその処理が終わるまで待ちます。
 
-### 設定ファイルから 1 台につなぐ(DI を使わない場合)
+### 設定ファイルを使って 1 台の機器に接続する(DI を使わない場合)
 
 接続先と電文の形は、設定ファイルに書けます。設定ファイルを読むには、パッケージ `Microsoft.Extensions.Configuration.Json` を追加し、`appsettings.json` が出力先にコピーされるよう設定します(`CopyToOutputDirectory`)。
 
@@ -873,7 +873,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 ![端末 B の切断と再接続を表示した監視画面](./docs/images/webui-terminals.png)
 
-この例では、端末 B は接続 #2 を切断し、#3 でつなぎ直しました。「すべての接続」で前後を続けて見たり、#2 だけを選んで切断前の記録を保存したりできます。端末登録を使わない場合や `RecordMessages = false` の場合は、接続番号ごとに表示します。
+この例では、端末 B の接続番号が再接続によって #2 から #3 に変わりました。「すべての接続」で前後を続けて見たり、#2 だけを選んで切断前の記録を保存したりできます。端末登録を使わない場合や `RecordMessages = false` の場合は、接続番号ごとに表示します。
 
 独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ出来事を受け取れます。通信の処理の中で呼ばれるため、処理はすぐに終え、その中で送信や停止の完了を待たないでください。複数のスレッドから同時に呼ばれることがあります。操作の結果は、操作を受け付けた順に届くとは限りません(接続が切れたときは、送信を待っていた操作の失敗が、送信中だった操作の失敗より先に届くことがあります)。同じ操作の記録は `OperationId` で対応付けてください。
 

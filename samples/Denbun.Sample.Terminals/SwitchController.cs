@@ -80,7 +80,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     }
   }
 
-  // _operations を取得してから呼ぶ。順番待ちの間に切り替わったり、つなぎ直した場合は捨てる。
+  // _operations を取得してから呼ぶ。順番待ちの間に切り替わったり、再接続した場合は捨てる。
   private async Task<string?> ApplyReadingAsync((int Input, long Sequence, long Connection) reading)
   {
     if (!IsCurrent(reading.Connection) || reading.Sequence <= _lastSequence)
