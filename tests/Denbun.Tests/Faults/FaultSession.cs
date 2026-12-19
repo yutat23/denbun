@@ -105,6 +105,7 @@ internal sealed class FaultSession : IAsyncDisposable
   private readonly ConcurrentQueue<Outcome> _outcomes = new();
   private readonly ConcurrentQueue<string> _notifications = new();
   private readonly ConcurrentQueue<PollEvent> _polls = new();
+  private readonly ConcurrentQueue<string> _checksumFailures = new();
   private int _number;
 
   /// <param name="configure">クライアントの設定を変える。</param>
@@ -228,11 +229,27 @@ internal sealed class FaultSession : IAsyncDisposable
   /// <summary>検査を済ませた電文の本文。</summary>
   private string PayloadOf(Frame frame) => LengthFramed ? LengthFrame.PayloadOf(frame.Text) : frame.Text;
 
-  /// <summary>検査値を確かめて本文を返す。合わなければ例外を投げる。</summary>
+  /// <summary>
+  /// 検査値が合わなかった電文。届いた順。denbun のトレースには Classify の例外の内容が残らないので、長さの欄の誤りと区別するために使う。
+  /// </summary>
+  public IReadOnlyList<string> ChecksumFailures => [.. _checksumFailures];
+
+  /// <summary>検査値を確かめて本文を返す。合わなければ記録し、例外を投げる。</summary>
   private string Checked(Frame frame)
-      => !LengthFramed ? frame.Text
-          : LengthFrame.IsValid(frame.Text) ? LengthFrame.PayloadOf(frame.Text)
-          : throw new FormatException($"検査値が合いません: {frame.Text}");
+  {
+    if (!LengthFramed)
+    {
+      return frame.Text;
+    }
+
+    if (LengthFrame.IsValid(frame.Text))
+    {
+      return LengthFrame.PayloadOf(frame.Text);
+    }
+
+    _checksumFailures.Enqueue(frame.Text);
+    throw new FormatException($"検査値が合いません: {frame.Text}");
+  }
 
   /// <summary>値を設定する。番号は呼ぶたびに振る。</summary>
   /// <param name="shape">要求の形を変える(待ち期限、前に送る電文など)。</param>
@@ -258,14 +275,12 @@ internal sealed class FaultSession : IAsyncDisposable
   public IReadOnlyList<PollEvent> PollEvents => [.. _polls];
 
   /// <summary>
-  /// 値を定期照会する。電文番号は毎回同じなので、模擬機器の側では接続と受信の順で、トレースでは操作の ID で各回を区別する。
-  /// 返した <see cref="PollHandle"/> で、指定した結果が届いた時点で照会を止められる。
+  /// <paramref name="number"/> の GET を定期照会に登録する。電文番号は毎回同じなので、模擬機器の側では接続と受信の順で、
+  /// トレースでは操作の ID で各回を区別する。返した <see cref="PollHandle"/> で、指定した結果が届いた時点で照会を止められる。
+  /// <paramref name="pauseWhen"/> は登録より前に設定するので、1 回目の結果から止められる。登録した後で設定すると、
+  /// 試験の進みが遅れたときに、止める前に照会が進む。
   /// </summary>
   /// <param name="shape">要求の形を変える(待ち期限など)。</param>
-  /// <summary>
-  /// <paramref name="number"/> の GET を定期照会に登録する。<paramref name="pauseWhen"/> は登録より前に設定するので、
-  /// 1 回目の結果から止められる。登録した後で設定すると、試験の進みが遅れたときに、止める前に照会が進む。
-  /// </summary>
   public PollHandle PollGet(int number, TimeSpan every, Func<PollEvent, bool> pauseWhen, Func<Request<int>, Request<int>>? shape = null)
   {
     var request = Get(number);

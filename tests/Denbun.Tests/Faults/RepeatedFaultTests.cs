@@ -11,7 +11,7 @@ public class RepeatedFaultTests
 {
   /// <summary>
   /// 決まった順の場面。8-2 と 8-3 で 1 つずつ確かめた故障を、同じクライアントで続けて起こす。
-  /// 最後の場面は、切断の間に次の設定を並べておき、その扱いを <see cref="ClientOptions.FailPendingOnDisconnect"/> で変える。
+  /// 値 80 の場面では、切断の間に次の設定を並べておき、その扱いを <see cref="ClientOptions.FailPendingOnDisconnect"/> で変える。
   /// </summary>
   private static readonly Scene[] FixedOrder =
   [
@@ -32,18 +32,32 @@ public class RepeatedFaultTests
     Scene.Failed(160, FaultKind.Unterminated, DenbunFailure.ProtocolViolation, executed: 1),
   ];
 
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task 同じ接続先で故障を順に起こしても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool failPending)
-  {
-    await using var session = new FaultSession(options =>
-    {
-      options.ResponseTimeout = SceneRunner.Timeout;
-      options.FailPendingOnDisconnect = failPending;
-    });
+  /// <summary>長さを持つ形だけで起こす故障。どれも実行した後に、壊れた応答を書く。</summary>
+  private static readonly Scene[] LengthOnly =
+  [
+    Scene.Failed(170, FaultKind.BadChecksum, DenbunFailure.ProtocolViolation, executed: 1),
+    Scene.Failed(180, FaultKind.LengthLonger, DenbunFailure.ResponseTimeout, executed: 1),
+    Scene.Failed(190, FaultKind.LengthLongerThenDisconnect, DenbunFailure.ConnectionLost, executed: 1),
+    Scene.Failed(200, FaultKind.LengthOverMax, DenbunFailure.ProtocolViolation, executed: 1),
+    Scene.Failed(210, FaultKind.LengthUnreadable, DenbunFailure.ProtocolViolation, executed: 1),
+    Scene.Failed(220, FaultKind.LengthShorter, DenbunFailure.ProtocolViolation, executed: 1),
+  ];
 
-    await new SceneRunner(session, failPending).RunAsync(FixedOrder);
+  /// <summary>形ごとの場面。長さを持つ形では、終端(CR)に関わる故障を除き、長さと検査値の故障を足す。</summary>
+  private static Scene[] ScenesFor(bool lengthFramed)
+      => lengthFramed
+          ? [.. FixedOrder.Where(s => s.Fault is not (FaultKind.SplitTerminator or FaultKind.Unterminated)), .. LengthOnly]
+          : FixedOrder;
+
+  [Theory]
+  [InlineData(false, false)]
+  [InlineData(false, true)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task 同じ接続先で故障を順に起こしても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool lengthFramed, bool failPending)
+  {
+    await using var session = Start(lengthFramed, failPending);
+    await new SceneRunner(session, failPending).RunAsync(ScenesFor(lengthFramed));
   }
 
   /// <summary>
@@ -51,24 +65,32 @@ public class RepeatedFaultTests
   /// 再接続で値が 0 に戻る誤りを見逃すため。同じ種では、<see cref="ClientOptions.FailPendingOnDisconnect"/> の両方で同じ順にする。
   /// </summary>
   [Theory]
-  [InlineData(false, 17)]
-  [InlineData(true, 17)]
-  [InlineData(false, 593)]
-  [InlineData(true, 593)]
-  public async Task 場面の順序を入れ替えても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool failPending, int seed)
+  [InlineData(false, false, 17)]
+  [InlineData(false, true, 17)]
+  [InlineData(false, false, 593)]
+  [InlineData(false, true, 593)]
+  [InlineData(true, false, 17)]
+  [InlineData(true, true, 17)]
+  [InlineData(true, false, 593)]
+  [InlineData(true, true, 593)]
+  public async Task 場面の順序を入れ替えても_各故障の結果と復旧が正しく_照会した値が実行の記録と一致する(bool lengthFramed, bool failPending, int seed)
   {
-    var order = Shuffled(FixedOrder, seed);
-    Assert.Equal(FixedOrder.OrderBy(s => s.Value), order.OrderBy(s => s.Value));
-    Assert.NotEqual(FixedOrder, order);
+    var scenes = ScenesFor(lengthFramed);
+    var order = Shuffled(scenes, seed);
+    Assert.Equal(scenes.OrderBy(s => s.Value), order.OrderBy(s => s.Value));
+    Assert.NotEqual(scenes, order);
 
-    await using var session = new FaultSession(options =>
-    {
-      options.ResponseTimeout = SceneRunner.Timeout;
-      options.FailPendingOnDisconnect = failPending;
-    });
-
+    await using var session = Start(lengthFramed, failPending);
     await new SceneRunner(session, failPending, $"乱数の種 {seed}").RunAsync(order);
   }
+
+  private static FaultSession Start(bool lengthFramed, bool failPending) => new(
+      options =>
+      {
+        options.ResponseTimeout = SceneRunner.Timeout;
+        options.FailPendingOnDisconnect = failPending;
+      },
+      lengthFramed: lengthFramed);
 
   /// <summary>最初の場面を残し、残りを Fisher–Yates で入れ替えた写しを返す。</summary>
   private static Scene[] Shuffled(Scene[] scenes, int seed)
@@ -174,6 +196,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
 
   private async Task RunAsync(Scene scene, int number)
   {
+    var checksumFailures = session.ChecksumFailures.Count;
     var hold = scene.Queued is null ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     if (scene.Fault is { } kind)
     {
@@ -226,6 +249,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
       AssertFaultOccurred(fault, scene, number);
     }
 
+    AssertChecksumFailures(scene, number, checksumFailures);
     AssertCarried(number, $"SET {number} {scene.Value}", scene.Executed == 1 ? $"SET {scene.Value}" : null);
     AssertCarried(check.Number, $"GET {check.Number}", "GET");
 
@@ -285,6 +309,32 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
       case FaultKind.Unterminated:
         Assert.Equal([new string('X', 100)], Writings(number));
         break;
+      case FaultKind.BadChecksum:
+        Assert.Equal([LengthFramed($"OK {number}", checksumDelta: 1)], Writings(number));
+        break;
+      case FaultKind.LengthLonger:
+        Assert.Equal([LengthFramed($"OK {number}", lengthDelta: 5)], Writings(number));
+        break;
+      case FaultKind.LengthLongerThenDisconnect:
+        session.AssertDropped(number);
+        Assert.Equal([LengthFramed($"OK {number}", lengthDelta: 5)], Writings(number));
+        break;
+      case FaultKind.LengthOverMax:
+        Assert.Equal([LengthFramed($"OK {number}", lengthField: "999")], Writings(number));
+        break;
+      case FaultKind.LengthUnreadable:
+        Assert.Equal([LengthFramed($"OK {number}", lengthField: "ABC")], Writings(number));
+        break;
+      case FaultKind.LengthShorter:
+        // 長さの欄が 2 短いので、本文の最後の 2 文字を検査値として読む。検査値として読めないか、合わないかのどちらかになる
+        var payload = $"OK {number}";
+        Assert.Equal([LengthFramed(payload, lengthDelta: -2)], Writings(number));
+
+        // 電文番号によっては、本文の最後の 2 文字が、短くした本文の検査値と偶然一致する。その番号では検査値の誤りにならない
+        Assert.True(
+            payload[^2..] != LengthFramed(payload[..^2])[^2..],
+            $"{number} では、長さを 2 短くしても検査値が合ってしまいます。別の電文番号で試してください。");
+        break;
       case FaultKind.RejectBeforeExecute:
         Assert.Single(session.Device.Of(DeviceEventKind.Rejected, number));
         Assert.Equal([Written($"NG {number}")], Writings(number));
@@ -297,7 +347,35 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
   private IEnumerable<string> Writings(int number) => session.Device.Of(DeviceEventKind.Writing, number).Select(e => e.Text);
 
   /// <summary>模擬機器が書く電文のバイト列。</summary>
-  private string Written(string payload) => session.LengthFramed ? LengthFrame.Encode(payload) : payload + "\r";
+  private string Written(string payload) => session.LengthFramed ? LengthFramed(payload) : payload + "\r";
+
+  /// <summary>
+  /// 長さを持つ形の電文。模擬機器の組み立て処理(<see cref="LengthFrame"/>)と共通の誤りを見逃さないよう、ここで別に組み立てる。
+  /// </summary>
+  /// <param name="lengthDelta">長さの欄を、本文の長さからずらす量。</param>
+  /// <param name="checksumDelta">検査値を、正しい値からずらす量。</param>
+  /// <param name="lengthField">指定すると、長さの欄をこの文字列にする。</param>
+  private static string LengthFramed(string payload, int lengthDelta = 0, int checksumDelta = 0, string? lengthField = null)
+  {
+    var sum = Encoding.ASCII.GetBytes(payload).Sum(b => b);
+    var length = lengthField ?? (payload.Length + lengthDelta).ToString("D3", CultureInfo.InvariantCulture);
+    return "#" + length + payload + ((sum + checksumDelta) & 0xFF).ToString("X2", CultureInfo.InvariantCulture);
+  }
+
+  /// <summary>
+  /// 検査値の誤りとして失敗した。同じ ProtocolViolation になる、長さの欄の誤りと区別する。場面の間に検査値が合わなかった電文を、
+  /// 長さの欄どおりに切り出したものと完全に一致するかで比べる。切り出しの長さを誤っても、検査値は合わないため。
+  /// </summary>
+  private void AssertChecksumFailures(Scene scene, int number, int before)
+  {
+    var expected = scene.Fault switch
+    {
+      FaultKind.BadChecksum => [Assert.Single(Writings(number))],
+      FaultKind.LengthShorter => [Assert.Single(Writings(number))[..^2]],
+      _ => Array.Empty<string>(),
+    };
+    Assert.Equal(expected, session.ChecksumFailures.Skip(before));
+  }
 
   /// <summary>2 と 7。どの電文も、受信は 1 回まで。</summary>
   private void AssertNotResent()
@@ -322,7 +400,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
   private string Report(string where, Scene? scene, int events, int traces, Exception ex)
   {
     var report = new StringBuilder();
-    report.AppendLine(CultureInfo.InvariantCulture, $"{where}で失敗しました。FailPendingOnDisconnect={failPending}");
+    report.AppendLine(CultureInfo.InvariantCulture, $"{where}で失敗しました。FailPendingOnDisconnect={failPending}、長さを持つ形={session.LengthFramed}");
     if (context is not null)
     {
       report.AppendLine(context);
@@ -340,7 +418,7 @@ internal sealed class SceneRunner(FaultSession session, bool failPending, string
     {
       report.AppendLine(CultureInfo.InvariantCulture, $"実行の記録から求めた今の値: {ExpectedValue()}");
     }
-    catch (FormatException)
+    catch (Exception e) when (e is FormatException or OverflowException)
     {
       report.AppendLine("実行の記録から今の値を求められません。");
     }
