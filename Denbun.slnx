@@ -3,6 +3,7 @@
     <Project Path="samples/Denbun.Guide/Denbun.Guide.csproj" />
     <Project Path="samples/Denbun.Sample.Monitor/Denbun.Sample.Monitor.csproj" />
     <Project Path="samples/Denbun.Sample.NetFramework/Denbun.Sample.NetFramework.csproj" />
+    <Project Path="samples/Denbun.Sample.Terminals/Denbun.Sample.Terminals.csproj" />
     <Project Path="samples/Denbun.Sample.WebUI/Denbun.Sample.WebUI.csproj" />
     <Project Path="samples/Denbun.Sample/Denbun.Sample.csproj" />
   </Folder>
