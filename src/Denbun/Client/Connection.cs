@@ -57,9 +57,8 @@ internal sealed class Connection
   private readonly bool _hideInitialFrames;
   private int _initialBytes;
 
-  // 最初の送信開始と受信の境界を _gate 内で決める。初期化の非公開データとは別に扱う。
-  private bool _started;
-  private int _beforeFirstSend;
+  // 要求の送信直前に届いていた未読バイト数。初期化の非公開データとは別に扱う。
+  private int _beforeRequest;
   private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
 
@@ -390,11 +389,10 @@ internal sealed class Connection
         return StartResult.Obsolete;
       }
 
-      if (!_started)
+      if (operation.ExpectsResponse)
       {
         // 到着済みの分だけを区切る。機器が送り続けても、読み終えるまで送信を待つ必要はない。
-        _beforeFirstSend = _wire.Available;
-        _started = true;
+        _beforeRequest = _wire.Available;
       }
 
       _current = new Exchange(operation, isSplit: _options.SendInterval > TimeSpan.Zero && operation.Parts.Count > 1);
@@ -593,21 +591,24 @@ internal sealed class Connection
       _initialBytes = _decoder.Buffered;
       ReadInitialFrames(0);
 
-      // 接続通知中に届いた分も 1 バッファまで先に検査する。残りは送信直前にバイト数で区切る。
-      var ready = _wire.ReadIfReady(buffer);
-      if (ready == 0)
+      // 接続通知中に届いた分を先に検査する。検査中の到着分は後で扱い、連続受信で送信を止めない。
+      UpdatePending(0);
+      var remaining = _wire.Available;
+      while (remaining > 0)
       {
-        Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
-        return;
-      }
+        var initial = _wire.ReadAvailable(buffer, remaining);
+        if (initial == 0)
+        {
+          Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
+          return;
+        }
 
-      if (ready is { } initial)
-      {
+        remaining -= initial;
         _decoder.Append(buffer, initial);
         ReadInitialFrames(initial);
+        UpdatePending(initial);
       }
 
-      UpdatePending(ready ?? 0);
       // ソケットが常に読み取り可能でも送信側に処理を渡す。
       await Task.Yield();
       // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。
@@ -618,7 +619,8 @@ internal sealed class Connection
         bool peek;
         lock (_gate)
         {
-          peek = !_started || _beforeFirstSend > 0;
+          // 次の要求が始まり得る間は、読み取りと送信開始を同じロックで確定する。
+          peek = _beforeRequest > 0 || _current is not { Operation.ExpectsResponse: true, IsAnswered: false };
         }
 
         var count = await (peek ? _wire.PeekAsync(buffer) : _wire.ReadAsync(buffer)).ConfigureAwait(false);
@@ -636,11 +638,11 @@ internal sealed class Connection
         lock (_gate)
         {
           // Peek 中に送信が始まった場合も、先行電文と本来の応答を別の読み取りにする。
-          var early = !_started || _beforeFirstSend > 0;
+          var early = _beforeRequest > 0;
           if (peek)
           {
-            count = _wire.ReadAvailable(buffer, _beforeFirstSend > 0 ? _beforeFirstSend : buffer.Length);
-            _beforeFirstSend = Math.Max(0, _beforeFirstSend - count);
+            count = _wire.ReadAvailable(buffer, early ? _beforeRequest : buffer.Length);
+            _beforeRequest = Math.Max(0, _beforeRequest - count);
           }
 
           exchange = early ? null : _current;

@@ -46,7 +46,7 @@ internal sealed class Wire : IDisposable
   /// <summary>受信済みで、まだ読み取っていないバイト数。</summary>
   public int Available => _socket.Available;
 
-  /// <summary>最初の送信が始まるまでは、読み取りを確定せずに到着だけを待つ。</summary>
+  /// <summary>応答待ちでない間は、読み取りを確定せずに到着だけを待つ。</summary>
   public Task<int> PeekAsync(byte[] buffer)
       => _socket.ReceiveAsync(new ArraySegment<byte>(buffer, 0, 1), SocketFlags.Peek);
 

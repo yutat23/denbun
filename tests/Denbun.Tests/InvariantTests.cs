@@ -369,6 +369,96 @@ public class InvariantTests
     }
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 不変条件9_前の操作の後に届いた未読分を次の要求の応答にしない(bool oneWay)
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var recording = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = Create.Started(device.Port, o =>
+        o.Classify = frame => frame.Text == "ALIVE" ? FrameKind.Notification : FrameKind.Response);
+    client.Traced += (_, e) =>
+    {
+      if (e.Frame?.Text == "ALIVE")
+      {
+        recording.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    using var peer = await device.AcceptAsync();
+    try
+    {
+      Task first = oneWay ? client.SendAsync("A") : client.RequestAsync("A");
+      Assert.Equal("A", await peer.ReadAsync());
+      if (!oneWay)
+      {
+        await peer.WriteAsync("A-OK\r");
+      }
+      await first.WaitAsync(Wait.Limit);
+      await peer.WriteAsync("ALIVE\r");
+      await recording.Task.WaitAsync(Wait.Limit);
+      await peer.WriteAsync("OK\r");
+      await peer.AssertSilentAsync();
+      var pending = client.RequestAsync("SET");
+      Assert.Equal("SET", await peer.ReadAsync());
+      await peer.WriteAsync("NG\r");
+      release.Set();
+      Assert.Equal("NG", (await pending.WaitAsync(Wait.Limit)).Text);
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
+  [Fact]
+  public async Task 不変条件9_接続直後から通知が続いても要求を送信できる()
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+        o.Classify = frame => frame.Text == "!" ? FrameKind.Ignore : FrameKind.Response));
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Connected)
+      {
+        release.Wait(Wait.Limit);
+      }
+    };
+    client.Start();
+    using var peer = await device.AcceptAsync();
+    using var stop = new CancellationTokenSource(Wait.Limit);
+    var batch = string.Concat(Enumerable.Repeat("!\r", 128));
+    async Task NotifyAsync()
+    {
+      while (!stop.IsCancellationRequested)
+      {
+        await peer.WriteAsync(batch);
+        await Task.Yield();
+      }
+    }
+
+    await peer.WriteAsync(batch);
+    var notifications = NotifyAsync();
+    try
+    {
+      var pending = client.RequestAsync("SET");
+      release.Set();
+      Assert.Equal("SET", await peer.ReadAsync());
+      await stop.CancelAsync();
+      await notifications.WaitAsync(Wait.Limit);
+      await peer.WriteAsync("NG\r");
+      Assert.Equal("NG", (await pending.WaitAsync(Wait.Limit)).Text);
+    }
+    finally
+    {
+      release.Set();
+      await stop.CancelAsync();
+    }
+  }
+
   [Fact]
   public async Task 不変条件9_応答と一緒に届いた余分な電文は_次の操作の応答にならない()
   {

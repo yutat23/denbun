@@ -89,8 +89,10 @@ public class SessionRequestTests
     Assert.Same(session, trace.Session);
   }
 
-  [Fact]
-  public async Task 接続通知中に届いた応答は最初の要求に割り当てず切断する()
+  [Theory]
+  [InlineData(0)]
+  [InlineData(4096)]
+  public async Task 接続通知中に届いた応答は最初の要求に割り当てず切断する(int prefix)
   {
     using var release = new ManualResetEventSlim();
     await using var server = Server();
@@ -100,7 +102,8 @@ public class SessionRequestTests
     using var link = await ConnectAsync(server);
     try
     {
-      await link.WriteAsync("OK\r");
+      var notification = prefix == 0 ? "" : new string('!', prefix - 1) + "\r";
+      await link.WriteAsync(notification + "OK\r");
       await link.AssertSilentAsync();
       var request = Assert.Single(server.Sessions).RequestAsync("?SET");
       release.Set();
