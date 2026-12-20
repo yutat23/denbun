@@ -8,15 +8,26 @@ The examples use fictional devices. The links below lead to the complete, tested
 
 ## 1. Define device operations
 
-Follow [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) and [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs). Keep the wire syntax in one place, validate inputs before sending and expose operations in terms of the device.
+Start with one read-only query. Check the terminator and connection sequence in the device manual, implement `GetRoutingAsync`, then [test](#9-test-without-hardware) accepted, rejected and malformed replies. See [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) and [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs). The example below also switches an input before reading the routes. Include `Switcher.cs` in the same project and add `using Denbun;`, `using Sample;` and `using System.Text;` to the calling file.
 
+<!-- Source: samples/Denbun.Guide/Examples.cs -->
 ```csharp
-var switcher = new Switcher(client);
-await switcher.SwitchAsync(output: 1, input: 7);
-int[] routing = await switcher.GetRoutingAsync();
+    await using var client = new DenbunClient(new ClientOptions
+    {
+      Host = "192.0.2.10",
+      Port = 5000,
+      Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
+    });
+    var switcher = new Switcher(client);
+    client.Start();
+
+    await switcher.SwitchAsync(output: 1, input: 7);
+    int[] routing = await switcher.GetRoutingAsync();
 ```
 
 The call translates to `PATCH 7 TO 1` followed by LF. A successful reply has just the terminator `:OK\n`. The query `ROUTES` returns the selected input for each output. To verify the final state, check `routing[0] == 7`. Run `dotnet run --project samples/Denbun.Sample` from the repository root to try the switcher with a local stub.
+
+The sample lets the device reject out-of-range inputs such as input 9. If the limits are fixed, you can check them before sending, as [the second switcher](#when-the-greeting-matches-a-successful-reply) does. Invalid arguments then raise `ArgumentOutOfRangeException` locally. A refusal from the device raises `DeviceException`.
 
 ## 2. Validate the response
 
@@ -30,7 +41,83 @@ The [monitor protocol](../samples/Denbun.Sample.Monitor/MonitorProtocol.cs) uses
 
 Validate the check byte and the addressed device before using the payload. [MonitorDevice.cs](../samples/Denbun.Sample.Monitor/MonitorDevice.cs) also sets a 100 ms send interval. Run `dotnet run --project samples/Denbun.Sample.Monitor` to see how a damaged reply affects recovery.
 
-## 4. Log in after each connection
+## 4. Initialize each connection
+
+### When the greeting matches a successful reply
+
+This second switcher model sends one `OK` as soon as it is ready on each TCP connection. No login is required. A successful switch also returns `OK`. All messages use ASCII and end with CR (`\r`).
+
+| Step | Direction | Message | Meaning |
+|---|---|---|---|
+| 1 | Device → App | `OK\r` | The device is ready |
+| 2 | App → Device | `SET 1,7\r` | Route input 7 to output 1 |
+| 3 | Device → App | `NG\r` | The device refused the switch. Success would return `OK\r`. |
+
+**Read the greeting before sending `SET`.** The device may have sent the greeting before the request, yet the app may only receive it after sending starts. The two kinds of `OK` look identical.
+
+[GreetingSwitcher.cs](../samples/Denbun.Guide/GreetingSwitcher.cs) calls `session.ReceiveAsync` inside `InitializeAsync`. Compare `Frame.Text` with `"OK"` because it excludes the CR terminator. Import `System.Text` and `Denbun`.
+
+<!-- Source: samples/Denbun.Guide/GreetingSwitcher.cs -->
+```csharp
+public sealed class GreetingSwitcher(DenbunClient client)
+{
+  public static ClientOptions CreateOptions(string host, int port) => new()
+  {
+    Host = host,
+    Port = port,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    InitializeAsync = async (session, token) =>
+    {
+      var greeting = await session.ReceiveAsync(token).ConfigureAwait(false);
+      if (greeting.Text != "OK")
+      {
+        throw new FormatException("Expected OK on connection.");
+      }
+
+      session.CompleteHandshake();
+    },
+  };
+
+  public Task<long> SwitchAsync(int output, int input, CancellationToken token = default)
+  {
+    if (output is < 1 or > 4)
+    {
+      throw new ArgumentOutOfRangeException(nameof(output));
+    }
+    if (input is < 1 or > 8)
+    {
+      throw new ArgumentOutOfRangeException(nameof(input));
+    }
+
+    var request = Request.Create($"SET {output},{input}").Parse(response => response.Last.Text switch
+    {
+      "OK" => response.Last.Sequence,
+      "NG" => throw new DeviceException("The switcher rejected the command."),
+      _ => throw new FormatException("Unexpected switch response."),
+    });
+    return client.RequestAsync(request, token);
+  }
+}
+```
+
+The [application](../samples/Denbun.Guide/Examples.cs) can call `SwitchAsync` immediately after `Start()`. With the default settings, the request waits in the queue until initialization succeeds. On success, `SwitchAsync` returns the receive sequence number of the reply. In the exchange above, `NG` in step 3 causes `SwitchAsync` to throw `DeviceException`.
+
+<!-- Source: samples/Denbun.Guide/Examples.cs -->
+```csharp
+  public static async Task UseGreetingSwitcherAsync(string host, int port)
+  {
+    await using var client = new DenbunClient(GreetingSwitcher.CreateOptions(host, port));
+    var switcher = new GreetingSwitcher(client);
+    client.Start();
+    await switcher.SwitchAsync(output: 1, input: 7);
+  }
+```
+
+- An unexpected greeting or an expired `InitializationTimeout` (10 seconds by default) closes that connection. Initialization runs on every reconnect. The queued request has its own `QueueTimeout`.
+- `CompleteHandshake()` passes unread data after the greeting to normal processing. Use it only when no credentials remain in that data. See [initialization and incoming messages](../README.md#logging-in-after-connecting).
+- Only wait for a greeting if the protocol guarantees one. Waiting for an optional notification can prevent normal communication from starting. If notifications have a distinct format, use `Classify` to identify them.
+
+### Log in after each connection
 
 Configure framing and classification before creating the client. In [Mixer.cs](../samples/Denbun.Guide/Mixer.cs), `LoginAsync` uses the initialization session to read the `PASSWORD:` prompt, fetch the credential, send it, and check `LOGIN OK` before accepting normal work. Pass the cancellation token through each step. A failed initialization ends that connection. Reconnection repeats the login.
 
@@ -62,5 +149,13 @@ Use the exception type, `DenbunException.Reason` and `Delivery`. denbun's diagno
 - If a queued operation must stay on the current connection, choose [a connection policy](../README.md#choosing-a-queue-timeout-and-connection-policy). A poll needs to run on future connections, so a request pinned to one connection cannot be registered with it.
 
 ## 9. Test without hardware
+
+From the repository root, run the tests for both switchers.
+
+```sh
+dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
+```
+
+[SwitcherTests.cs](../tests/Denbun.Samples.Tests/SwitcherTests.cs) covers successful switches, refusals and mismatched responses. [GreetingSwitcherTests.cs](../tests/Denbun.Samples.Tests/GreetingSwitcherTests.cs) checks that no command is sent until the complete greeting arrives, including after reconnecting following an invalid greeting.
 
 Start with a local `DenbunServer` that implements successful replies and refusals. Then test incomplete messages, invalid frames, a lost reply after changing state, and a reconnect. Assert both the operation's delivery state and the resulting device state. See the [sample tests](../tests/Denbun.Samples.Tests) and the [interactive switcher emulator](../samples/Denbun.Sample.Emulator/README.en.md).

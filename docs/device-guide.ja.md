@@ -6,27 +6,30 @@
 
 denbun 専用の基底クラスを継承したり、denbun に登録したりする必要はありません。アプリで依存関係の注入（DI）を使う場合の登録方法は第 7 章で説明します。[クライアントで直接照会する](../README.ja.md#接続電文送受信)こともできます。
 
-架空の機器 3 台を例に、機器クラスの実装方法を説明します。接続や要求の基本は [README の「使い方」](../README.ja.md#使い方)で、各用語の意味は[用語集](glossary.ja.md)で確認できます。
+架空の映像切替器、モニター、音響ミキサーを例に、機器クラスの実装方法を説明します。接続や要求の基本は [README の「使い方」](../README.ja.md#使い方)で、各用語の意味は[用語集](glossary.ja.md)で確認できます。
 
 | 機器 | 電文 | 主に扱うこと | ソース |
 |---|---|---|---|
 | 映像切替器 | 文字列。電文の末尾を示す文字列（終端）で成否を判定する | 最初の機器クラス、応答の確認 | [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) |
+| 映像切替器（接続時に初期電文あり） | 接続時と切替成功時に同じ `OK` が届く | 初期電文の受信、引数の検証 | [GreetingSwitcher.cs](../samples/Denbun.Guide/GreetingSwitcher.cs) |
 | モニター | バイナリ。長さフィールドと、破損を検出する検査値（BCC）がある | バイト列、送信間隔、複数台の登録 | [Denbun.Sample.Monitor](../samples/Denbun.Sample.Monitor) |
 | 音響ミキサー | 文字列。返信が不要な通知と返信が必要な要求を受信する | ログイン、状態の管理、機器からの要求 | [Denbun.Guide](../samples/Denbun.Guide) |
 
+**初めて実装する場合**は、仕様書で電文の終端と接続直後の通信手順を確認し、まず状態照会を 1 件実装します。第 1 章の例では、`SwitchAsync` の呼び出しを省き、`GetRoutingAsync` で現在の状態を照会できます。第 2 章で応答を検証し、第 9 章で正常応答、拒否、不正な応答を試してください。仕様に近い例は[付録の API 選択表](#付録-電文仕様に応じた-api-の選択)から探せます。
+
 | 実装・試験の目的 | 参照先 |
 |---|---|
-| 機器クラスの実装と応答の検証 | 1、2 |
-| バイナリ電文の送受信 | 3 |
-| 接続時のログイン | 4 |
-| 機器の現在の状態の管理 | 5 |
-| 機器からの要求への返信 | 6 |
-| 複数台の登録 | 7 |
-| 通信エラーからの復旧 | 8 |
-| 実機を使わないテスト | 9 |
+| 機器クラスの実装と応答の検証 | [1](#1-最初の機器クラス)、[2](#2-応答の検証) |
+| バイナリ電文の送受信 | [3](#3-バイト列を扱う) |
+| 接続直後に機器から届く電文の受信、ログイン | [4](#4-接続直後の処理) |
+| 機器の現在の状態の管理 | [5](#5-状態を管理する) |
+| 機器からの要求への返信 | [6](#6-機器からの要求への返信) |
+| 複数台の登録 | [7](#7-アプリに登録する) |
+| 通信エラーからの復旧 | [8](#8-通信エラーからの復旧) |
+| 実機を使わないテスト | [9](#9-機器クラスをテストする) |
 
-切替器とモニターのサンプルは、実機がなくても `dotnet run` で実行できます。掲載した C# コードがサンプルやテストのソースファイルと一致することを自動テストで確認しています。
-機器クラス(`Switcher`、`MonitorProtocol`、`MonitorDevice`、`Mixer`)と登録用の拡張メソッドは、`net10.0` と `netstandard2.0` の両方でビルドしています。.NET Framework 4.8 のアプリでも使えます。実行用のアプリ、機器の代わりに応答するスタブ、テストの例は .NET 10 のものです。
+第 1 章の切替器と第 3 章のモニターのサンプルは、実機がなくても `dotnet run` で実行できます。掲載した C# コードがサンプルやテストのソースファイルと一致することを自動テストで確認しています。
+機器クラス(`Switcher`、`MonitorProtocol`、`MonitorDevice`、`GreetingSwitcher`、`Mixer`)と登録用の拡張メソッドは、`net10.0` と `netstandard2.0` の両方でビルドしています。.NET Framework 4.8 のアプリでも使えます。実行用のアプリ、機器の代わりに応答するスタブ、テストの例は .NET 10 のものです。
 例では、プライマリコンストラクターやコレクション式など、C# 12 の書き方を使っています。.NET Framework や `netstandard2.0` を対象にするプロジェクトでは、既定の C# のバージョンが古いので、`LangVersion` を 12 以上にしてください。
 
 ## 機器クラスとアプリの分担
@@ -111,7 +114,7 @@ internal sealed class Switcher(DenbunClient client)
 }
 ```
 
-アプリから使う例です。
+アプリから使う例です。`Switcher.cs` を同じプロジェクトに置き、呼び出し側のファイルの先頭に `using Denbun;`、`using Sample;`、`using System.Text;` を追加します。
 
 <!-- 出典: samples/Denbun.Guide/Examples.cs -->
 ```csharp
@@ -133,6 +136,8 @@ internal sealed class Switcher(DenbunClient client)
 - 値によって電文が変わる要求は `Switcher.Switch(output, input)` で毎回作ります。接続条件を指定する場合は、この要求に `WithConnectionPolicy` を付けてからクライアントに渡します。
 - `SwitchAsync` の戻り値は応答の受信順です。[3 階層の例](../samples/Denbun.Sample.Terminals/SwitchController.cs)では `FirstInput` の定期照会結果と比べて、切替より前の状態を後から端末に通知しないようにします。切替が成功したかだけを知りたいときは、上の例のように戻り値を使わずに呼べます。
 - 終端は機種ごとに決まるので、通常は機器クラスにまとめます。この例では短く書くため、設定ファイルにも書ける `Framing` をアプリ側に置いています。`Classify` なども含めて、機種で決まる設定は機器クラスにまとめます(第 3 章)。
+
+第 1 章の `Switcher` は機器による拒否を試せるように、範囲外の入力 9 も送信します。入出力の範囲が固定なら、[第 4 章の切替器](#接続時の電文と操作の応答が同じ場合)のように送信前に検証できます。その場合、範囲外の入力は `ArgumentOutOfRangeException`、送信後の機器による拒否は `DeviceException` で区別できます。
 
 ## 2. 応答の検証
 
@@ -439,9 +444,85 @@ internal readonly struct PowerState(bool on, long sequence)
 - 応答の機器 ID とコマンドの種類を、`Parse` で確かめます(`ReadBody` と `switch` の最後の行)。
 - `POWER:OK` は、電源を切り替え終えたことを表す仕様です。そのため、応答を受信した時点の状態として覚えます。設定を受け付けた時点で応答を返し、切替自体は後で終わる機器では、照会し直して確かめます。
 
-## 4. 接続時にログインする
+## 4. 接続直後の処理
 
-この章から第 6 章までは、1 つのファイル [Mixer.cs](../samples/Denbun.Guide/Mixer.cs) に書いたミキサーを、章ごとに分けて取り上げます。全体はファイルを見てください。
+### 接続時の電文と操作の応答が同じ場合
+
+第 1 章とは別の機種 `GreetingSwitcher` を例にします。この切替器はログイン不要ですが、TCP 接続のたびに最初の電文として必ず `OK` を 1 回送信します。切替の成功応答も同じ `OK` です。電文は ASCII、終端は CR（`\r`）です。
+
+| 順序 | 方向 | 電文 | 意味 |
+|---|---|---|---|
+| 1 | 機器 → アプリ | `OK\r` | 接続後の準備完了 |
+| 2 | アプリ → 機器 | `SET 1,7\r` | 出力 1 を入力 7 に切り替える要求 |
+| 3 | 機器 → アプリ | `NG\r` | 切替を拒否。成功時は `OK\r` |
+
+**最初の `OK` を確認してから `SET` を送信します。** 機器が先に送った `OK` でも、アプリが受信できるのは `SET` の送信開始後になることがあります。このとき、電文の内容だけで準備完了と切替成功を区別することはできません。
+
+[GreetingSwitcher.cs](../samples/Denbun.Guide/GreetingSwitcher.cs) では、`InitializeAsync` の中で `session.ReceiveAsync` を使って初期電文を 1 件受信します。`Frame.Text` には終端の CR が含まれないので、`"OK"` と比較します。以下のコードでは `System.Text` と `Denbun` をインポートします。
+
+<!-- 出典: samples/Denbun.Guide/GreetingSwitcher.cs -->
+```csharp
+public sealed class GreetingSwitcher(DenbunClient client)
+{
+  public static ClientOptions CreateOptions(string host, int port) => new()
+  {
+    Host = host,
+    Port = port,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    InitializeAsync = async (session, token) =>
+    {
+      var greeting = await session.ReceiveAsync(token).ConfigureAwait(false);
+      if (greeting.Text != "OK")
+      {
+        throw new FormatException("Expected OK on connection.");
+      }
+
+      session.CompleteHandshake();
+    },
+  };
+
+  public Task<long> SwitchAsync(int output, int input, CancellationToken token = default)
+  {
+    if (output is < 1 or > 4)
+    {
+      throw new ArgumentOutOfRangeException(nameof(output));
+    }
+    if (input is < 1 or > 8)
+    {
+      throw new ArgumentOutOfRangeException(nameof(input));
+    }
+
+    var request = Request.Create($"SET {output},{input}").Parse(response => response.Last.Text switch
+    {
+      "OK" => response.Last.Sequence,
+      "NG" => throw new DeviceException("The switcher rejected the command."),
+      _ => throw new FormatException("Unexpected switch response."),
+    });
+    return client.RequestAsync(request, token);
+  }
+}
+```
+
+[アプリ側の呼び出し例](../samples/Denbun.Guide/Examples.cs)です。`Start()` の直後に `SwitchAsync` を呼んでも、既定では初期化が成功するまで要求は送信待ちになります。切替に成功すると `SwitchAsync` は応答の受信順を示す `Sequence` を返します。上の通信例では、3 件目の `NG` によって `SwitchAsync` が `DeviceException` をスローします。
+
+<!-- 出典: samples/Denbun.Guide/Examples.cs -->
+```csharp
+  public static async Task UseGreetingSwitcherAsync(string host, int port)
+  {
+    await using var client = new DenbunClient(GreetingSwitcher.CreateOptions(host, port));
+    var switcher = new GreetingSwitcher(client);
+    client.Start();
+    await switcher.SwitchAsync(output: 1, input: 7);
+  }
+```
+
+- 初期電文が想定外の場合や、`InitializationTimeout`（既定 10 秒）までに初期化が完了しなかった場合、denbun はその接続を閉じます。再接続のたびに初期電文を待ちます。送信待ちの要求には別途 `QueueTimeout` が適用されます。
+- `CompleteHandshake()` は、初期電文に続いて届いた未読データを通常の受信に引き継ぎます。認証情報が残る可能性がある場合は[初期化中に受信した電文の扱い](#初期化中に受信した電文の扱い)を確認してください。
+- **接続時に電文を送信しない機器では、この受信待ちは不要です。** 届くとは限らない通知を待つと、通常の通信を開始できない場合があります。通知を内容で識別できる機種では `Classify` で振り分けます。
+
+### 接続時にログインする
+
+ここから第 6 章までは、1 つのファイル [Mixer.cs](../samples/Denbun.Guide/Mixer.cs) に書いたミキサーを、章ごとに分けて取り上げます。全体はファイルを見てください。
 
 ミキサーは、接続すると `PASSWORD:` を送ってきます。この電文には終端がありません。
 
@@ -1169,7 +1250,16 @@ denbun は送信を開始した電文を自動再送しません。再送の可�
 
 ## 9. 機器クラスをテストする
 
-機器クラスは、通信相手を 2 通り用意してテストします。
+リポジトリのルートで次のコマンドを実行すると、第 1 章と第 4 章の切替器を実機なしで試験できます。
+
+```sh
+dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
+```
+
+- [SwitcherTests.cs](../tests/Denbun.Samples.Tests/SwitcherTests.cs) では、正常な切替、機器の拒否、別の要求への応答が届いた場合を確認します。
+- [GreetingSwitcherTests.cs](../tests/Denbun.Samples.Tests/GreetingSwitcherTests.cs) では、本文の `OK` と終端の CR を分けて送信し、CR を受信するまで切替要求が届かないことを確認します。不正な初期電文で切断した場合は、再接続先でも `OK` を待つことを確認します。
+
+試験の目的に応じて、次の 2 通りの通信相手を使い分けます。
 
 | 相手 | 向いていること |
 |---|---|
@@ -1319,6 +1409,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 | H 音声機器 | 応答の間に、通知や意味のない断片が混ざる | `Classify`、`OnNotification`、`FrameKind.Ignore`、`Frame.Sequence` | 5、6 |
 | I カメラ | STX…ETX の後に、チェックサムが 2 バイト付く | `Framing.Custom`、`Request.Raw`、`Classify` | 3 |
 | J 会議端末 | 制御用の 3 バイトと行単位の電文が混ざる。応答は複数行。接続直後にログインする | `Framing.Custom`、`Classify`、`OnRequest`、`InitializeAsync` / `OnInitialize` | 3、4、6 |
+| K 切替器 | 接続時の準備完了と切替成功の応答が同じ `OK` | `InitializeAsync`、`ReceiveAsync`、`CompleteHandshake` | [4](#接続時の電文と操作の応答が同じ場合) |
 
 型 D と I の切り出し方は、README の「長さで区切る電文とバイナリの電文」に例があります。
 

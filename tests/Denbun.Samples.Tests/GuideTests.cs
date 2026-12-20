@@ -2,16 +2,16 @@ using System.Text.RegularExpressions;
 
 namespace Denbun.Samples.Tests;
 
-/// <summary>docs/device-guide.ja.md のコードが、コンパイルして試しているファイルと食い違っていないかを確かめる。</summary>
+/// <summary>日英の機器クラスガイドのコードを、コンパイルして試しているファイルと照合する。</summary>
 public sealed class GuideTests
 {
   private static readonly string Root = FindRoot();
 
   private static readonly Regex Block = new(
-      "(?:<!-- 出典: (?<source>[^ ]+) -->\\n)?```(?<lang>[a-z]*)\\n(?<code>.*?)\\n```",
+      "(?:<!-- (?:出典|Source): (?<source>[^ ]+) -->\\n)?```(?<lang>[a-z]*)\\n(?<code>.*?)\\n```",
       RegexOptions.Singleline);
 
-  public static TheoryData<string> Guides => new() { "docs/device-guide.ja.md" };
+  public static TheoryData<string> Guides => new() { "docs/device-guide.ja.md", "docs/device-guide.md" };
 
   [Theory]
   [MemberData(nameof(Guides))]
