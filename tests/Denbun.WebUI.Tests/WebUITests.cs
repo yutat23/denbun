@@ -978,8 +978,10 @@ public class WebUITests
     Assert.Contains(nameof(ServerOptions), error.Message);
   }
 
-  [Fact]
-  public async Task プロバイダー構築後の登録削除でスコープ付きサーバーをルートから取得しない()
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task プロバイダー構築後の登録削除でスコープ付きサーバーをルートから取得しない(bool freeze)
   {
     var services = new ServiceCollection();
     services.AddSingleton(new ServerOptions { Framing = Framing.Delimited(Encoding.ASCII, "\r") });
@@ -988,6 +990,10 @@ public class WebUITests
     services.AddDenbunWebUI();
     await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     services.Remove(services.Single(d => d.Lifetime == ServiceLifetime.Scoped));
+    if (freeze)
+    {
+      services.MakeReadOnly();
+    }
     Assert.Single(provider.GetRequiredService<DenbunWebUI>().GetStatuses());
   }
 

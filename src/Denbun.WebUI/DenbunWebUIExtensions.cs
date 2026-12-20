@@ -29,6 +29,8 @@ public static class DenbunWebUIExtensions
 
     // 誤りは、ホストの起動を待たずに登録した時点で例外にする
     options = options.ValidatedCopy();
+    // 登録時点で有効期間が混在していた場合は、その後サービス一覧が変更されても一括解決しない。
+    var singletonOnly = services.Where(IsServer).All(static d => d.Lifetime == ServiceLifetime.Singleton);
     var slots = options.Enabled ? RegisterServerSlots(services) : [];
     services.AddSingleton(provider =>
     {
@@ -40,7 +42,7 @@ public static class DenbunWebUIExtensions
 
       // 後続のサービスが生成に失敗した場合に、購読だけが残らないよう、先に全件を解決する。
       var clients = provider.GetService<IDenbunClientRegistry>()?.Clients ?? [];
-      var servers = ResolveServers(provider, services, slots).ToArray();
+      var servers = ResolveServers(provider, services, slots, singletonOnly).ToArray();
       foreach (var client in clients)
       {
         ui.Add(client);
@@ -93,12 +95,13 @@ public static class DenbunWebUIExtensions
       => descriptor.ServiceType == typeof(DenbunServer) && !descriptor.IsKeyedService;
 
   private static IEnumerable<DenbunServer> ResolveServers(
-      IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots)
+      IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots, bool singletonOnly)
   {
     // 個別に BuildServiceProvider した後も変更できるコレクションでは、登録一覧とプロバイダーが
     // 一致するとは限らない。ホストが登録を確定し、シングルトンだけの場合に限り全件解決する。
     var registrations = services.Where(IsServer).ToArray();
-    if (services.IsReadOnly && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
+    if (singletonOnly && services.IsReadOnly && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton)
+        && registrations.Any(d => d.ImplementationInstance is null && !slots.ContainsKey(d)))
     {
       return provider.GetServices<DenbunServer>();
     }
