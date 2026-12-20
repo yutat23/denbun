@@ -359,9 +359,17 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 static readonly Request<int[]> GetRouting = Request
     .Create("ROUTES")
     .Until(frame => frame.Terminator == ":OK\n")
-    .Parse(response => response.Frames.Count > 1
-        ? throw new DeviceException("機器が切替を拒否しました")
-        : ParseRouting(response.Last.Text));
+    .Parse(response =>
+    {
+        var routing = ParseRouting(response.Last.Text);
+        if (response.Frames.Count == 1) return routing;
+        if (response.Frames.Count == 2 && response.Frames[0] is { Text: "", Terminator: ":ARGS\n" })
+        {
+            throw new DeviceException("機器が切替を拒否しました");
+        }
+
+        throw new FormatException("照会の前に想定外の応答を受信しました。");
+    });
 ```
 
 この例では `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` で切替、照会の順に送ります。

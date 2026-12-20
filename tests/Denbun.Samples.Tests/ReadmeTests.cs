@@ -181,7 +181,8 @@ public sealed class ReadmeTests
   public async Task どの照会例も出力数と入力番号を検証する(string readme)
   {
     var replies = new[] { "1,2", "1,2,3,9", "1,2,3,01", "1,2,3,+4", "1,2,3, 4" };
-    var pending = new ConcurrentQueue<string>(Enumerable.Repeat(replies, 3).SelectMany(values => values));
+    var multiple = new[] { ":ARGS\n9", ":CMD\n1,2,3,4", "bad:ARGS\n1,2,3,4", ":ARGS\n1,2,3,4" };
+    var pending = new ConcurrentQueue<string>(Enumerable.Repeat(replies, 3).SelectMany(values => values).Concat(multiple));
     await using var server = new DenbunServer(new ServerOptions
     {
       Address = IPAddress.Loopback,
@@ -196,7 +197,8 @@ public sealed class ReadmeTests
         using System.Text;
         foreach (var query in new[] { GetRouting, Switcher.Routing, Multi })
         {
-            for (var i = 0; i < {{replies.Length}}; i++)
+            var count = {{replies.Length}} + (ReferenceEquals(query, Multi) ? {{multiple.Length}} : 0);
+            for (var i = 0; i < count; i++)
             {
                 await using var client = new DenbunClient(new ClientOptions
                 {
@@ -205,6 +207,7 @@ public sealed class ReadmeTests
                 });
                 client.Start();
                 try { await client.RequestAsync(query); }
+                catch (DeviceException) { Console.WriteLine("Rejected"); }
                 catch (DenbunException ex) { Console.WriteLine(ex.Reason); }
             }
         }
@@ -215,7 +218,7 @@ public sealed class ReadmeTests
         }
         """;
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
-    Assert.Equal(Enumerable.Repeat("ProtocolViolation", replies.Length * 3), Lines(output));
+    Assert.Equal(Enumerable.Repeat("ProtocolViolation", replies.Length * 3 + multiple.Length - 1).Append("Rejected"), Lines(output));
     Assert.Empty(pending);
   }
 

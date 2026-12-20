@@ -359,9 +359,17 @@ Reuse `ParseRouting` from the first request example.
 static readonly Request<int[]> GetRouting = Request
     .Create("ROUTES")
     .Until(frame => frame.Terminator == ":OK\n")
-    .Parse(response => response.Frames.Count > 1
-        ? throw new DeviceException("The device rejected the switch")
-        : ParseRouting(response.Last.Text));
+    .Parse(response =>
+    {
+        var routing = ParseRouting(response.Last.Text);
+        if (response.Frames.Count == 1) return routing;
+        if (response.Frames.Count == 2 && response.Frames[0] is { Text: "", Terminator: ":ARGS\n" })
+        {
+            throw new DeviceException("The device rejected the switch");
+        }
+
+        throw new FormatException("Unexpected response before routing data.");
+    });
 ```
 
 In this example, `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` sends the switch command first and the query second.
