@@ -126,7 +126,7 @@ internal static class ConfigurationReader
   private static TcpKeepAliveOptions? ReadKeepAlive(IConfigurationSection section)
   {
     // "TcpKeepAlive": false で無効にできる
-    if (section.Value is { Length: > 0 })
+    if (section.Value is not null)
     {
       return ReadBool(section) ? new TcpKeepAliveOptions() : null;
     }

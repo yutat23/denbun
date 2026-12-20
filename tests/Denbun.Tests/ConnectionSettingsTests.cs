@@ -40,6 +40,18 @@ public class ConnectionSettingsTests
   }
 
   [Fact]
+  public void TcpKeepAliveの空文字は既定の有効設定と区別して拒否する()
+  {
+    using var json = new MemoryStream(Encoding.UTF8.GetBytes("""{"Device":{"TcpKeepAlive":""}}"""));
+    var section = new ConfigurationBuilder().AddJsonStream(json).Build().GetSection("Device");
+    Assert.Contains("Device:TcpKeepAlive", Assert.Throws<FormatException>(() => ClientOptions.FromConfiguration(section)).Message);
+    Assert.Contains("Device:TcpKeepAlive", Assert.Throws<FormatException>(() => ServerOptions.FromConfiguration(section)).Message);
+    Assert.NotNull(Read("""{"Device":{"TcpKeepAlive":true}}""").TcpKeepAlive);
+    Assert.Null(Read("""{"Device":{"TcpKeepAlive":false}}""").TcpKeepAlive);
+    Assert.NotNull(Read("""{"Device":{"TcpKeepAlive":{}}}""").TcpKeepAlive);
+  }
+
+  [Fact]
   public void 未知の方式と不正な上限を拒否する()
   {
     Assert.Throws<FormatException>(() => Read("""{"Device":{"ReconnectStrategy":"1"}}"""));
