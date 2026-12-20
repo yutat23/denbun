@@ -979,7 +979,7 @@ denbun が生成するログ、例外メッセージ、トレースの診断文�
 
 - [Denbun.Sample](./samples/Denbun.Sample): Generic Host、設定ファイル、スタブ、機器クラスの書き方、結果が分からない切替の扱い。`dotnet run --project samples/Denbun.Sample` で、機器がなくても動きます。
 - [Denbun.Sample.Terminals](#操作端末と制御サーバー) で、端末 2 台とサーバーを起動し、双方向の照会、一斉通知、再接続を試せます。[切替器を加えた 3 階層の例](#3階層で切替器を操作する)では応答が届かない場合の動作も確認できます。
-- [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): 長さと BCC を持つバイナリの電文、設定ファイルから読んだ接続先に機器の通信設定を加える書き方、同じ機種の 2 台の登録、状態の保持。`dotnet run --project samples/Denbun.Sample.Monitor` で、機器がなくても動きます。
+- [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): 長さと BCC を持つバイナリの電文、設定ファイルから読んだ接続先に機器の通信設定を加える書き方、同じ機種の 2 台の登録、状態の保持。`dotnet run --project samples/Denbun.Sample.Monitor` で、機器がなくても動きます。`dotnet run --project samples/Denbun.Sample.Monitor -- --batch` では 4 台の電源操作を最大 2 台ずつ並行して実行し、成功・拒否・未送信・結果不明を個別に扱います。応答が失われた機器には操作を再送せず、現在の状態を照会します。
 - [Denbun.Guide](./samples/Denbun.Guide): [機器クラスの書き方](./docs/device-guide.ja.md)に載せたコード。ログイン、通知、機器からの要求を扱う架空のミキサー。テストは [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests) にあります。
 - [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): 映像切替器。Web 画面で異常設定と端末ごとの切断を試せます。切替結果は再起動後も保持します。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。

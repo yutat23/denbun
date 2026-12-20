@@ -35,6 +35,7 @@
     <Compile Include="../../samples/Denbun.Sample.Terminals/SwitchController.cs" Link="Samples/SwitchController.cs" />
     <Compile Include="../../samples/Denbun.Sample.Monitor/MonitorProtocol.cs" Link="Samples/MonitorProtocol.cs" />
     <Compile Include="../../samples/Denbun.Sample.Monitor/MonitorDevice.cs" Link="Samples/MonitorDevice.cs" />
+    <Compile Include="../../samples/Denbun.Sample.Monitor/MonitorBatch.cs" Link="Samples/MonitorBatch.cs" />
     <Compile Include="../../samples/Denbun.Sample.Monitor/MonitorStub.cs" Link="Samples/MonitorStub.cs" />
     <Compile Include="../../samples/Denbun.Sample.Monitor/MonitorRegistration.cs" Link="Samples/MonitorRegistration.cs" />
   </ItemGroup>

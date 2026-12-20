@@ -14,6 +14,14 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
   private readonly object _gate = new();
   private readonly HashSet<char> _corruptPowerChange = [];
 
+  private readonly ConcurrentDictionary<char, int> _changes = new();
+  private readonly ConcurrentDictionary<char, bool> _dropReply = new();
+
+  public int Changes(char id) => _changes.GetValueOrDefault(id);
+
+  /// <summary>次の電源操作を実行した直後、応答を送る前に切断する。</summary>
+  public void DisconnectBeforeReply(char id) => _dropReply[id] = true;
+
   public int Port => _server.Port;
 
   public bool IsOn(char id) => _power.TryGetValue(id, out var on) && on;
@@ -32,7 +40,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
   public Task StartAsync()
   {
-    _server.Handle((_, frame, _) => Task.FromResult(Respond(frame)));
+    _server.Handle((session, frame, _) => Task.FromResult(Respond(session, frame)));
     return _server.StartAsync();
   }
 
@@ -44,7 +52,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
     return options;
   }
 
-  private Reply Respond(Frame frame)
+  private Reply Respond(Session session, Frame frame)
   {
     try
     {
@@ -69,6 +77,12 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
           _ => "ERR",
         };
 
+    if (reply == "POWER:OK" && _dropReply.TryRemove(id, out _))
+    {
+      session.Disconnect();
+      return Reply.None;
+    }
+
     var message = MonitorProtocol.Build(id, reply);
     lock (_gate)
     {
@@ -83,6 +97,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
   private string Set(char id, bool on)
   {
+    _changes.AddOrUpdate(id, 1, (_, n) => n + 1);
     _power[id] = on;
     return "POWER:OK";
   }

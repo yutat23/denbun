@@ -4,6 +4,18 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Sample;
 
+if (args is ["--batch"])
+{
+  await using var devices = new MonitorStub(new ServerOptions { Address = System.Net.IPAddress.Loopback });
+  await devices.StartAsync();
+  foreach (var result in await MonitorBatch.DemoAsync(devices))
+  {
+    var reading = result.ObservedPower is bool on ? $"、再照会した電源は {(on ? "ON" : "OFF")}" : "";
+    Console.WriteLine($"モニター {result.Id}  {result.Outcome}  {result.Detail}{reading}");
+  }
+  return;
+}
+
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory, Args = args });
 
 // 実機の代わり。1 つのポートで、機器IDごとに別のモニターとして振る舞う

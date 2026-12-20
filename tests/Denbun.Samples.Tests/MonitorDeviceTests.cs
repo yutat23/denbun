@@ -10,6 +10,20 @@ namespace Denbun.Samples.Tests;
 public sealed class MonitorDeviceTests
 {
   [Fact]
+  public async Task 電源の一括操作で機器別の結果を返し応答を失っても再送しない()
+  {
+    await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
+    await stub.StartAsync();
+    var results = await MonitorBatch.DemoAsync(stub);
+    Assert.Equal("ABCD", new string(results.Select(r => r.Id).ToArray()));
+    Assert.Equal([PowerOutcome.Succeeded, PowerOutcome.Rejected, PowerOutcome.NotSent, PowerOutcome.Unknown],
+        results.Select(r => r.Outcome));
+    Assert.Equal(DenbunFailure.NotConnected.ToString(), results[2].Detail);
+    Assert.True(results[3].ObservedPower);
+    Assert.Equal([1, 0, 0, 1], results.Select(r => stub.Changes(r.Id)));
+  }
+
+  [Fact]
   public async Task スタブ相手に電源を操作して照会できる_2台は機器IDで区別される()
   {
     await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
