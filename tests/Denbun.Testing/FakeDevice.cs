@@ -31,23 +31,36 @@ public sealed class FakeDevice : IDisposable
 
   public async Task<Link> AcceptAsync(CancellationToken token = default)
   {
-    using var deadline = StartDeadline(_timeout, token);
+    using var deadline = new Deadline(_timeout, token);
     try
     {
       return new Link(await _listener.AcceptTcpClientAsync(deadline.Token), _timeout);
     }
-    catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+    catch (OperationCanceledException ex) when (deadline.TimedOut)
     {
       throw new TimeoutException("Timed out waiting for a TCP connection.", ex);
     }
   }
 
   // 待機だけを中断すると、残った Accept や Read が次の接続や電文を消費する。
-  private static CancellationTokenSource StartDeadline(TimeSpan timeout, CancellationToken token)
+  private sealed class Deadline : IDisposable
   {
-    var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-    deadline.CancelAfter(timeout);
-    return deadline;
+    private readonly CancellationTokenSource _source;
+    private readonly CancellationToken _caller;
+
+    public Deadline(TimeSpan timeout, CancellationToken caller)
+    {
+      _caller = caller;
+      _source = CancellationTokenSource.CreateLinkedTokenSource(caller);
+      _source.CancelAfter(timeout);
+    }
+
+    public CancellationToken Token => _source.Token;
+
+    // 例外処理時に両方が成立していれば、呼び出し側の中止を優先する。
+    public bool TimedOut => _source.IsCancellationRequested && !_caller.IsCancellationRequested;
+
+    public void Dispose() => _source.Dispose();
   }
 
   public void Dispose() => _listener.Stop();
@@ -62,6 +75,24 @@ public sealed class FakeDevice : IDisposable
     private readonly List<byte> _received = [];
     private readonly byte[] _buffer = new byte[4096];
     private NetworkStream? _stream;
+    private int _reading;
+
+    private readonly struct ReadScope : IDisposable
+    {
+      private readonly Link _link;
+
+      public ReadScope(Link link)
+      {
+        if (Interlocked.Exchange(ref link._reading, 1) != 0)
+        {
+          throw new InvalidOperationException("A read is already in progress on this connection.");
+        }
+
+        _link = link;
+      }
+
+      public void Dispose() => Volatile.Write(ref _link._reading, 0);
+    }
 
     public Link(TcpClient tcp) : this(tcp, DefaultTimeout) { }
 
@@ -82,10 +113,11 @@ public sealed class FakeDevice : IDisposable
 
     public async Task ExpectAsync(byte[] expected, CancellationToken token = default)
     {
+      using var read = new ReadScope(this);
       ArgumentNullException.ThrowIfNull(expected);
       ArgumentOutOfRangeException.ThrowIfZero(expected.Length);
       token.ThrowIfCancellationRequested();
-      using var deadline = StartDeadline(_timeout, token);
+      using var deadline = new Deadline(_timeout, token);
       var matched = 0;
       while (matched < expected.Length)
       {
@@ -93,7 +125,7 @@ public sealed class FakeDevice : IDisposable
         {
           try
           {
-            await ReceiveAsync(deadline.Token, token);
+            await ReceiveAsync(deadline);
           }
           catch (TimeoutException ex)
           {
@@ -125,10 +157,11 @@ public sealed class FakeDevice : IDisposable
     /// <summary>指定した終端まで 1 件受信する。戻り値には終端を含めない。</summary>
     public async Task<string> ReadAsync(string terminator = "\r", CancellationToken token = default)
     {
+      using var read = new ReadScope(this);
       ArgumentException.ThrowIfNullOrEmpty(terminator);
       token.ThrowIfCancellationRequested();
       var delimiter = Wire.GetBytes(terminator);
-      using var deadline = StartDeadline(_timeout, token);
+      using var deadline = new Deadline(_timeout, token);
       var start = 0;
       while (true)
       {
@@ -141,18 +174,19 @@ public sealed class FakeDevice : IDisposable
         }
 
         start = Math.Max(0, _received.Count - delimiter.Length + 1);
-        await ReceiveAsync(deadline.Token, token);
+        await ReceiveAsync(deadline);
       }
     }
 
     public async Task<byte[]> ReadBytesAsync(int count, CancellationToken token = default)
     {
+      using var read = new ReadScope(this);
       ArgumentOutOfRangeException.ThrowIfNegative(count);
       token.ThrowIfCancellationRequested();
-      using var deadline = StartDeadline(_timeout, token);
+      using var deadline = new Deadline(_timeout, token);
       while (_received.Count < count)
       {
-        await ReceiveAsync(deadline.Token, token);
+        await ReceiveAsync(deadline);
       }
 
       var result = Pending[..count].ToArray();
@@ -160,16 +194,16 @@ public sealed class FakeDevice : IDisposable
       return result;
     }
 
-    private async Task ReceiveAsync(CancellationToken deadline, CancellationToken token)
+    private async Task ReceiveAsync(Deadline deadline)
     {
       int count;
       try
       {
-        count = await Stream.ReadAsync(_buffer, deadline);
+        count = await Stream.ReadAsync(_buffer, deadline.Token);
       }
-      catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+      catch (OperationCanceledException ex) when (deadline.TimedOut)
       {
-        throw new TimeoutException($"Timed out receiving data ({_received.Count} bytes buffered).", ex);
+        throw new TimeoutException($"Timed out receiving data. {WireDiagnostic.Buffered(Pending)}", ex);
       }
 
       if (count == 0)
@@ -183,11 +217,18 @@ public sealed class FakeDevice : IDisposable
     /// <summary>指定した時間、未消費のデータがないことを確かめる。接続の維持は検証しない。</summary>
     public async Task AssertSilentAsync(int milliseconds = 150, CancellationToken token = default)
     {
+      using var read = new ReadScope(this);
       ArgumentOutOfRangeException.ThrowIfNegative(milliseconds);
       await Task.Delay(milliseconds, token);
-      if (_received.Count != 0 || _tcp.Available != 0)
+      if (_received.Count == 0 && _tcp.Available != 0)
       {
-        throw new InvalidDataException("Received data while expecting silence.");
+        using var deadline = new Deadline(_timeout, token);
+        await ReceiveAsync(deadline);
+      }
+
+      if (_received.Count != 0)
+      {
+        throw new InvalidDataException("Received data while expecting silence. " + WireDiagnostic.Buffered(Pending));
       }
     }
 
@@ -197,12 +238,12 @@ public sealed class FakeDevice : IDisposable
     public async Task WriteBytesAsync(byte[] data, CancellationToken token = default)
     {
       ArgumentNullException.ThrowIfNull(data);
-      using var deadline = StartDeadline(_timeout, token);
+      using var deadline = new Deadline(_timeout, token);
       try
       {
         await Stream.WriteAsync(data, deadline.Token);
       }
-      catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+      catch (OperationCanceledException ex) when (deadline.TimedOut)
       {
         throw new TimeoutException("Timed out sending data.", ex);
       }
@@ -213,15 +254,17 @@ public sealed class FakeDevice : IDisposable
     /// <summary>切断されるまでに届いた残りを返す。RST も切断として扱う。</summary>
     public async Task<string> ReadToEndAsync(CancellationToken token = default)
     {
-      using var deadline = StartDeadline(_timeout, token);
+      using var read = new ReadScope(this);
+      using var deadline = new Deadline(_timeout, token);
       try
       {
         while (true)
         {
-          await ReceiveAsync(deadline.Token, token);
+          await ReceiveAsync(deadline);
         }
       }
-      catch (IOException)
+      catch (IOException ex) when (ex is EndOfStreamException ||
+          ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
       {
         var remaining = Wire.GetString(Pending);
         _received.Clear();

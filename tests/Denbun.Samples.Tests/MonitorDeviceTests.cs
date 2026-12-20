@@ -66,6 +66,7 @@ public sealed class MonitorDeviceTests
     await link.WriteBytesAsync(reply);
 
     Assert.True(await query.WaitAsync(Wait.Limit));
+    await link.AssertSilentAsync();
   }
 
   [Fact]
@@ -176,6 +177,7 @@ public sealed class MonitorDeviceTests
 
     await link.WriteBytesAsync(reply[^2..]);
     Assert.False(await query.WaitAsync(Wait.Limit));
+    await link.AssertSilentAsync();
   }
 
   [Fact]
@@ -214,12 +216,13 @@ public sealed class MonitorDeviceTests
     var ex = await Create.FailureAsync(query);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
     Assert.True(monitor.LastKnownPower);
-    await first.Link.WaitForCloseAsync().WaitAsync(Wait.Limit);
+    Assert.Empty(await first.Link.ReadToEndAsync());
     first.Link.Dispose();
 
     var second = await AnswerAsync(device, monitor, MonitorProtocol.Build('1', "POWER=0"));
     using var _ = second.Link;
     Assert.False(await second.Query);
+    await second.Link.AssertSilentAsync();
     Assert.False(monitor.LastKnownPower);
   }
 
@@ -246,7 +249,7 @@ public sealed class MonitorDeviceTests
     var ex = await Create.FailureAsync(query);
     Assert.True(ex.Reason == DenbunFailure.ProtocolViolation, description);
     Assert.Null(monitor.LastKnownPower);
-    await link.WaitForCloseAsync().WaitAsync(Wait.Limit);
+    Assert.Empty(await link.ReadToEndAsync());
   }
 
   [Theory]
@@ -266,6 +269,7 @@ public sealed class MonitorDeviceTests
     var ex = await Create.FailureAsync(query);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
     Assert.IsType<FormatException>(ex.InnerException);
+    Assert.Empty(await link.ReadToEndAsync());
     Assert.Null(monitor.LastKnownPower);
   }
 
@@ -289,6 +293,7 @@ public sealed class MonitorDeviceTests
     await link.ExpectAsync(PowerQuery);
     await link.WriteBytesAsync(MonitorProtocol.Build('1', "POWER=1"));
     Assert.True(await query.WaitAsync(Wait.Limit));
+    await link.AssertSilentAsync();
     Assert.False(device.HasPendingConnection);
   }
 

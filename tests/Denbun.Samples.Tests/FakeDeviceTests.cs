@@ -16,6 +16,7 @@ public sealed class FakeDeviceTests
 
     var error = await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectAsync("GLOW/2?\r\n"));
     Assert.Contains("Byte 6 ", error.Message);
+    Assert.Contains("received up to mismatch", error.Message);
     Assert.Contains(@"GLOW/2?\r\n", error.Message);
     Assert.Contains("GLOW/3", error.Message);
   }
@@ -28,9 +29,9 @@ public sealed class FakeDeviceTests
     using var link = await device.AcceptAsync();
     await peer.WriteAsync("\0\u00ffSECRET\r");
 
-    var error = await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectAsync([0, 0xFE]));
+    var error = await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectAsync([0, 0xFE, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0xFF]));
     Assert.Contains("Byte 2 ", error.Message);
-    Assert.Contains("[00FE]", error.Message);
+    Assert.Contains("[00FE00FF0000FFFF]", error.Message);
     Assert.Contains("[00FF]", error.Message);
     Assert.DoesNotContain("SECRET", error.Message);
     await link.ExpectAsync([0, 0xFF]);
@@ -122,6 +123,37 @@ public sealed class FakeDeviceTests
     await Assert.ThrowsAsync<EncoderFallbackException>(() => link.ExpectAsync("音"));
     await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => link.ExpectAsync(""));
     await link.ExpectAsync("?");
+  }
+
+  [Fact]
+  public async Task 同時受信を拒否して先に開始した受信を壊さない()
+  {
+    using var device = new FakeDevice();
+    using var peer = await ConnectAsync(device);
+    using var link = await device.AcceptAsync();
+
+    var pending = link.ExpectAsync("A");
+    await Assert.ThrowsAsync<InvalidOperationException>(() => link.ReadAsync());
+    await Assert.ThrowsAsync<InvalidOperationException>(() => link.ReadBytesAsync(1));
+    await Assert.ThrowsAsync<InvalidOperationException>(() => link.WaitForCloseAsync());
+    await Assert.ThrowsAsync<InvalidOperationException>(() => link.AssertSilentAsync());
+    await peer.WriteAsync("AB");
+    await pending;
+    await link.ExpectAsync("B");
+  }
+
+  [Fact]
+  public async Task 余分な電文を表示して次の照合にも残す()
+  {
+    using var device = new FakeDevice();
+    using var peer = await ConnectAsync(device);
+    using var link = await device.AcceptAsync();
+    await peer.WriteAsync("X\r");
+    var error = await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectAsync("Y"));
+    Assert.Contains("Byte 1 ", error.Message);
+    var extra = await Assert.ThrowsAsync<InvalidDataException>(() => link.AssertSilentAsync(0));
+    Assert.Contains("Buffered \"X", extra.Message);
+    await link.ExpectAsync("X\r");
   }
 
   private static async Task<FakeDevice.Link> ConnectAsync(FakeDevice device)

@@ -441,10 +441,11 @@ The local server returns a zone 3 reading for the zone 2 query. A different requ
     Assert.Empty(await link.ReadToEndAsync());
 ```
 
-- `ExpectAsync` compares exactly the expected bytes, including terminators. A mismatch reports the first differing byte (starting at 1) and nearby text and hex. Use fictional credentials in tests.
+- `ExpectAsync` compares exactly the expected bytes, including terminators. A mismatch reports the first differing byte (starting at 1) and nearby text and hex. The received bytes are shown only up to the first mismatch. Use fictional credentials in tests.
 - Strings use Latin-1. Use `ExpectAsync(byte[])` and `WriteBytesAsync` for binary data or other encodings. TCP reads can split or combine writes.
-- Extra bytes remain for the next check. Here the client closes after the operation, so the test can check for extra bytes through closure. For a persistent connection, `AssertSilentAsync` checks for extra data over a chosen interval (150 ms by default).
-- Each accept, read or write has a 30-second deadline by default, configurable via `new FakeDevice(timeout: …)`. Peer closure, timeout and caller cancellation are distinct. Call `AcceptAsync` again on the same listener for a reconnect.
+- Extra bytes remain for the next check. Here the client closes after the operation, so the test can check for extra bytes through closure. For a persistent connection, use `await link.AssertSilentAsync();` as in the [monitor tests](../tests/Denbun.Samples.Tests/MonitorDeviceTests.cs) to check for extra data over a chosen interval (150 ms by default).
+- Perform one read at a time per connection. Starting another read or waiting for closure while a comparison is in progress throws `InvalidOperationException` for the second operation.
+- Each accept, read or write has a 30-second deadline by default, configurable via `new FakeDevice(timeout: TimeSpan.FromSeconds(5))`. Peer closure, timeout and caller cancellation are distinct. If both timeout and cancellation have occurred when the interruption is handled, caller cancellation takes precedence. Call `AcceptAsync` again on the same listener for a reconnect.
 
 Run the [template tests](device-templates.md#test-with-simulated-devices) to exercise this exchange, a login refusal followed by a reconnect and a notification arriving during a query.
 

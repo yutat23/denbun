@@ -17,6 +17,7 @@ public sealed class GreetingSwitcherTests
     await link.ExpectAsync("SET 1,7\r");
     await link.WriteAsync("NG\r");
     await Assert.ThrowsAsync<DeviceException>(() => operation.WaitAsync(Wait.Limit));
+    Assert.Empty(await link.ReadToEndAsync());
   }
 
   [Fact]
@@ -36,5 +37,6 @@ public sealed class GreetingSwitcherTests
     await next.ExpectAsync("SET 1,7\r");
     await next.WriteAsync("OK\r");
     await operation.WaitAsync(Wait.Limit);
+    Assert.Empty(await next.ReadToEndAsync());
   }
 }

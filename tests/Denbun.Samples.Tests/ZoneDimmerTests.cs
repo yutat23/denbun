@@ -58,6 +58,7 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/4?\r\n");
     await link.WriteAsync("GLOW/4=000\r\n");
     Assert.Equal(0, await reading.WaitAsync(Wait.Limit));
+    await link.AssertSilentAsync();
   }
 
   [Theory]
@@ -79,7 +80,7 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(reading)).Reason);
-    await link.WaitForCloseAsync();
+    Assert.Empty(await link.ReadToEndAsync());
   }
 
   [Theory]

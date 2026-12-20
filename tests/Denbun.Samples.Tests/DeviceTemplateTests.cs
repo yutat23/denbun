@@ -16,6 +16,7 @@ public sealed class DeviceTemplateTests
     await link.WriteBytesAsync([0xB1]);
     await link.WriteBytesAsync([0x02, 0x01, 0x0D]);
     Assert.Equal(269, await count.WaitAsync(Wait.Limit));
+    Assert.Empty(await link.ReadToEndAsync());
   }
 
   [Theory]
@@ -29,6 +30,13 @@ public sealed class DeviceTemplateTests
     await link.ExpectAsync([0x31, 0x00]);
     await link.WriteBytesAsync(Convert.FromHexString(hex));
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(count)).Reason);
+    Assert.Empty(await link.ReadToEndAsync());
+  }
+
+  private static async Task RequestPinAsync(FakeDevice.Link link, string expected)
+  {
+    await link.WriteAsync("PIN?\r");
+    await link.ExpectAsync(expected + "\r");
   }
 
   [Fact]
@@ -42,8 +50,7 @@ public sealed class DeviceTemplateTests
     client.Start();
     var pending = fan.IsRunningAsync();
     using var first = await device.AcceptAsync();
-    await first.WriteAsync("PIN?\r");
-    await first.ExpectAsync(pin + "\r");
+    await RequestPinAsync(first, pin);
     await first.WriteAsync("DENIED\r");
     Assert.Empty(await first.ReadToEndAsync());
     var failure = await Create.FailureAsync(pending);
@@ -57,12 +64,10 @@ public sealed class DeviceTemplateTests
     client.Start();
     using (var broken = await device.AcceptAsync())
     {
-      await broken.WriteAsync("PIN?\r");
-      await broken.ExpectAsync(pin + "\r");
+      await RequestPinAsync(broken, pin);
     }
     using var next = await device.AcceptAsync();
-    await next.WriteAsync("PIN?\r");
-    await next.ExpectAsync(pin + "\r");
+    await RequestPinAsync(next, pin);
     await next.WriteAsync("READY\r");
     var running = fan.IsRunningAsync();
     await next.ExpectAsync("FAN?\r");
@@ -79,20 +84,19 @@ public sealed class DeviceTemplateTests
     var running = Examples.CheckFanAsync("127.0.0.1", device.Port, _ => Task.FromResult(pins.Dequeue()));
     using (var first = await device.AcceptAsync())
     {
-      await first.WriteAsync("PIN?\r");
-      await first.ExpectAsync("123456\r");
+      await RequestPinAsync(first, "123456");
       await first.WriteAsync("DENIED\r");
       Assert.Empty(await first.ReadToEndAsync());
     }
 
     using var next = await device.AcceptAsync();
-    await next.WriteAsync("PIN?\r");
-    await next.ExpectAsync("045678\r");
+    await RequestPinAsync(next, "045678");
     await next.AssertSilentAsync();
     await next.WriteAsync("READY\r");
     await next.ExpectAsync("FAN?\r");
     await next.WriteAsync("RUN\r");
     Assert.True(await running.WaitAsync(Wait.Limit));
+    Assert.Empty(await next.ReadToEndAsync());
   }
 
   [Fact]
