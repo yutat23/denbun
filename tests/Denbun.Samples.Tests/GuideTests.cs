@@ -15,6 +15,7 @@ public sealed class GuideTests
   {
     "docs/device-guide.ja.md", "docs/device-guide.md",
     "docs/device-tutorial.ja.md", "docs/device-tutorial.md",
+    "docs/device-templates.ja.md", "docs/device-templates.md",
   };
 
   [Theory]

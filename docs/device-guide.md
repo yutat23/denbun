@@ -8,6 +8,8 @@ The examples use fictional devices. The links below lead to the complete, tested
 
 For a guided first implementation, [build and test a dimmer from its protocol manual](device-tutorial.md).
 
+[Device class templates](device-templates.md) provide standalone files for ASCII, binary, login and notification protocols.
+
 ## 1. Define device operations
 
 Start with one read-only query. Check the terminator and connection sequence in the device manual, implement `GetRoutingAsync`, then [test](#9-test-without-hardware) accepted, rejected and malformed replies. See [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) and [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs). The example below also switches an input before reading the routes. Include `Switcher.cs` in the same project and add `using Denbun;`, `using Sample;` and `using System.Text;` to the calling file.

@@ -210,6 +210,8 @@ A request completes on its first response by default. If the device responds to 
 On success, `SwitchAsync` returns the `Sequence` of the switch response in receive order. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also validates the number of outputs and input numbers in query responses.
 [Build a device class from a protocol manual](./docs/device-tutorial.md) walks through a fictional dimmer and tests it against a simulated device.
 
+[Device class templates](./docs/device-templates.md) provide standalone files for ASCII, binary, login and notification protocols.
+
 The [device class guide](./docs/device-guide.md) covers binary messages, login, state management, device requests and registering several devices.
 
 On a single connection, a duplicate `:OK\n` for an earlier switch can look like the reply to the next switch. `Sequence` records receive order. If the device echoes a request ID, check it inside `Parse`. If the final state matters, verify it with a query, for example by checking `routing[0] == 7` above.

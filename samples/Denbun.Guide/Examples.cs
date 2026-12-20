@@ -13,6 +13,35 @@ namespace Guide;
 /// <summary>ガイドに載せるアプリ側のコード。コンパイルと動作を確かめるために置く。</summary>
 public static class Examples
 {
+  public static async Task<int> ReadCountAsync(string host, int port)
+  {
+    await using var client = new DenbunClient(PulseCounter.CreateOptions(host, port));
+    var counter = new PulseCounter(client);
+    client.Start();
+    return await counter.GetCountAsync();
+  }
+
+  public static async Task<bool> CheckFanAsync(
+      string host, int port, Func<CancellationToken, Task<string>> readPinAsync)
+  {
+    await using var client = new DenbunClient(FanPanel.CreateOptions(host, port, readPinAsync));
+    var fan = new FanPanel(client);
+    client.Start();
+    return await fan.IsRunningAsync();
+  }
+
+  public static async Task WatchDoorAsync(
+      string host, int port, Action<bool, Frame> recordEvent, CancellationToken token)
+  {
+    await using var client = new DenbunClient(DoorContact.CreateOptions(host, port));
+    var door = new DoorContact(client);
+    door.OnChange(recordEvent);
+    client.Start();
+    var reading = await door.ReadAsync(token);
+    recordEvent(reading.IsOpen, reading.Frame);
+    await Task.Delay(Timeout.Infinite, token);
+  }
+
   public static async Task<int> UseDimmerAsync(string host, int port)
   {
     await using var client = new DenbunClient(ZoneDimmer.CreateOptions(host, port));

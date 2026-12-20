@@ -1,6 +1,6 @@
 # From a protocol manual to a device class
 
-English | [日本語](device-tutorial.ja.md) | [Device class guide](device-guide.md)
+English | [日本語](device-tutorial.ja.md) | [Device class guide](device-guide.md) | [Device class templates](device-templates.md)
 
 Set lighting zone 2 to 65% and read back the current level. Start by identifying the bytes to send and what counts as success. You can run the final test with just the .NET 10 SDK and this repository.
 

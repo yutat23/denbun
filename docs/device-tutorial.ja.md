@@ -1,6 +1,6 @@
 # 電文仕様書から機器クラスを作る
 
-[English](device-tutorial.md) | 日本語 | [機器クラスの書き方](device-guide.ja.md)
+[English](device-tutorial.md) | 日本語 | [機器クラスの書き方](device-guide.ja.md) | [実装テンプレート集](device-templates.ja.md)
 
 照明の系統 2 を 65 % に設定し、現在の明るさを読み戻します。まず仕様書を読んで、どの電文を送るか、どの応答で成功と判断するかを決めます。最後に .NET 10 SDK とこのリポジトリだけで試験できます。
 
