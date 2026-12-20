@@ -179,8 +179,13 @@ public sealed class MonitorDeviceTests
 
     await link.WriteBytesAsync(reply[^2..]);
     Assert.False(await query.WaitAsync(Wait.Limit));
-    Assert.True(client.IsConnected);
+    // 応答の後も同じ接続で次の照会を処理できることまで確認する。
+    var next = monitor.GetPowerAsync();
+    await link.ExpectAsync(PowerQuery);
+    await link.WriteBytesAsync(MonitorProtocol.Build('1', "POWER=1"));
+    Assert.True(await next.WaitAsync(Wait.Limit));
     await client.StopAsync();
+    Assert.Equal(1, client.GetSnapshot().ConnectionCount);
     await link.ExpectCloseAsync();
   }
 
@@ -221,7 +226,7 @@ public sealed class MonitorDeviceTests
     var ex = await Create.FailureAsync(query);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
     Assert.True(monitor.LastKnownPower);
-    await first.Link.ExpectCloseAsync();
+    await first.Link.ExpectCloseAsync(allowReset: true);
 
     var second = await AnswerAsync(device, monitor, MonitorProtocol.Build('1', "POWER=0"));
     using var _ = second.Link;
@@ -254,7 +259,7 @@ public sealed class MonitorDeviceTests
     var ex = await Create.FailureAsync(query);
     Assert.True(ex.Reason == DenbunFailure.ProtocolViolation, description);
     Assert.Null(monitor.LastKnownPower);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
   }
 
   [Theory]
@@ -274,7 +279,7 @@ public sealed class MonitorDeviceTests
     var ex = await Create.FailureAsync(query);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
     Assert.IsType<FormatException>(ex.InnerException);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
     Assert.Null(monitor.LastKnownPower);
   }
 

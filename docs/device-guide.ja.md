@@ -1327,7 +1327,7 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 
 - `ExpectAsync` は終端を含む期待値の長さだけ照合します。異なるバイトを受信すると、先頭を 1 とした位置と相違箇所付近の文字列・16 進数を例外に含めます。受信値の表示は最初に異なるバイトまでです。テストには架空の認証情報を使ってください。
 - 文字列は Latin-1 で送受信します。バイナリや別の文字コードには `byte[]` の `ExpectAsync` と `WriteBytesAsync` を使います。TCP の書き込み単位と読み取り単位は一致するとは限りません。
-- `ExpectAsync` は後続のデータを次の照合に残します。最後はクライアントを停止し、`ExpectCloseAsync` で余分な送信がなく EOF が届くことを確認します。未消費のバイトや接続リセットがあれば失敗します。`WaitForCloseAsync` は残りを読み捨て、リセットも切断として扱います。
+- `ExpectAsync` は後続のデータを次の照合に残します。最後はクライアントを停止し、`ExpectCloseAsync` で余分な送信がなく EOF が届くことを確認します。未消費のバイトや接続リセットがあれば失敗します。不正応答でリセットも許す場合に限り、`ExpectCloseAsync(allowReset: true)` を使います。リセットで失われたデータは検証できません。`WaitForCloseAsync` は残りを読み捨て、リセットも切断として扱います。
 - 接続を維持したまま調べるときは `AssertSilentAsync` で指定期間の無送信を確認できます（既定 150 ミリ秒）。期間後の送信や接続の維持は保証しません。[認証の試験](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs)では、不正な要求を返して暗証番号を取得も送信もしないことを確認します。
 - `new FakeDevice(maskPayloads: true)` で全接続の診断から電文を除外できます（既定 `false`）。読み取りメソッドの戻り値やテスト側のログは対象外です。[検証記録](../tests/Denbun.Testing/README.ja.md)
 - 同じ接続の受信操作は 1 件ずつ行います。照合中に別の受信や切断待ちを始めると、後から開始した操作は `InvalidOperationException` で失敗します。

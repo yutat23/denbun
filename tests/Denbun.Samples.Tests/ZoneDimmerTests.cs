@@ -99,7 +99,7 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(reading)).Reason);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
   }
 
   [Theory]
@@ -114,7 +114,7 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(operation)).Reason);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
   }
 
   [Fact]

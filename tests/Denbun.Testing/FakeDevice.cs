@@ -269,7 +269,9 @@ public sealed class FakeDevice : IDisposable
     }
 
     /// <summary>未消費のデータも追加の送信もなく、相手が送信を正常に終了することを確認する。</summary>
-    public async Task ExpectCloseAsync(CancellationToken token = default)
+    /// <param name="allowReset">不正な応答で切断する試験などで、リセットによる終了も許す。</param>
+    /// <param name="token">待機のキャンセル。</param>
+    public async Task ExpectCloseAsync(bool allowReset = false, CancellationToken token = default)
     {
       using var read = new ReadScope(this);
       token.ThrowIfCancellationRequested();
@@ -280,7 +282,7 @@ public sealed class FakeDevice : IDisposable
         {
           await ReceiveAsync(deadline);
         }
-        catch (EndOfStreamException)
+        catch (IOException ex) when (ex is EndOfStreamException || (allowReset && IsReset(ex)))
         {
           return;
         }
@@ -288,6 +290,9 @@ public sealed class FakeDevice : IDisposable
 
       throw new InvalidDataException("Unexpected data before EOF. " + _diagnostic.Buffered(Pending));
     }
+
+    private static bool IsReset(IOException ex)
+        => ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted };
 
     /// <summary>追加の送信を読み捨てて切断を待つ。</summary>
     public async Task WaitForCloseAsync(CancellationToken token = default)
@@ -313,8 +318,7 @@ public sealed class FakeDevice : IDisposable
           await ReceiveAsync(deadline);
         }
       }
-      catch (IOException ex) when (ex is EndOfStreamException ||
-          ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
+      catch (IOException ex) when (ex is EndOfStreamException || IsReset(ex))
       {
         var remaining = Wire.GetString(Pending);
         _received.Clear();

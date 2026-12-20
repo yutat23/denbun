@@ -30,7 +30,7 @@ public sealed class DeviceTemplateTests
     await link.ExpectAsync([0x31, 0x00]);
     await link.WriteBytesAsync(Convert.FromHexString(hex));
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(count)).Reason);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
   }
 
   private static async Task RequestPinAsync(FakeDevice.Link link, string expected)
@@ -131,9 +131,9 @@ public sealed class DeviceTemplateTests
     var closed = new TaskCompletionSource<Frame>(TaskCreationOptions.RunContinuationsAsynchronously);
     var watch = Examples.WatchDoorAsync("127.0.0.1", device.Port,
         (isOpen, frame) => (isOpen ? opened : closed).TrySetResult(frame), cancellation.Token);
-    using var link = await device.AcceptAsync();
     try
     {
+      using var link = await device.AcceptAsync();
       await link.ExpectAsync("DOOR?\n");
       await link.WriteAsync("!OPEN\nCLOSED\n");
       var notification = await opened.Task.WaitAsync(Wait.Limit);
@@ -141,13 +141,13 @@ public sealed class DeviceTemplateTests
       Assert.Equal("!OPEN", notification.Text);
       Assert.Equal("CLOSED", response.Text);
       Assert.True(notification.Sequence < response.Sequence);
+      cancellation.Cancel();
+      await link.ExpectCloseAsync();
     }
     finally
     {
       cancellation.Cancel();
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => watch.WaitAsync(Wait.Limit));
     }
-
-    await link.ExpectCloseAsync();
   }
 }

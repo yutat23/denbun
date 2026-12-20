@@ -58,7 +58,7 @@ public sealed class SwitcherTests
 
     var ex = await Create.FailureAsync(routing);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
     Assert.IsType<FormatException>(ex.InnerException);
   }
 
@@ -76,7 +76,7 @@ public sealed class SwitcherTests
 
     var ex = await Create.FailureAsync(task);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
-    await link.ExpectCloseAsync();
+    await link.ExpectCloseAsync(allowReset: true);
   }
 
   [Fact]

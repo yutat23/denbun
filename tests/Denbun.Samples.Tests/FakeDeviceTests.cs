@@ -166,10 +166,33 @@ public sealed class FakeDeviceTests
     await peer.WriteAsync("X");
     var error = await Assert.ThrowsAsync<InvalidDataException>(() => close);
     Assert.Contains("[58]", error.Message);
-    await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectCloseAsync());
+    await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectCloseAsync(allowReset: true));
     await link.ExpectAsync("X");
     peer.ShutdownSend();
     await link.ExpectCloseAsync();
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task リセットによる切断は明示した場合だけ許容する(bool allowReset)
+  {
+    using var device = new FakeDevice();
+    using var peer = new TcpClient();
+    await peer.ConnectAsync(IPAddress.Loopback, device.Port);
+    using var link = await device.AcceptAsync();
+    var close = link.ExpectCloseAsync(allowReset);
+    // TcpClient の終了処理で先に FIN を送らず、ソケットを即時に破棄する。
+    peer.Client.Close(0);
+
+    if (allowReset)
+    {
+      await close;
+    }
+    else
+    {
+      await Assert.ThrowsAnyAsync<IOException>(() => close);
+    }
   }
 
   [Fact]
@@ -179,7 +202,7 @@ public sealed class FakeDeviceTests
     using var peer = await ConnectAsync(device);
     using var link = await device.AcceptAsync();
     using var stop = new CancellationTokenSource();
-    var close = link.ExpectCloseAsync(stop.Token);
+    var close = link.ExpectCloseAsync(token: stop.Token);
     await Assert.ThrowsAsync<InvalidOperationException>(() => link.ReadAsync());
     stop.Cancel();
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => close);
