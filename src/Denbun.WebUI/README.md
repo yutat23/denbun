@@ -54,7 +54,10 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 自動で監視する `DenbunServer` はキーなしのシングルトンで登録してください。スコープ単位、一時的なサービス、キー付きの登録は監視のために生成しません。
 
-サーバーの有効期間が混在する場合や、`BuildServiceProvider` を直接呼ぶ場合は、監視するシングルトンを `AddDenbunWebUI` より前に登録してください。この場合、監視対象は `AddDenbunWebUI` の呼び出し時に決まります。後から追加する場合は `ui.Add(server)` を使います。同じサービス一覧でサーバーを差し替えて別のプロバイダーを構築するときは、差し替え後に同じ設定で `AddDenbunWebUI` を再度呼んでください。標準の `Host.CreateApplicationBuilder` でサーバーがシングルトンだけなら登録順を問いません。`Enabled = false` の場合、監視画面はクライアントやサーバーを DI から取得しません。
+- `Host.CreateApplicationBuilder` でサーバーがすべてシングルトンの場合、`builder.Build()` までの登録順は問いません。`builder.Services` から別途 `BuildServiceProvider()` を呼ぶと、ホストの構築前後で監視対象が変わることがあります。ホストでは `host.Services` を使ってください。
+- 単独の `ServiceCollection` を使う場合や、有効期間が混在する場合、監視対象は `AddDenbunWebUI` の呼び出し時に決まります。監視するシングルトンを先に登録してください。後から追加する場合は `ui.Add(server)` を使います。
+- 同じサービス一覧でサーバーを差し替えて別のプロバイダーを構築するときは、差し替え後に同じ設定で `AddDenbunWebUI` を再度呼んでください。省略すると以前のサーバーが監視対象に残ります。
+- `Enabled = false` の場合、監視画面はクライアントやサーバーを DI から取得しません。
 
 ## ASP.NET Core アプリに組み込む
 

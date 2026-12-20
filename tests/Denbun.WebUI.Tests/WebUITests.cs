@@ -1048,6 +1048,25 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 型登録を差し替えて監視を再登録したら以前の依存は検証対象に残らない()
+  {
+    var services = new ServiceCollection();
+    var validation = new ServiceProviderOptions { ValidateOnBuild = true };
+    services.AddSingleton(new ServerOptions { Name = "A", Framing = Framing.Delimited(Encoding.ASCII, "\r") });
+    services.AddSingleton<DenbunServer>();
+    services.AddDenbunWebUI();
+    await using var first = services.BuildServiceProvider(validation);
+    services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
+    services.Remove(services.Single(d => d.ServiceType == typeof(ServerOptions)));
+    await using var other = new DenbunServer(new ServerOptions { Name = "B", Framing = Framing.Delimited(Encoding.ASCII, "\r") });
+    services.AddSingleton(other);
+    services.AddDenbunWebUI();
+    await using var second = services.BuildServiceProvider(validation);
+    Assert.Equal("A", Assert.Single(first.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
+    Assert.Equal("B", Assert.Single(second.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
+  }
+
+  [Fact]
   public async Task 監視だけが解決したシングルトンもコンテナーの終了時に停止する()
   {
     var services = new ServiceCollection();

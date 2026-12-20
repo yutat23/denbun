@@ -30,7 +30,7 @@ public static class DenbunWebUIExtensions
 
     // 誤りは、ホストの起動を待たずに登録した時点で例外にする
     options = options.ValidatedCopy();
-    var slots = options.Enabled ? RegisterServerSlots(services) : [];
+    var slots = RegisterServerSlots(services, options.Enabled);
     var registrations = services.Where(IsServer).ToArray();
     // 直接 BuildServiceProvider する場合は登録時の対象だけを使う。
     // 標準ホストは Build でサービス一覧を確定するので、その時点までの追加も扱える。
@@ -67,19 +67,38 @@ public static class DenbunWebUIExtensions
 
   // 有効期間が混在する場合、GetServices<DenbunServer>() はスコープ付きの登録もルートで生成する。
   // 監視用にキーを付けるのは内部型だけにし、アプリ側のキー付きサーバーの一覧は変えない。
-  private static Dictionary<ServiceDescriptor, object> RegisterServerSlots(IServiceCollection services)
+  private static Dictionary<ServiceDescriptor, object> RegisterServerSlots(IServiceCollection services, bool enabled)
   {
     var slots = new Dictionary<ServiceDescriptor, object>();
+    // 再登録では残っているサーバーの関連付けを再利用する。取り消した型登録の依存を検証対象に残さない。
+    foreach (var descriptor in services.Where(static d => d.ServiceKey is ServerKey).ToArray())
+    {
+      var key = (ServerKey)descriptor.ServiceKey!;
+      if (services.Contains(key.Registration))
+      {
+        slots.Add(key.Registration, key);
+      }
+      else
+      {
+        services.Remove(descriptor);
+      }
+    }
+
+    if (!enabled)
+    {
+      return slots;
+    }
+
     for (var i = 0; i < services.Count; i++)
     {
       var registration = services[i];
       if (!IsServer(registration) || registration.Lifetime != ServiceLifetime.Singleton
-          || registration.ImplementationInstance is not null)
+          || registration.ImplementationInstance is not null || slots.ContainsKey(registration))
       {
         continue;
       }
 
-      var key = new object();
+      var key = new ServerKey();
       if (registration.ImplementationFactory is { } create)
       {
         services.AddKeyedSingleton(key, (provider, _) => new ServerSlot((DenbunServer)create(provider)));
@@ -90,11 +109,18 @@ public static class DenbunWebUIExtensions
         services.AddKeyedSingleton<ServerSlot>(key);
       }
 
-      services[i] = ServiceDescriptor.Singleton(provider => provider.GetRequiredKeyedService<ServerSlot>(key).Claim());
+      services[i] = key.Registration;
       slots.Add(services[i], key);
     }
 
     return slots;
+  }
+
+  private sealed class ServerKey
+  {
+    public ServerKey() => Registration = ServiceDescriptor.Singleton(provider => provider.GetRequiredKeyedService<ServerSlot>(this).Claim());
+
+    public ServiceDescriptor Registration { get; }
   }
 
   private static bool IsServer(ServiceDescriptor descriptor)
