@@ -390,7 +390,7 @@ client.ResumePoll(poll.Id);
 ```
 
 - The DI overload also accepts a display name as the first argument. Unnamed polls appear as `Poll #1`, for example. Names may repeat. Each `Id` is unique within the client. Disposing the registration removes it from the list. Operations on that ID then return `false`.
-- Pausing allows a queued or active query to finish. When connected, resuming starts the next query as soon as any active query and its result handler finish, skipping the usual interval. Changing the interval while waiting counts the new interval from completion of the previous run.
+- Pausing takes effect on the next poll. A query already being prepared (including encoding), queued or executed runs to completion. Even with an empty queue, that one query may still be sent after the pause. When connected, resuming starts the next query as soon as any active query and its result handler finish, skipping the usual interval. Changing the interval while waiting counts the new interval from completion of the previous run.
 - `SuccessCount` and `LastSuccessAt` update after the result handler succeeds. A failure increments `FailureCount` and `ConsecutiveFailures`. The next success resets only the consecutive count. Statistics survive pauses and reconnects.
 - `LastFailureAt` and `LastFailure` identify the most recent failure. `Request` covers communication and parsing errors, `Rejected` indicates a device rejection, and `ResultHandler` indicates an exception in the result handler. For communication errors, see `LastFailureReason`.
 
@@ -639,12 +639,22 @@ foreach (var failure in result.Failures)
 ```
 
 - `RegisterAsync` is optional. Pending registrations count toward `MaxConnections`. Only registered connections appear in connection events, the session list and broadcasts when registration is enabled. Returning `null`, exceeding the deadline (10 seconds by default) or using an ID that is already connected closes the new connection. Logs and traces omit the registration message and reply.
-- In the terminal’s `InitializeAsync`, call `session.CompleteHandshake()` after verifying `READY`. The server can then send requests and notifications as soon as `SessionConnected` fires.
+- In the terminal’s `InitializeAsync`, call `session.CompleteHandshake()` after verifying `READY`. The server can start a request in `SessionConnected`. The send and receive loop starts after the event handler returns. Blocking on `RequestAsync` with `.Result` or `.Wait()` in that handler causes the request to time out before transmission.
 - Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction.
 - An unmatched response closes the server connection with `ProtocolViolation`. The server discards an extra partial response if it knows the frame began during a previous operation. A response timeout also closes the connection. Queued requests never carry over to another connection.
-- `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed.
+- `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed. Slow synchronous logging or a slow `Traced` handler can delay the start of writes to later terminals. Queue expensive logging work for a separate worker.
 - `session.RequestAsync` checks `ConnectionPolicy.ForConnection(number)` against `Session.Id` on the same server. A mismatch returns `NotConnected` / `NotSent`. This protects a request for an earlier connection when you look up a terminal by ID again.
 - `ServerOptions.MaxQueuedSends` limits one-way sends waiting per session (default 1,000). Overflow returns `QueueFull` / `NotSent` for the affected session. Broadcasts list it in `result.Failures`. Read `session.QueuedSends` for the current depth.
+
+To query the first terminal, register the event handler before starting the server. Pass the session to the caller and wait for the response outside the event handler. This example assumes the server already has a handler and a classifier.
+
+```csharp
+var connected = new TaskCompletionSource<Session>(TaskCreationOptions.RunContinuationsAsynchronously);
+server.SessionConnected += (_, session) => connected.TrySetResult(session);
+await server.StartAsync();
+var first = await connected.Task;
+Console.WriteLine((await first.RequestAsync("?ID")).Text);
+```
 
 #### Terminals, control server and video switcher
 

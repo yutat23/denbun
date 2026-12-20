@@ -291,7 +291,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     }
   }
 
-  /// <summary>次回から照会を止める。既に順番待ちや実行中の 1 回は最後まで処理する。未登録なら false。</summary>
+  /// <summary>次回から照会を止める。既に送信準備、順番待ち、実行のいずれかに入った 1 回は最後まで処理する。未登録なら false。</summary>
   public bool PausePoll(long id) => UpdatePoll(id, paused: true);
 
   /// <summary>一時停止していた照会を再開する。接続中なら、実行中の回の処理が終わり次第、間隔を待たずに照会する。未登録なら false。</summary>

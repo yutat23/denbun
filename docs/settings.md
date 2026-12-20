@@ -138,7 +138,7 @@ These failures all have delivery state `NotSent`. Before checking a terminal ID 
 
 - Register polls in code with an optional name, a request, an interval, a result handler and an optional error handler. Multiple registrations are supported. `PollOnConnect` controls the first run for all polls on a client. Each subsequent interval runs from the previous completion. Polls pause while offline and ordinary operations take priority.
 - A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
-- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. When connected, a resumed poll skips the interval after any active query and its result handler finish. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
+- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. Pausing allows a query already being prepared, queued or executed to finish. When connected, a resumed poll skips the interval after any active query and its result handler finish. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
 
 ## ServerOptions
 

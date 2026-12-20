@@ -68,6 +68,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   }
 
   /// <summary>相手が接続したときに呼ばれる。登録を使う場合は登録が完了してから呼ばれる。</summary>
+  /// <remarks>このイベントが戻ると送受信ループを開始する。ここで開始した照会の完了はイベントの外で待つこと。</remarks>
   public event EventHandler<Session>? SessionConnected;
 
   /// <summary>相手が切断したときに呼ばれる。</summary>
@@ -124,6 +125,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   /// <summary>現在の送信先に同じ通知を送り、接続ごとの書き込み結果を返す。</summary>
   /// <remarks>
+  /// 送信開始時の同期ログや Traced が遅いと、次の相手への送信開始も遅れる。
   /// 開始後に接続した相手には送らない。途中の切断やキャンセルは個別の結果に残す。
   /// 書き込み開始後のキャンセルは <see cref="Session.SendAsync(string, CancellationToken)"/> と同じく受け付けない。
   /// </remarks>

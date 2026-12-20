@@ -390,7 +390,7 @@ client.ResumePoll(poll.Id);
 ```
 
 - 表示名は DI の `Poll` でも先頭に指定できます。省略すると `Poll #1` のように表示します。名前が同じでも、登録番号 `Id` はクライアント内で重複しません。登録を解除すると一覧から消え、その番号への操作は `false` を返します。
-- 一時停止しても、順番待ちや実行中の照会は最後まで処理します。接続中に再開すると、実行中の照会と結果処理が終わり次第、間隔を待たずに次の照会を行います。待機中に間隔を変えると、前回の処理完了から新しい間隔を数えます。
+- 一時停止は次回の照会から有効です。すでに送信準備（電文のエンコードなど）、順番待ち、実行のいずれかに入った 1 回は最後まで処理します。送信待ちが 0 件でも、一時停止後にその 1 回が送信される場合があります。接続中に再開すると、実行中の照会と結果処理が終わり次第、間隔を待たずに次の照会を行います。待機中に間隔を変えると、前回の処理完了から新しい間隔を数えます。
 - `SuccessCount` と `LastSuccessAt` は結果の処理まで成功すると更新します。失敗すると `FailureCount` と `ConsecutiveFailures` が増え、次に成功すると連続失敗だけが 0 に戻ります。再接続や一時停止で統計は消えません。
 - `LastFailureAt` と `LastFailure` は直近の失敗の時刻と種類です。`Request` は通信や応答の解釈の失敗、`Rejected` は機器の拒否、`ResultHandler` は結果の処理で起きた例外です。通信エラーの理由は `LastFailureReason` に残ります。
 
@@ -640,12 +640,22 @@ foreach (var failure in result.Failures)
 ```
 
 - `RegisterAsync` は任意です。登録中の接続は `MaxConnections` に数えますが、登録が完了するまで接続イベント、一覧、一斉送信の対象から外します。`null`、時間切れ(既定 10 秒)、接続中の端末と同じ ID の場合は新しい接続を閉じます。登録電文と返信の内容はログやトレースに残しません。
-- 端末では `InitializeAsync` で `READY` を確認したら `session.CompleteHandshake()` を呼びます。これでサーバーは `SessionConnected` の時点から照会や通知を送れます。
+- 端末では `InitializeAsync` で `READY` を確認したら `session.CompleteHandshake()` を呼びます。サーバーは `SessionConnected` で照会を開始できます。送受信ループはイベントから戻った後に始まるので、イベント内で `RequestAsync` の完了を `.Result` や `.Wait()` などで待つと、送信前に期限が切れます。
 - サーバーの `Classify` を省くと、すべての電文が `Handle` に届き、`session.RequestAsync` は使えません。指定すると要求と通知は `Handle` に、応答は待っている要求に直接届きます。同時に応答を待てるのは接続ごとに各方向 1 件です。
 - 対応する要求のない応答を受信すると、サーバーは `ProtocolViolation` で切断します。前の操作中に届き始めたと分かる余分な分割応答は破棄します。応答タイムアウトでも切断し、未送信の要求も次の接続に引き継ぎません。
-- `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。
+- `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。送信開始時の同期ログや `Traced` の処理に時間がかかると、後続端末への送信開始も遅れます。時間のかかる記録はキューに渡し、別の処理で保存してください。
 - `session.RequestAsync` に渡す要求に `ConnectionPolicy.ForConnection(number)` を指定すると、同じサーバーの `Session.Id` と照合します。番号が違えば `NotConnected` / `NotSent` で失敗します。端末 ID で接続を取得し直した後、以前の接続に対する操作を防ぐために使います。
 - `ServerOptions.MaxQueuedSends` は端末ごとの片道送信待ちの上限です（既定 1,000 件）。超過した端末への送信は `QueueFull` / `NotSent` になり、一斉送信ではその端末が `result.Failures` に入ります。現在の待ち件数は `session.QueuedSends` で確認できます。
+
+最初の端末に照会する場合は、サーバーの起動前にイベントを登録し、接続したセッションを呼び出し元に渡します。次の例では `Handle` と `Classify` の設定を済ませ、イベントの外で応答を待ちます。
+
+```csharp
+var connected = new TaskCompletionSource<Session>(TaskCreationOptions.RunContinuationsAsynchronously);
+server.SessionConnected += (_, session) => connected.TrySetResult(session);
+await server.StartAsync();
+var first = await connected.Task;
+Console.WriteLine((await first.RequestAsync("?ID")).Text);
+```
 
 #### 3階層で切替器を操作する
 
