@@ -42,7 +42,7 @@ If the port is in use or the configured IP address is unassigned, the hosted ser
 
 Register each `DenbunServer` as an unkeyed singleton for automatic monitoring. The monitor skips scoped, transient and keyed registrations.
 
-If you mix server lifetimes or call `BuildServiceProvider` directly, register the singletons to monitor before `AddDenbunWebUI`. In that case, `AddDenbunWebUI` captures the servers to monitor at registration time. Use `ui.Add(server)` for later additions. If you replace servers and build another provider from the same collection, register the monitor again with the same options after replacing the servers. With `Host.CreateApplicationBuilder`, registration order does not matter when all servers are singletons. With `Enabled = false`, the monitor skips client and server resolution.
+If you mix server lifetimes or call `BuildServiceProvider` directly, register the singletons to monitor before `AddDenbunWebUI`. With mixed lifetimes, use `ui.Add(server)` for later additions. Use separate service collections if server lifetimes differ between providers. When replacing singletons with other singletons and rebuilding, each provider monitors its own servers. With `Host.CreateApplicationBuilder`, registration order does not matter when all servers are singletons. With `Enabled = false`, the monitor skips client and server resolution.
 
 ### Use an existing ASP.NET Core application
 

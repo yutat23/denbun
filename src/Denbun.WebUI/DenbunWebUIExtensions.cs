@@ -3,6 +3,7 @@ using Denbun;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -31,7 +32,7 @@ public static class DenbunWebUIExtensions
     options = options.ValidatedCopy();
     var slots = options.Enabled ? RegisterServerSlots(services) : [];
     var registrations = services.Where(IsServer).ToArray();
-    services.AddSingleton(provider =>
+    services.Replace(ServiceDescriptor.Singleton<DenbunWebUI>(provider =>
     {
       var ui = new DenbunWebUI(options, provider.GetService<ILoggerFactory>());
       if (!options.Enabled)
@@ -53,7 +54,7 @@ public static class DenbunWebUIExtensions
       }
 
       return ui;
-    });
+    }));
     services.AddHostedService<DenbunWebUIHostedService>();
     return services;
   }
@@ -97,16 +98,18 @@ public static class DenbunWebUIExtensions
       IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots,
       ServiceDescriptor[] registrations)
   {
-    // ホストがサービス一覧を確定し、有効期間が混在しないときだけ、後から登録したサーバーも解決する。
-    // 一覧からインスタンスを直接取り出さず、このプロバイダーの登録を使う。
-    if (services.IsReadOnly && provider.GetService<IHostEnvironment>() is not null
-        && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton)
-        && services.Where(IsServer).All(static d => d.Lifetime == ServiceLifetime.Singleton))
+    // シングルトンだけの構成で差し替えがあった場合は、各プロバイダーが保持する一覧を使う。
+    // 現在の一覧から直接インスタンスを渡すと、以前に構築したプロバイダーに新しいサーバーが混入する。
+    if (registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
     {
-      return provider.GetServices<DenbunServer>();
+      var current = services.Where(IsServer).ToArray();
+      if (!registrations.SequenceEqual(current) && current.All(static d => d.Lifetime == ServiceLifetime.Singleton))
+      {
+        return provider.GetServices<DenbunServer>();
+      }
     }
 
-    // 直接 BuildServiceProvider を呼ぶ場合や有効期間が混在する場合、監視対象は登録時に確定する。
+    // 同じ登録のままか、有効期間が混在する場合は既知のシングルトンだけを個別に解決する。
     var servers = new List<DenbunServer>();
     foreach (var registration in registrations)
     {

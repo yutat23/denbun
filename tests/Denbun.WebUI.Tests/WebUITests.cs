@@ -1017,11 +1017,30 @@ public class WebUITests
     await using var first = services.BuildServiceProvider();
     services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
     services.AddSingleton(other);
-    services.AddDenbunWebUI();
     await using var second = services.BuildServiceProvider();
     Assert.Equal("Original", Assert.Single(first.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
     Assert.Same(original, first.GetRequiredService<DenbunServer>());
     Assert.Equal("Other", Assert.Single(second.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
+    services.AddDenbunWebUI();
+    await using var third = services.BuildServiceProvider();
+    var ui = Assert.Single(third.GetServices<DenbunWebUI>());
+    Assert.Equal("Other", Assert.Single(ui.GetStatuses()).Name);
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 監視の登録後だけ存在したスコープ付きサーバーを一覧の確定後に生成しない(bool validate)
+  {
+    var builder = Host.CreateEmptyApplicationBuilder(null);
+    var services = builder.Services;
+    services.AddDenbunWebUI();
+    services.AddScoped<DenbunServer>(_ => throw new InvalidOperationException("不要なサーバー生成"));
+    await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate });
+    services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
+    services.AddDenbunWebUI();
+    using var host = builder.Build();
+    Assert.Empty(provider.GetRequiredService<DenbunWebUI>().GetStatuses());
   }
 
   [Fact]
