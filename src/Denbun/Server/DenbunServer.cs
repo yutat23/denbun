@@ -50,6 +50,9 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
 
   private readonly WarningThrottle _refusalWarning = new(RefusalWarningInterval);
+  private readonly Dictionary<RegistrationResult, WarningThrottle> _registrationWarnings =
+      Enum.GetValues(typeof(RegistrationResult)).Cast<RegistrationResult>()
+          .ToDictionary(result => result, _ => new WarningThrottle(RefusalWarningInterval));
   private volatile bool _disposed;
 
   /// <summary>サーバーを作る。待ち受けは <see cref="StartAsync"/> を呼ぶまで始めない。</summary>
@@ -401,8 +404,23 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       if (_options.RegisterAsync is not null)
       {
         using var registering = new Processing(_current);
-        if (!await session.RegisterAsync(Reserve).ConfigureAwait(false))
+        var result = await session.RegisterAsync(Reserve).ConfigureAwait(false);
+        if (result != RegistrationResult.Accepted)
         {
+          session.Disconnect();
+          if (result != RegistrationResult.Stopped)
+          {
+            var count = _registrationWarnings[result].Record();
+            if (count == 0)
+            {
+              _logger.LogDebug("{Name}: Session {Id} registration failed: {Result}", Name, session.Id, result);
+            }
+            else
+            {
+              _logger.LogWarning("{Name}: Session {Id} registration failed: {Result} ({Count} since the last warning)",
+                  Name, session.Id, result, count);
+            }
+          }
           return;
         }
       }

@@ -307,6 +307,59 @@ public class TerminalTests
     Assert.Equal("OK", await b.ReadAsync());
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 電文長違反の切断理由を記録する(bool classify)
+  {
+    var options = Options();
+    options.RegisterAsync = null;
+    options.Framing = Framing.Delimited(System.Text.Encoding.ASCII, "\r", maxFrameBytes: 4);
+    options.SuppressMessageContent = true;
+    if (classify)
+    {
+      options.Classify = _ => FrameKind.Request;
+    }
+    await using var server = new DenbunServer(options);
+    var ended = new TaskCompletionSource<TraceEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Disconnected)
+      {
+        ended.TrySetResult(e);
+      }
+    };
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await OpenAsync(server);
+    await link.WriteAsync("SECRET\r");
+    var trace = await ended.Task.WaitAsync(Wait.Limit);
+    Assert.Equal(DenbunFailure.ProtocolViolation, trace.Reason);
+    Assert.NotNull(trace.Error);
+    Assert.DoesNotContain("SECRET", trace.Error);
+  }
+
+  [Fact]
+  public async Task 登録拒否と重複を区別し電文や端末IDを記録しない()
+  {
+    var logger = new ListLogger<DenbunServer>();
+    await using var server = new DenbunServer(Options(), logger);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var original = await OpenAsync(server);
+    await RegisterAsync(server, original, "SECRET");
+    using var duplicate = await OpenAsync(server);
+    await duplicate.WriteAsync("HELLO SECRET\r");
+    await duplicate.WaitForCloseAsync();
+    using var refused = await OpenAsync(server);
+    await refused.WriteAsync("SECRET\r");
+    await refused.WaitForCloseAsync();
+    await server.StopAsync();
+    Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: Rejected"));
+    Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: DuplicateId"));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("SECRET"));
+  }
+
   [Fact]
   public async Task 登録電文の切り出し中に停止したら登録処理を始めない()
   {
@@ -384,7 +437,7 @@ public class TerminalTests
     using var release = new ManualResetEventSlim();
     var logger = new CallbackLogger<DenbunServer>(message =>
     {
-      if (message.Contains("timed out or was stopped"))
+      if (message.Contains("registration failed: TimedOut"))
       {
         expired.TrySetResult();
         release.Wait(Wait.Limit);

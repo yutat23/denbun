@@ -21,11 +21,11 @@ public sealed partial class Session
   // 利用者の処理に渡す。登録された処理が戻らなくても、切断や、他のセッションの停止を止めないよう、別の流れでキャンセルする
   private readonly CancellationTokenSource _handlerClosing = new();
   private readonly LogLevel _messageLevel;
-  private int _closed;
+  private sealed record DisconnectInfo(string? Message, DenbunFailure? Failure);
   private int _queuedSends;
   private int _receiving = 1;
   private string? _incompleteData;
-  private string? _disconnectReason;
+  private DisconnectInfo? _disconnect;
 
   internal Session(long id, Wire wire, ServerOptions options, ILogger logger, TraceSource trace)
   {
@@ -61,7 +61,7 @@ public sealed partial class Session
   /// <summary>接続しているか。</summary>
   // 双方向では切断確定後の後始末を待たず、処理待ちの要求も送信もここで止める。
   // 分類しない場合だけは相手の送信終了後も猶予期間中に返信できる。
-  public bool IsConnected => Volatile.Read(ref _closed) == 0 && (_requests is null || Volatile.Read(ref _receiving) == 1);
+  public bool IsConnected => Volatile.Read(ref _disconnect) is null && (_requests is null || Volatile.Read(ref _receiving) == 1);
 
   /// <summary>受信を続けているか。相手が切断した後、既に届いている電文を処理している間は false。</summary>
   internal bool IsReceiving => IsConnected && Volatile.Read(ref _receiving) == 1;
@@ -205,14 +205,13 @@ public sealed partial class Session
 
   /// <summary>切断する。</summary>
   /// <returns>この呼び出しで切断したか。既に切断していれば false。</returns>
-  private bool TryDisconnect(string? reason = null)
+  private bool TryDisconnect(string? reason = null, DenbunFailure? failure = null)
   {
-    if (Interlocked.Exchange(ref _closed, 1) != 0)
+    if (Interlocked.CompareExchange(ref _disconnect, new DisconnectInfo(reason, failure), null) is not null)
     {
       return false;
     }
 
-    Volatile.Write(ref _disconnectReason, reason);
     _wire.Dispose();
     _closing.CancelSafely(_logger);
     _handlerClosing.CancelInBackground(_logger);
@@ -252,8 +251,9 @@ public sealed partial class Session
     Trace(TraceKind.Disconnected, e =>
     {
       e.IncompleteData = _incompleteData;
-      e.Error = closeReason?.Message ?? Volatile.Read(ref _disconnectReason);
-      e.Reason = closeReason?.Failure;
+      var disconnect = Volatile.Read(ref _disconnect);
+      e.Error = closeReason?.Message ?? disconnect?.Message;
+      e.Reason = closeReason?.Failure ?? disconnect?.Failure;
       e.ResponseTimeout = closeReason?.ResponseTimeout;
     });
   }
@@ -321,8 +321,8 @@ public sealed partial class Session
     }
     catch (FramingException ex)
     {
+      TryDisconnect("Could not parse the received data.", DenbunFailure.ProtocolViolation);
       _logger.LogWarning("{Name}: Disconnecting session {Id}: {Reason}", _options.Name, Id, ex.Message);
-      Disconnect();
     }
     catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
     {

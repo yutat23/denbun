@@ -667,6 +667,7 @@ foreach (var failure in result.Failures)
 }
 ```
 
+- Registration logs distinguish rejection, duplicate IDs, timeout, peer closure and other failures. Warnings for each cause are limited to one per 30 seconds. After connection, a framing error sets the disconnect `Reason` to `ProtocolViolation` with or without `Classify`.
 - `RegisterAsync` is optional. Pending registrations count toward `MaxConnections`. Only registered connections appear in connection events, the session list and broadcasts when registration is enabled. Returning `null`, exceeding the deadline (10 seconds by default) or using an ID that is already connected closes the new connection. Logs and traces omit the registration message and reply.
 - In the terminal’s `InitializeAsync`, call `session.CompleteHandshake()` after verifying `READY`. The server can start a request in `SessionConnected`. The send and receive loop starts after the event handler returns. Blocking on `RequestAsync` with `.Result` or `.Wait()` in that handler causes the request to time out before transmission.
 - Without `ServerOptions.Classify`, every frame goes to `Handle` and `session.RequestAsync` is unavailable. With classification, requests and notifications go to `Handle` and responses go directly to the waiting request. Each connection can have one request awaiting a response in each direction.

@@ -6,6 +6,17 @@ namespace Denbun;
 /// <summary>端末登録を許可する場合の端末 ID と返信。返信しない場合は <see cref="Reply.None"/> を指定する。</summary>
 public sealed record TerminalRegistration(string TerminalId, Reply Reply);
 
+internal enum RegistrationResult
+{
+  Accepted,
+  Stopped,
+  Rejected,
+  DuplicateId,
+  TimedOut,
+  PeerClosed,
+  Failed,
+}
+
 public sealed partial class Session
 {
   private volatile bool _ready;
@@ -20,7 +31,7 @@ public sealed partial class Session
 
   internal bool CanRegister => IsReceiving && _registrationTime?.Elapsed < _options.RegistrationTimeout;
 
-  internal async Task<bool> RegisterAsync(Func<Session, string, bool> reserve)
+  internal async Task<RegistrationResult> RegisterAsync(Func<Session, string, bool> reserve)
   {
     // 同期的に止まる判定も期限の対象にする。返信を終えるまでは一覧や一斉送信に含めない。
     _registrationTime = Stopwatch.StartNew();
@@ -29,28 +40,27 @@ public sealed partial class Session
     {
       if (await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
       {
-        var accepted = await task.ConfigureAwait(false);
-        if (accepted || CanRegister)
+        var result = await task.ConfigureAwait(false);
+        if (result == RegistrationResult.Accepted || CanRegister)
         {
-          return accepted && IsReceiving;
+          return IsReceiving ? result : RegistrationResult.Stopped;
         }
       }
 
       // 記録中に登録処理が戻っても、端末 ID の確保や成功返信を始めさせない。
-      Disconnect();
+      var timedOut = TryDisconnect();
       task.Forget();
-      _logger.LogDebug("{Name}: Registration of session {Id} timed out or was stopped", _options.Name, Id);
-      return false;
+      return timedOut ? RegistrationResult.TimedOut : RegistrationResult.Stopped;
     }
     catch (Exception ex)
     {
       // 登録電文やアプリの例外には認証情報が含まれることがある。
-      _logger.LogWarning("{Name}: Registration of session {Id} failed ({Type})", _options.Name, Id, ex.GetType().Name);
-      return false;
+      _logger.LogDebug("{Name}: Registration of session {Id} failed ({Type})", _options.Name, Id, ex.GetType().Name);
+      return IsReceiving ? RegistrationResult.Failed : RegistrationResult.Stopped;
     }
   }
 
-  private async Task<bool> RegisterCoreAsync(Func<Session, string, bool> reserve)
+  private async Task<RegistrationResult> RegisterCoreAsync(Func<Session, string, bool> reserve)
   {
     var buffer = new byte[4096];
     Frame first;
@@ -59,7 +69,7 @@ public sealed partial class Session
       var count = await _wire.ReadAsync(buffer).ConfigureAwait(false);
       if (count == 0)
       {
-        return false;
+        return RegistrationResult.PeerClosed;
       }
 
       Decoder.Append(buffer, count);
@@ -72,13 +82,17 @@ public sealed partial class Session
     // 電文の切り出しが停止や期限切れをまたいだ場合は、アプリの登録処理を開始しない。
     if (!CanRegister)
     {
-      return false;
+      return RegistrationResult.TimedOut;
     }
 
     var registration = await _options.RegisterAsync!(first, registrationClosing.Token).ConfigureAwait(false);
-    if (registration is null || string.IsNullOrWhiteSpace(registration.TerminalId) || !reserve(this, registration.TerminalId))
+    if (registration is null || string.IsNullOrWhiteSpace(registration.TerminalId))
     {
-      return false;
+      return RegistrationResult.Rejected;
+    }
+    if (!reserve(this, registration.TerminalId))
+    {
+      return RegistrationResult.DuplicateId;
     }
 
     if (!registration.Reply.IsNone)
@@ -87,13 +101,13 @@ public sealed partial class Session
       // エンコード中に期限を過ぎることもある。タイマーの実行が遅れても返信しない。
       if (!CanRegister)
       {
-        return false;
+        return RegistrationResult.TimedOut;
       }
 
       await _wire.WriteAsync(data).ConfigureAwait(false);
     }
 
-    return CanRegister;
+    return CanRegister ? RegistrationResult.Accepted : RegistrationResult.TimedOut;
   }
 
   private void CancelRegistration(CancellationTokenSource source)
