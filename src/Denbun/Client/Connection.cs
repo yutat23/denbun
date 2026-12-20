@@ -53,7 +53,7 @@ internal sealed class Connection
   private readonly ClientMonitor _monitor;
   private readonly Func<CloseReason, Action?> _onClosing;
   private Action? _afterClosing;
-  private readonly Action<Frame> _onNotification;
+  private readonly Func<Frame, bool> _onNotification;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
 
@@ -103,7 +103,7 @@ internal sealed class Connection
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
   /// <param name="onClosing">切断を確定するときに、ロックの中で接続待ちの通知先を切り替え、ロックの外で行う処理を返す。</param>
-  /// <param name="onNotification">応答ではない電文の渡し先。</param>
+  /// <param name="onNotification">応答ではない電文の渡し先。通知が破棄されたら false。</param>
   /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
   /// <param name="initialized">接続直後の処理から引き継ぐ状態。処理がなければ null。</param>
@@ -114,7 +114,7 @@ internal sealed class Connection
       OperationQueue queue,
       ClientMonitor monitor,
       Func<CloseReason, Action?> onClosing,
-      Action<Frame> onNotification,
+      Func<Frame, bool> onNotification,
       Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
       OperationSignature? suspect = null,
       Initialization.State? initialized = null,
@@ -706,7 +706,7 @@ internal sealed class Connection
     }
     catch (DispatchException ex)
     {
-      Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex.InnerException), ex.Cause);
+      Close(new CloseReason(ex.Failure, ex.Message, ex.InnerException), ex.Cause);
     }
     catch (Exception ex)
     {
@@ -873,7 +873,10 @@ internal sealed class Connection
     }
     else if (!isResponse)
     {
-      _onNotification(frame);
+      if (!_onNotification(frame) && _options.NotificationOverflow == NotificationOverflowPolicy.Disconnect)
+      {
+        throw new DispatchException("The notification queue is full.", failure: DenbunFailure.ConnectionLost);
+      }
     }
     else if (!isLast && exchange!.Frames.Count >= _options.MaxResponseFrames)
     {
@@ -1116,8 +1119,10 @@ internal sealed class Connection
   }
 
   /// <summary>届いた電文の対応を決められない。操作のせいだと分かっている場合は、<see cref="Cause"/> に入れる。</summary>
-  private sealed class DispatchException(string message, Exception? inner = null, Exchange? cause = null) : Exception(message, inner)
+  private sealed class DispatchException(
+      string message, Exception? inner = null, Exchange? cause = null, DenbunFailure failure = DenbunFailure.ProtocolViolation) : Exception(message, inner)
   {
+    public DenbunFailure Failure { get; } = failure;
     public Exchange? Cause { get; } = cause;
   }
 

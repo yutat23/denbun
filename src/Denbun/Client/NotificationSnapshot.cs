@@ -50,20 +50,21 @@ internal sealed class NotificationMonitor
     }
   }
 
-  public void Post(CallbackPump<Frame> pump, Frame frame)
+  public bool Post(CallbackPump<Frame> pump, Frame frame)
   {
     // 登録からハンドラー開始までを待ち件数に含める。開始時の減算も同じロックで行う。
     lock (_status)
     {
-      if (pump.TryPost(frame))
+      if (pump.TryPostWithoutLoss(frame))
       {
         _status.Queued++;
-        return;
+        return true;
       }
     }
 
     // 利用側のロガーを呼ぶ間はロックを保持しない。
     pump.RecordDrop();
+    return false;
   }
 
   public void Skip()

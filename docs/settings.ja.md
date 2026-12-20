@@ -98,10 +98,21 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `ResponseTimeout` | `00:00:05` | 送信開始から応答がそろうまで。片道送信では書き込み期限。電文間の送信間隔を除き、書き込み時間を含む。期限後に後続電文の送信は開始しない。 |
 | `SendInterval` | `00:00:00` | 前回の書き込み完了と応答受信の遅い方から次の書き込みまで。0 は間隔なし。 |
 | `MaxQueuedOperations` | `1000` | 送信待ちの通常操作数の上限。1 以上。定期照会（`Poll`）はこの上限に含めない。 |
+| `MaxQueuedNotifications` | `1000` | クライアントごとの通知の処理待ち上限。1 以上。処理中の 1 件を除く。 |
+| `NotificationOverflow` | `DropIncoming` | 満杯時の動作。`DropOldest` または `Disconnect` に変更可能。 |
 | `MaxResponseFrames` | `1000` | 1 要求に対する応答の最大電文数。1 以上。 |
 | `Classify` | `null` | コードのみ。応答・通知・要求・無視を分類。省略すると応答待ち中の受信は応答扱い。 |
 | `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
 | `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
+
+### 通知キュー
+
+通知処理が遅れても、受信処理はキューの空きを待ちません。既定の `DropIncoming` は先に受け付けた通知を順に処理し、満杯の間は新着通知を破棄します。
+
+- 同じ機器の現在値が繰り返し届く場合は、`options.MaxQueuedNotifications = 1;` と `options.NotificationOverflow = NotificationOverflowPolicy.DropOldest;` を指定すると、処理待ちには最新の 1 件だけが残ります。通知種別が複数あってもキューは共通です。
+- 再接続後に履歴を取得できる機器では、`Disconnect` を選ぶと、新着通知を破棄して接続を閉じます。応答待ちの操作は通常の切断と同様に扱い、再接続は設定に従います。処理中と処理待ちの通知は接続をまたぐため、`Frame.ConnectionNumber` で区別してください。
+
+`GetSnapshot().DroppedNotifications` は満杯で破棄した件数です。切断で未読のまま失った通知は含みません。どの方式でも欠落した警報の復元には、機器側の履歴取得や再配信が必要です。`StateChanged` の待ち行列やサーバーの受信処理には適用しません。
 
 ### 再接続と停止
 

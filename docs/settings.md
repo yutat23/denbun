@@ -98,10 +98,21 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `ResponseTimeout` | `00:00:05` | From start of sending to complete response, or write deadline for one-way sends. Includes writes and excludes waits for the send interval. No further messages in the request start after expiry. |
 | `SendInterval` | `00:00:00` | Minimum gap from the later of the last write completion and the response. Zero disables it. |
 | `MaxQueuedOperations` | `1000` | Maximum ordinary operations waiting to send, at least 1. This limit excludes polls. |
+| `MaxQueuedNotifications` | `1000` | Notifications waiting per client, at least 1. Excludes the running handler. |
+| `NotificationOverflow` | `DropIncoming` | Use `DropOldest` or `Disconnect` to change how the client handles a full queue. |
 | `MaxResponseFrames` | `1000` | Maximum response frames per request, at least 1. |
 | `Classify` | `null` | Code only. Identify responses, notifications, requests and ignored frames. Otherwise all frames arriving while awaiting a response count toward it. |
 | `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
 | `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
+
+### Notification queue
+
+The receive loop never waits for queue space. The default `DropIncoming` preserves the order of accepted notifications and drops new arrivals while the queue is full.
+
+- For repeated updates of a single value, set `options.MaxQueuedNotifications = 1;` and `options.NotificationOverflow = NotificationOverflowPolicy.DropOldest;` to keep only the latest pending update. All notification types share the queue.
+- If you can retrieve device history after reconnecting, `Disconnect` drops the incoming notification and closes the connection. The usual disconnect and retry policies apply to pending requests and reconnection. Running and queued notifications survive a reconnect. Check `Frame.ConnectionNumber` to identify their connection.
+
+`GetSnapshot().DroppedNotifications` counts drops due to overflow. It excludes unread data lost on disconnect. Recovering missed alarms requires device history or replay with any policy. These options apply only to client notifications. They leave `StateChanged` and server processing unchanged.
 
 ### Reconnection and stopping
 

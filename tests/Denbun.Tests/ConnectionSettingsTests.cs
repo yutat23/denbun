@@ -17,6 +17,8 @@ public class ConnectionSettingsTests
   public void 省略時は従来の設定になり_接続先ごとに設定を読み込める()
   {
     var defaults = Read("""{"Device":{"Host":"localhost"}}""");
+    Assert.Equal(1000, defaults.MaxQueuedNotifications);
+    Assert.Equal(NotificationOverflowPolicy.DropIncoming, defaults.NotificationOverflow);
     Assert.True(defaults.AutoReconnect);
     Assert.Null(defaults.MaxReconnectAttempts);
     Assert.Equal(ReconnectStrategy.ExponentialBackoff, defaults.ReconnectStrategy);
@@ -25,11 +27,14 @@ public class ConnectionSettingsTests
     var options = Read("""
         {"Device":{
           "Host":"localhost","Port":1234,"Framing":{"Send":"\r"},
+          "MaxQueuedNotifications":12,"NotificationOverflow":"dropoldest",
           "AutoReconnect":false,"MaxReconnectAttempts":2,"ReconnectStrategy":"fixed",
           "ReconnectInitialDelay":"00:01:00","PollOnConnect":false,"FailIfNotConnected":true,
           "TcpKeepAlive":{"Time":"00:01:00","Interval":"00:00:10","RetryCount":4}
         }}
         """).ValidatedCopy();
+    Assert.Equal(12, options.MaxQueuedNotifications);
+    Assert.Equal(NotificationOverflowPolicy.DropOldest, options.NotificationOverflow);
     Assert.False(options.AutoReconnect);
     Assert.Equal(2, options.MaxReconnectAttempts);
     Assert.Equal(ReconnectStrategy.Fixed, options.ReconnectStrategy);
@@ -86,6 +91,9 @@ public class ConnectionSettingsTests
   [Fact]
   public void 未知の方式と不正な上限を拒否する()
   {
+    Assert.Throws<FormatException>(() => Read("""{"Device":{"NotificationOverflow":"1"}}"""));
+    Assert.Throws<ArgumentOutOfRangeException>(() => Create.Options(1, o => o.MaxQueuedNotifications = 0).ValidatedCopy());
+    Assert.Throws<ArgumentOutOfRangeException>(() => Create.Options(1, o => o.NotificationOverflow = (NotificationOverflowPolicy)3).ValidatedCopy());
     Assert.Throws<FormatException>(() => Read("""{"Device":{"ReconnectStrategy":"1"}}"""));
     Assert.Throws<FormatException>(() => Read("""{"Device":{"ReconnectStrategy":"linear"}}"""));
     Assert.Throws<ArgumentOutOfRangeException>(() => Create.Options(1, o => o.MaxReconnectAttempts = -1).ValidatedCopy());

@@ -280,6 +280,64 @@ public class ClientTests
     }
   }
 
+  [Theory]
+  [InlineData(NotificationOverflowPolicy.DropIncoming, "ABC")]
+  [InlineData(NotificationOverflowPolicy.DropOldest, "ADE")]
+  [InlineData(NotificationOverflowPolicy.Disconnect, "ABC")]
+  public async Task 満杯時の設定に従って通知を破棄し_処理中の通知は維持する(NotificationOverflowPolicy policy, string expected)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.MaxQueuedNotifications = 2;
+      o.NotificationOverflow = policy;
+      o.Classify = f => f.Text == "OK" ? FrameKind.Response : FrameKind.Notification;
+    });
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var handled = new StringBuilder();
+    client.OnNotification(async (frame, _) =>
+    {
+      handled.Append(frame.Text);
+      entered.TrySetResult();
+      await release.Task;
+    });
+    using var link = await device.AcceptAsync();
+    try
+    {
+      await link.WriteAsync("A\r");
+      await entered.Task.WaitAsync(Wait.Limit);
+      var request = client.RequestAsync("Q");
+      await link.ReadAsync();
+      await link.WriteAsync("B\rC\rD\rE\rOK\r");
+      if (policy == NotificationOverflowPolicy.Disconnect)
+      {
+        var error = await Create.FailureAsync(request);
+        Assert.Equal(DenbunFailure.ConnectionLost, error.Reason);
+        Assert.Equal(DeliveryState.PossiblySent, error.Delivery);
+        Assert.Contains("notification queue", error.Message);
+        using var next = await device.AcceptAsync();
+        await Wait.UntilAsync(() => client.GetSnapshot().ConnectionCount == 2, "再接続");
+        Assert.Equal(1, client.GetSnapshot().DroppedNotifications);
+      }
+      else
+      {
+        Assert.Equal("OK", (await request.WaitAsync(Wait.Limit)).Text);
+        Assert.Equal(2, client.GetSnapshot().DroppedNotifications);
+        Assert.Equal(1, client.GetSnapshot().ConnectionCount);
+      }
+      Assert.Equal(2, client.GetSnapshot().Notifications.Queued);
+    }
+    finally
+    {
+      release.TrySetResult();
+    }
+
+    await Wait.UntilAsync(() => client.GetSnapshot().Notifications.SuccessCount == 3, "通知処理の再開");
+    Assert.Equal(expected, handled.ToString());
+    Assert.Equal(0, client.GetSnapshot().Notifications.Queued);
+  }
+
   [Fact]
   public async Task 追いつかずに捨てた通知の数が分かる()
   {

@@ -472,7 +472,7 @@ During normal operation, denbun calls `Classify` for each received message. If i
 
 Use `client.GetSnapshot().Notifications` to inspect the queue depth (`Queued`), current handler start time and duration (`ProcessingStartedAt`, `ProcessingElapsed`), totals (`SuccessCount`, `FailureCount`), `ConsecutiveFailures`, `LastSuccessAt` and `LastFailureAt`. `IsDelayed(TimeSpan.FromSeconds(10))` checks whether the handler has been running for at least ten seconds at the time of the snapshot. A handler exception counts as a failure and processing continues with the next notification. No handler registered and cancellation on client disposal count as neither success nor failure. Totals survive reconnection. The [monitor](src/Denbun.WebUI/README.en.md#check-notification-handling) shows these statistics.
 
-If the handler falls behind and 1000 notifications are waiting, new notifications are dropped. `client.GetSnapshot().DroppedNotifications` returns the total number dropped. A warning is logged on the first drop and then at most once every 30 seconds: the next drop at least 30 seconds after the previous warning logs the number dropped since then and the total.
+By default, the client drops incoming notifications when 1000 are waiting. You can [configure the queue capacity and overflow policy](docs/settings.md#notification-queue). `client.GetSnapshot().DroppedNotifications` returns the total number dropped. A warning is logged on the first drop and then at most once every 30 seconds: the next drop at least 30 seconds after the previous warning logs the number dropped since then and the total.
 
 ### Length-prefixed and binary messages
 

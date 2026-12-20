@@ -10,7 +10,7 @@ internal sealed class ConnectionSupervisor
   private readonly ClientOptions _options;
   private readonly ClientMonitor _monitor;
   private readonly Action<ConnectionStateChangedEventArgs> _onStateChanged;
-  private readonly Action<Frame> _onNotification;
+  private readonly Func<Frame, bool> _onNotification;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly CancellationTokenSource _stopping = new();
   private readonly TaskCompletionSource<Task> _start = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -24,7 +24,7 @@ internal sealed class ConnectionSupervisor
       ClientOptions options,
       ClientMonitor monitor,
       Action<ConnectionStateChangedEventArgs> onStateChanged,
-      Action<Frame> onNotification,
+      Func<Frame, bool> onNotification,
       Func<Func<Frame, CancellationToken, Task<Reply>>?> getRequestHandler)
   {
     _options = options;

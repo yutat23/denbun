@@ -2,6 +2,19 @@ using Microsoft.Extensions.Configuration;
 
 namespace Denbun;
 
+/// <summary>通知の処理待ちが上限に達したときの動作。</summary>
+public enum NotificationOverflowPolicy
+{
+  /// <summary>新たに届いた通知を破棄する。</summary>
+  DropIncoming,
+
+  /// <summary>待っている最も古い通知を破棄して、新しい通知を登録する。</summary>
+  DropOldest,
+
+  /// <summary>新たに届いた通知を破棄して接続を閉じる。再接続は通常の設定に従う。</summary>
+  Disconnect,
+}
+
 /// <summary>再接続までの待ち方。</summary>
 public enum ReconnectStrategy
 {
@@ -77,6 +90,12 @@ public sealed class ClientOptions
 
   /// <summary>送信を待てる操作の数。</summary>
   public int MaxQueuedOperations { get; set; } = 1000;
+
+  /// <summary>処理待ちの通知数の上限。処理中の 1 件を除く。既定は 1000。</summary>
+  public int MaxQueuedNotifications { get; set; } = 1000;
+
+  /// <summary>通知の処理待ちが上限に達したときの動作。どの方式でも失った通知は自動復元されない。</summary>
+  public NotificationOverflowPolicy NotificationOverflow { get; set; } = NotificationOverflowPolicy.DropIncoming;
 
   /// <summary>1 つの操作で受け取れる電文の数。<see cref="Request.Until"/> の条件が成立しない場合の歯止め。</summary>
   public int MaxResponseFrames { get; set; } = 1000;
@@ -234,6 +253,16 @@ public sealed class ClientOptions
     if (ReconnectStrategy == ReconnectStrategy.ExponentialBackoff && ReconnectMaxDelay < ReconnectInitialDelay)
     {
       throw new ArgumentException($"{nameof(ReconnectMaxDelay)} must be at least {nameof(ReconnectInitialDelay)}.");
+    }
+
+    if (MaxQueuedNotifications < 1)
+    {
+      throw new ArgumentOutOfRangeException(nameof(MaxQueuedNotifications), "The notification queue capacity must be positive.");
+    }
+
+    if (NotificationOverflow is not (NotificationOverflowPolicy.DropIncoming or NotificationOverflowPolicy.DropOldest or NotificationOverflowPolicy.Disconnect))
+    {
+      throw new ArgumentOutOfRangeException(nameof(NotificationOverflow));
     }
 
     if (MaxQueuedOperations < 1 || MaxResponseFrames < 1)

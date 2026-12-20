@@ -23,6 +23,13 @@ internal static class ConnectionSettings
       ["settingWhenOffline"] = o.FailIfNotConnected ? new("settingFailNow") : new("settingWaitConnection"),
       ["settingQueuedOnDisconnect"] = o.FailPendingOnDisconnect ? new("settingFailUnsent")
           : !o.AutoReconnect || o.MaxReconnectAttempts == 0 ? new("settingEndOnStop") : new("settingWaitRecovery"),
+      ["settingNotificationLimit"] = SettingValue.Number("settingItems", o.MaxQueuedNotifications),
+      ["settingNotificationOverflow"] = o.NotificationOverflow switch
+      {
+        NotificationOverflowPolicy.DropOldest => new("settingDropOldest"),
+        NotificationOverflowPolicy.Disconnect => new("settingDisconnect"),
+        _ => new("settingDropIncoming"),
+      },
       ["settingFirstPoll"] = o.PollOnConnect ? new("settingPollNow") : new("settingWaitInterval"),
     }),
     Reconnect(o),

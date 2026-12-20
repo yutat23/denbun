@@ -15,28 +15,44 @@ internal sealed class CallbackPump<T>
   private readonly CancellationTokenSource _stopping = new();
   private volatile bool _stopped;
   private long _dropped;
+  private bool _evicted;
 
   /// <summary>破棄の警告は、最初の 1 件と、その後は 30 秒に 1 回にまとめる。遅いログ出力が受信をさらに遅らせないため。</summary>
   internal static readonly TimeSpan DropWarningInterval = TimeSpan.FromSeconds(30);
 
   private readonly WarningThrottle _dropWarning = new(DropWarningInterval);
 
-  public CallbackPump(string description, int capacity, Func<T, CancellationToken, Task> callback, ILogger logger)
+  public CallbackPump(string description, int capacity, Func<T, CancellationToken, Task> callback, ILogger logger, bool dropOldest = false)
   {
     _description = description;
     _callback = callback;
     _logger = logger;
-    _channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity) { SingleReader = true });
+    var options = new BoundedChannelOptions(capacity) { SingleReader = true };
+    if (dropOldest)
+    {
+      options.FullMode = BoundedChannelFullMode.DropOldest;
+      _channel = Channel.CreateBounded<T>(options, _ => _evicted = true);
+    }
+    else
+    {
+      _channel = Channel.CreateBounded<T>(options);
+    }
     _ = Task.Run(RunAsync);
   }
 
-  public bool TryPost(T item) => _channel.Writer.TryWrite(item);
+  /// <summary>待ち件数が 1 件増えたときだけ true。通知の登録は NotificationMonitor が直列化する。</summary>
+  public bool TryPostWithoutLoss(T item)
+  {
+    // DropOldest の破棄コールバックは TryWrite が戻る前に呼ばれる。入れ替え時は待ち件数を増やさない。
+    _evicted = false;
+    return _channel.Writer.TryWrite(item) && !_evicted;
+  }
 
   public long Dropped => Interlocked.Read(ref _dropped);
 
   public void Post(T item)
   {
-    if (!TryPost(item))
+    if (!_channel.Writer.TryWrite(item))
     {
       RecordDrop();
     }

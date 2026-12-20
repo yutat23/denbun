@@ -12,7 +12,7 @@ namespace Denbun;
 /// </remarks>
 public sealed class DenbunClient : IAsyncDisposable, IDisposable
 {
-  private const int CallbackCapacity = 1000;
+  private const int StateChangeCapacity = 1000;
 
   private readonly ClientOptions _options;
   private readonly ILogger _logger;
@@ -42,9 +42,11 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     _logger = new SafeLogger(logger ?? NullLogger<DenbunClient>.Instance, _options.SuppressMessageContent);
     _trace = new TraceSource(this, _logger);
     _monitor = new ClientMonitor(_options, _logger, _trace);
-    _notifications = new CallbackPump<Frame>($"{Name}: Notification", CallbackCapacity, HandleNotificationAsync, _logger);
+    _notifications = new CallbackPump<Frame>(
+        $"{Name}: Notification", _options.MaxQueuedNotifications, HandleNotificationAsync, _logger,
+        dropOldest: _options.NotificationOverflow == NotificationOverflowPolicy.DropOldest);
     _stateChanges = new CallbackPump<ConnectionStateChangedEventArgs>(
-        $"{Name}: State change", CallbackCapacity, HandleStateChangeAsync, _logger);
+        $"{Name}: State change", StateChangeCapacity, HandleStateChangeAsync, _logger);
   }
 
   /// <summary>接続の状態が変わったときに、変わった順に呼ばれる。</summary>
@@ -322,7 +324,8 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// </summary>
   /// <remarks>
   /// 操作の途中に届く通知を応答と区別するには、<see cref="ClientOptions.Classify"/> も設定する。
-  /// 処理が遅れて 1000 件たまると、その後の通知は捨てる。捨てた数は <see cref="ConnectionSnapshot.DroppedNotifications"/> で分かる。
+  /// 待ち件数の上限は <see cref="ClientOptions.MaxQueuedNotifications"/>、満杯時の動作は <see cref="ClientOptions.NotificationOverflow"/> で指定する。
+  /// 破棄した件数は <see cref="ConnectionSnapshot.DroppedNotifications"/> で分かる。
   /// </remarks>
   public void OnNotification(Func<Frame, CancellationToken, Task> handler)
       => _notificationHandler = handler ?? throw new ArgumentNullException(nameof(handler));

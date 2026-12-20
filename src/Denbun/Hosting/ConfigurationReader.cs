@@ -41,6 +41,16 @@ internal static class ConfigurationReader
         case "FAILIFNOTCONNECTED": options.FailIfNotConnected = ReadBool(item); break;
         case "RECONNECTINITIALDELAY": options.ReconnectInitialDelay = ReadTime(item); break;
         case "RECONNECTMAXDELAY": options.ReconnectMaxDelay = ReadTime(item); break;
+        case "MAXQUEUEDNOTIFICATIONS": options.MaxQueuedNotifications = ReadInt(item); break;
+        case "NOTIFICATIONOVERFLOW":
+          options.NotificationOverflow = item.Value?.ToUpperInvariant() switch
+          {
+            "DROPINCOMING" => NotificationOverflowPolicy.DropIncoming,
+            "DROPOLDEST" => NotificationOverflowPolicy.DropOldest,
+            "DISCONNECT" => NotificationOverflowPolicy.Disconnect,
+            _ => throw Invalid(item, "DropIncoming, DropOldest or Disconnect"),
+          };
+          break;
         case "MAXQUEUEDOPERATIONS": options.MaxQueuedOperations = ReadInt(item); break;
         case "MAXRESPONSEFRAMES": options.MaxResponseFrames = ReadInt(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;
