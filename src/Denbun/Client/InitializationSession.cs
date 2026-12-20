@@ -526,7 +526,8 @@ internal static class Initialization
         return null;
       }
 
-      return session.ConnectionLost.IsCompleted
+      // この分岐で期限内に完了したのは切断通知だけ。期限後に自分で閉じた結果は切断理由に使わない。
+      return ended
           ? new Failure(await session.ConnectionLost.ConfigureAwait(false))
           : new Failure($"Initialization timed out after {Timeouts.Format(options.InitializationTimeout)} {stoppedAt}.");
     }
