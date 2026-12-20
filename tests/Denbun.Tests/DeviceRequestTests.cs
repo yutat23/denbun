@@ -18,6 +18,26 @@ public class DeviceRequestTests
   }
 
   [Fact]
+  public async Task 受信の記録中に差し替えた処理は_次の要求から使う()
+  {
+    using var device = new FakeDevice();
+    await using var client = Start(device);
+    client.OnRequest((_, _) => Task.FromResult(Reply.Text("OLD")));
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Received && e.IsRequest)
+      {
+        client.OnRequest((_, _) => Task.FromResult(Reply.Text("NEW")));
+      }
+    };
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("REQ1\rREQ2\r");
+    Assert.Equal("OLD", await link.ReadAsync());
+    Assert.Equal("NEW", await link.ReadAsync());
+  }
+
+  [Fact]
   public async Task 応答を待っている間に届いた要求にも返信し_互いに待ち合わない()
   {
     using var device = new FakeDevice();

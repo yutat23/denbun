@@ -32,7 +32,6 @@ public sealed partial class Session
     Id = id;
     _wire = wire;
     Decoder = options.Framing!.CreateDecoder();
-    _ready = options.RegisterAsync is null;
     _options = options;
     _logger = logger;
     _trace = trace;
@@ -214,8 +213,12 @@ public sealed partial class Session
     return true;
   }
 
-  /// <summary>接続を記録する。接続イベントの中で送信されても、記録の順序が逆にならないよう、イベントより前に呼ぶ。</summary>
-  internal void TraceConnected() => Trace(TraceKind.Connected);
+  /// <summary>接続の記録を終えた後で、一覧・端末検索・一斉送信の対象にする。</summary>
+  internal void PublishConnected()
+  {
+    Trace(TraceKind.Connected);
+    _ready = true;
+  }
 
   /// <summary>切断するまで受信する。電文は届いた順に、前の処理が終わってから次を処理する。</summary>
   internal async Task RunAsync(Func<Session, Frame, CancellationToken, Task<Reply>> handler)

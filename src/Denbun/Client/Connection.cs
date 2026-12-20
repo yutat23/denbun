@@ -765,6 +765,8 @@ internal sealed class Connection
       }
     }
 
+    // 受信の記録中に OnRequest が差し替わっても、この要求には受信時の処理を使う。
+    var handler = _session is null && kind == FrameKind.Request ? _getRequestHandler() : null;
     var trace = _session is not null && kind == FrameKind.Request ? new RequestTrace(frame.Sequence) : null;
     _monitor.Received(frame, isResponse ? exchange!.Operation : null, isResponse ? FrameKind.Response : kind);
     if (kind == FrameKind.Ignore)
@@ -787,8 +789,7 @@ internal sealed class Connection
 
     if (kind == FrameKind.Request)
     {
-      // 処理は受信した時点で決める。停止して別の処理を設定し直した後に、前の接続の要求が新しい処理へ渡るのを防ぐ
-      if (_getRequestHandler() is not { } handler)
+      if (handler is null)
       {
         _monitor.RequestNotHandled(frame);
       }

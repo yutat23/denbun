@@ -30,6 +30,40 @@ public class TerminalTests
     return server.FindSession(id)!;
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 接続のトレースが終わってから送信先に加え_接続イベントでは送信できる(bool register)
+  {
+    var options = Options();
+    if (!register)
+    {
+      options.RegisterAsync = null;
+    }
+    await using var server = new DenbunServer(options);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var visible = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var sent = new TaskCompletionSource<Task<BroadcastResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Connected)
+      {
+        visible.TrySetResult(server.Sessions.Count > 0 || server.FindSession("A") is not null);
+      }
+    };
+    server.SessionConnected += (_, _) => sent.TrySetResult(server.BroadcastAsync("UPDATE"));
+    await server.StartAsync();
+    using var link = await OpenAsync(server);
+    if (register)
+    {
+      await link.WriteAsync("HELLO A\r");
+      Assert.Equal("READY", await link.ReadAsync());
+    }
+    Assert.False(await visible.Task.WaitAsync(Wait.Limit));
+    Assert.Equal(1, (await sent.Task.Unwrap().WaitAsync(Wait.Limit)).Succeeded);
+    Assert.Equal("UPDATE", await link.ReadAsync());
+  }
+
   [Fact]
   public async Task 同じ端末が再接続しても_以前の番号に限った要求を送らない()
   {

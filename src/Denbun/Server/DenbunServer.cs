@@ -107,6 +107,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   /// <summary>接続している相手の一覧。一斉に送るときに使う。</summary>
   /// <remarks>
+  /// 接続のトレース通知を終え、SessionConnected を呼び出す前に一覧に加える。
   /// 相手が切断した後、既に届いている電文を処理しているセッションは含めない。
   /// 一覧から外れた後も、その処理の返信はそのセッションに送る。
   /// </remarks>
@@ -414,8 +415,8 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
         }
       }
 
+      session.PublishConnected();
       _logger.LogInformation("{Name}: Session {Id} connected from {RemoteEndPoint}", Name, session.Id, session.RemoteEndPoint);
-      session.TraceConnected();
       announced = true;
       Raise(SessionConnected, session);
       await session.RunAsync(handler).ConfigureAwait(false);

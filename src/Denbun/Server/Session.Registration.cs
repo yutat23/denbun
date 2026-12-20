@@ -29,8 +29,7 @@ public sealed partial class Session
         return false;
       }
 
-      _ready = await task.ConfigureAwait(false);
-      return IsReady;
+      return await task.ConfigureAwait(false) && IsReceiving;
     }
     catch (Exception ex)
     {
