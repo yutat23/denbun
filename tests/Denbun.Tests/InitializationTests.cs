@@ -735,6 +735,47 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 相手の切断を検知したら_初期化処理が戻らなくてもキャンセルを伝えて再接続する()
+  {
+    using var device = new FakeDevice();
+    var attempts = 0;
+    var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = Create(device, async (session, token) =>
+    {
+      if (Interlocked.Increment(ref attempts) != 1)
+      {
+        return;
+      }
+
+      try
+      {
+        await session.ReceiveAsync(token);
+      }
+      catch (DenbunException ex) when (ex.Reason == DenbunFailure.ConnectionLost)
+      {
+        using var registration = token.Register(() => canceled.TrySetResult(true));
+        await release.Task;
+      }
+    }, o => o.InitializationTimeout = Wait.Limit * 2);
+    client.Start();
+    try
+    {
+      using var first = await device.AcceptAsync();
+      first.ShutdownSend();
+      await canceled.Task.WaitAsync(Wait.Limit);
+      using var second = await device.AcceptAsync();
+      await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+      Assert.Contains("The connection was lost", client.GetSnapshot().LastError);
+      Assert.Equal(2, Volatile.Read(ref attempts));
+    }
+    finally
+    {
+      release.TrySetResult(true);
+    }
+  }
+
+  [Fact]
   public async Task 送受信の失敗を捕まえて戻っても_その接続は使わない()
   {
     using var device = new FakeDevice();

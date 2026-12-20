@@ -41,6 +41,9 @@ public sealed class InitializationSession
 
   // この接続を使わない理由。送受信が失敗した接続は、処理が例外を捕まえて戻っても使わない
   private string? _brokenReason;
+  private readonly TaskCompletionSource<string> _connectionLost = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+  internal Task<string> ConnectionLost => _connectionLost.Task;
 
   /// <param name="wire">接続。</param>
   /// <param name="framing">切り出し方。</param>
@@ -250,9 +253,15 @@ public sealed class InitializationSession
       // Break は常に false を返すので、ここには来ない
       throw;
     }
+    catch (DenbunException ex) when (ex.Reason == DenbunFailure.ConnectionLost)
+    {
+      SignalConnectionLost();
+      throw;
+    }
     catch (Exception ex) when (ex is IOException or ObjectDisposedException or SocketException)
     {
       cancellationToken.ThrowIfCancellationRequested();
+      SignalConnectionLost();
       throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.PossiblySent, "The connection was lost.", ex);
     }
     catch (FramingException ex)
@@ -275,6 +284,10 @@ public sealed class InitializationSession
     MarkBroken($"The callback returned after an I/O failure {DescribePosition(isFailure: true)}. The connection will be discarded.");
     return false;
   }
+
+  // 例外を捕捉した初期化処理が戻らなくても、再接続を始められるようにする。
+  private void SignalConnectionLost()
+      => _connectionLost.TrySetResult($"Failure {DescribePosition(isFailure: true)}: The connection was lost.");
 
   /// <summary>この接続を使わないと決め、閉じる。</summary>
   /// <param name="reason">理由。最初の 1 つだけを残す。</param>
@@ -491,8 +504,9 @@ internal static class Initialization
       }
     });
 
-    var isEnded = await task.CompletesWithinAsync(options.InitializationTimeout, stopping).ConfigureAwait(false);
-    if (!isEnded)
+    var completed = Task.WhenAny(task, session.ConnectionLost);
+    var ended = await completed.CompletesWithinAsync(options.InitializationTimeout, stopping).ConfigureAwait(false);
+    if (!ended || !task.IsCompleted)
     {
       // 利用側の処理が戻らなくても、接続を閉じて先へ進む。
       // キャンセルを受けた処理が止まっても待たないよう、接続を閉じた後に、別のスレッドで知らせる
@@ -507,8 +521,13 @@ internal static class Initialization
         await task.ContinueWith(static _ => { }, TaskScheduler.Default).ConfigureAwait(false);
         cancel.Dispose();
       }).Forget();
-      return stopping.IsCancellationRequested
-          ? null
+      if (stopping.IsCancellationRequested)
+      {
+        return null;
+      }
+
+      return session.ConnectionLost.IsCompleted
+          ? new Failure(await session.ConnectionLost.ConfigureAwait(false))
           : new Failure($"Initialization timed out after {Timeouts.Format(options.InitializationTimeout)} {stoppedAt}.");
     }
 
