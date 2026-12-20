@@ -7,6 +7,41 @@ namespace Denbun.Tests;
 
 public class HostingTests
 {
+  [Fact]
+  public async Task ホストの停止をキャンセルすると通信ループの終了待ちを解除する()
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+    builder.Services.AddDenbun(d => d.AddClient("device", Create.Options(device.Port, o =>
+      o.Classify = _ =>
+      {
+        entered.TrySetResult();
+        release.Wait(Wait.Limit);
+        return FrameKind.Notification;
+      })));
+    using var host = builder.Build();
+    await host.StartAsync();
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("event\r");
+    await entered.Task.WaitAsync(Wait.Limit);
+
+    using var cancellation = new CancellationTokenSource();
+    var stopping = host.StopAsync(cancellation.Token);
+    try
+    {
+      await link.WaitForCloseAsync();
+      cancellation.Cancel();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopping.WaitAsync(Wait.Limit));
+    }
+    finally
+    {
+      release.Set();
+      await host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("device").StopAsync().WaitAsync(Wait.Limit);
+    }
+  }
+
   private static IConfigurationSection Section(string json)
       => new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build().GetSection("Denbun");
 

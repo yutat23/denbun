@@ -102,7 +102,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 
 ### Reconnection and stopping
 
-- `Start()` begins connecting and returns immediately. With DI, `DenbunBuilder.StartWithHost` defaults to `true`. Set it to `false` in code to call `Start()` yourself. In both cases the host stops the clients on shutdown.
+- `Start()` begins connecting and returns immediately. With DI, `DenbunBuilder.StartWithHost` defaults to `true`. Set it to `false` in code to call `Start()` yourself. In both cases shutdown starts stopping all clients. If the host cancels its shutdown token, the clients continue stopping and the hosted service stops waiting for them.
 - The default delay after consecutive failures is 1, 2, 4, 8, 16, then 30 seconds. A stable connection can reconnect immediately after a disconnect. Pending operations shorten a backoff to the initial delay, except after initialization failures. See the [detailed rules in Japanese](design.md#失敗時の契約).
 - Both strategies try the initial connection immediately after `Start()`. With `Fixed`, every reconnect waits `ReconnectInitialDelay`, even after a stable connection or when operations are queued.
 - The example allows three retries after the first attempt, up to four attempts in total. Each attempt takes additional time. Initialization failure counts as an unsuccessful attempt. Successful initialization resets the retry count, so the next disconnect allows three retries again. `AutoReconnect = false` takes precedence over the limit.

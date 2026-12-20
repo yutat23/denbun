@@ -691,6 +691,7 @@ var options = new ServerOptions
 - **Set `ReceiveIdleTimeout` as well when you set `MaxConnections`.** If a terminal loses power, its old connection can remain, and the terminal cannot connect again until that connection is closed.
 - Only incoming data restarts the `ReceiveIdleTimeout` countdown, even a single byte of an unfinished message; sending to the terminal does not. It suits terminals that send something at regular intervals.
 - A session whose peer has disconnected is neither counted toward `MaxConnections` nor listed in `server.Sessions` while its remaining messages are being handled. So the old session's `SessionDisconnected` can come after the new session's `SessionConnected`; use `Session.Id` to tell them apart when you track each terminal.
+- When called from outside the server, `StopAsync` and `DisposeAsync` wait for receive handlers and the synchronous part of `SessionDisconnected` to return. Work that resumes later in an `async void` handler can outlive shutdown. Canceling the wait in `StopAsync` or stopping from registration, a receive handler or a connection or disconnection event skips this wait.
 - With `Classify`, the server closes the connection when the peer closes its sending side or more than 100 frames await handling.
 - Without `Classify`, if handling those remaining messages is still running when `DisconnectGracePeriod` has passed since the peer disconnected, the token given to the handler is canceled, but the handler is not stopped. Stopping the server waits for a handler that ignores the token.
 

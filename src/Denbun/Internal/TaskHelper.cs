@@ -60,6 +60,18 @@ internal static class TaskHelper
     return finished == task || task.IsCompleted;
   }
 
+  /// <summary>停止は続けたまま、キャンセル時には呼び出し側の待機だけを終了する。</summary>
+  public static async Task WaitForStopAsync(this Task task, CancellationToken cancellationToken)
+  {
+    if (!await task.CompletesWithinAsync(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false))
+    {
+      task.Forget();
+      cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    await task.ConfigureAwait(false);
+  }
+
 #if NETSTANDARD2_0
   public static async Task<T> WaitAsync<T>(this Task<T> task, CancellationToken cancellationToken)
   {

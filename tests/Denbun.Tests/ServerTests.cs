@@ -7,6 +7,40 @@ namespace Denbun.Tests;
 
 public class ServerTests
 {
+  [Fact]
+  public async Task 切断通知中の端末は一覧から外し_外部からの停止は通知の終了を待つ()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.SessionDisconnected += (_, _) =>
+    {
+      entered.TrySetResult();
+      release.Task.WaitAsync(Wait.Limit).GetAwaiter().GetResult();
+    };
+    await server.StartAsync();
+    using var terminal = new TcpClient();
+    await terminal.ConnectAsync(IPAddress.Loopback, server.Port);
+    terminal.Close();
+    await entered.Task.WaitAsync(Wait.Limit);
+    try
+    {
+      Assert.Empty(server.Sessions);
+      using var cancellation = new CancellationTokenSource();
+      var stop = server.StopAsync(cancellation.Token);
+      cancellation.Cancel();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop.WaitAsync(Wait.Limit));
+      Assert.False(server.StopAsync().IsCompleted);
+    }
+    finally
+    {
+      release.TrySetResult();
+    }
+
+    await server.StopAsync().WaitAsync(Wait.Limit);
+  }
+
   [Theory]
   [InlineData("register")]
   [InlineData("connected")]

@@ -258,8 +258,8 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     return Task.CompletedTask;
   }
 
-  /// <summary>待ち受けをやめ、全ての相手を切断し、受信処理が終わるまで待つ。</summary>
-  /// <remarks>受信処理の中から呼んだ場合は、待ち受けを止めて相手を切断するだけで、受信処理の終了は待たない。</remarks>
+  /// <summary>待ち受けをやめ、全ての相手を切断し、受信処理と切断イベントの同期処理が終わるまで待つ。</summary>
+  /// <remarks>登録・受信処理や接続・切断イベントの中から呼んだ場合は、待ち受けを止めて相手を切断し、処理の終了は待たない。</remarks>
   /// <param name="cancellationToken">受信処理の終了を待つのをやめる。待ち受けは必ず止め、全ての相手を切断する。</param>
   public async Task StopAsync(CancellationToken cancellationToken = default)
   {
@@ -285,7 +285,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     // 前回の停止で待つのをやめていた場合も、残っている処理の終了を待つ。
     // 受信処理の中から呼ばれた場合に待つと、自分自身や、同じく停止を呼んだ他の受信処理と待ち合って止まる
     var running = _current.Value is { Active: true } ? [] : sessions.Select(static s => s.Running);
-    await WaitAsync(Task.WhenAll([accepting, .. running]), cancellationToken).ConfigureAwait(false);
+    await Task.WhenAll([accepting, .. running]).WaitForStopAsync(cancellationToken).ConfigureAwait(false);
     if (listener is not null)
     {
       _logger.LogInformation("{Name}: Stopped", Name);
@@ -301,16 +301,6 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   /// <summary>停止と破棄を始める。受信処理の終了は待たない。待つ場合は <see cref="DisposeAsync"/> を使う。</summary>
   public void Dispose() => _ = DisposeAsync().AsTask();
-
-  private static async Task WaitAsync(Task task, CancellationToken cancellationToken)
-  {
-    if (!await task.CompletesWithinAsync(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false))
-    {
-      cancellationToken.ThrowIfCancellationRequested();
-    }
-
-    await task.ConfigureAwait(false);
-  }
 
   private async Task AcceptAsync(Socket listener, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
@@ -428,15 +418,16 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     finally
     {
       session.Disconnect();
-      lock (_gate)
-      {
-        _sessions.Remove(session.Id);
-      }
-
+      // 一覧・端末 ID・接続数からは既に外れている。外部からの停止は切断通知の終了まで待つ。
       if (announced)
       {
         _logger.LogInformation("{Name}: Session {Id} disconnected", Name, session.Id);
         Raise(SessionDisconnected, session);
+      }
+
+      lock (_gate)
+      {
+        _sessions.Remove(session.Id);
       }
     }
   }
