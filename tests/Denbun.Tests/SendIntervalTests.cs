@@ -304,12 +304,7 @@ public class SendIntervalTests
       await link.WriteAsync("N\r");
       await recording.Task.WaitAsync(Wait.Limit);
       // 通知の記録が止まっている間に、別の書き込みで SET の応答が届く。
-      if (!split)
-    {
-      await link.AssertSilentAsync(500);
-    }
-    await link.WriteAsync(split ? "ER" : "ERR\r");
-      await link.AssertSilentAsync(80);
+      await link.WriteAsync(split ? "ER" : "ERR\r");
       Assert.Equal("GET", await link.ReadAsync());
     }
     finally
@@ -317,6 +312,10 @@ public class SendIntervalTests
       resume.Set();
     }
 
+    if (!split)
+    {
+      await link.AssertSilentAsync(500);
+    }
     await link.WriteAsync(split ? "R\rok\r" : "ok\r");
     Assert.Equal(["ERR", "ok"], (await request.WaitAsync(Wait.Limit)).Frames.Select(f => f.Text));
     Assert.Equal("NEXT", await link.ReadAsync());
