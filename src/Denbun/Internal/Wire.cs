@@ -46,6 +46,9 @@ internal sealed class Wire : IDisposable
   /// <summary>受信済みで、まだ読み取っていないバイト数。</summary>
   public int Available => _socket.Available;
 
+  /// <summary>読み取りが待たずに終わり、かつ未読データがない場合は、相手の送信が終了している。</summary>
+  public bool HasEnded => _socket.Poll(0, SelectMode.SelectRead) && _socket.Available == 0;
+
   /// <summary>応答待ちでない間は、読み取りを確定せずに到着だけを待つ。</summary>
   public Task<int> PeekAsync(byte[] buffer)
       => _socket.ReceiveAsync(new ArraySegment<byte>(buffer, 0, 1), SocketFlags.Peek);

@@ -609,6 +609,13 @@ internal sealed class Connection
         UpdatePending(initial);
       }
 
+      // データなしで送信を終了した相手にも、最初の要求を書き込まない。
+      if (_wire.HasEnded)
+      {
+        Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
+        return;
+      }
+
       // ソケットが常に読み取り可能でも送信側に処理を渡す。
       await Task.Yield();
       // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。

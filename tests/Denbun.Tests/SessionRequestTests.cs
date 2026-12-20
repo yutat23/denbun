@@ -90,9 +90,10 @@ public class SessionRequestTests
   }
 
   [Theory]
+  [InlineData(null)]
   [InlineData(0)]
   [InlineData(4096)]
-  public async Task 接続通知中に届いた応答は最初の要求に割り当てず切断する(int prefix)
+  public async Task 接続通知中に応答か送信終了が届いたら最初の要求を送らず切断する(int? prefix)
   {
     using var release = new ManualResetEventSlim();
     await using var server = Server();
@@ -102,8 +103,15 @@ public class SessionRequestTests
     using var link = await ConnectAsync(server);
     try
     {
-      var notification = prefix == 0 ? "" : new string('!', prefix - 1) + "\r";
-      await link.WriteAsync(notification + "OK\r");
+      if (prefix is { } length)
+      {
+        var notification = length == 0 ? "" : new string('!', length - 1) + "\r";
+        await link.WriteAsync(notification + "OK\r");
+      }
+      else
+      {
+        link.ShutdownSend();
+      }
       await link.AssertSilentAsync();
       var request = Assert.Single(server.Sessions).RequestAsync("?SET");
       release.Set();
