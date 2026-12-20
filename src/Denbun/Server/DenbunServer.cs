@@ -407,6 +407,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
         }
       }
 
+      using var idle = session.MonitorIdle();
       session.PublishConnected();
       _logger.LogInformation("{Name}: Session {Id} connected from {RemoteEndPoint}", Name, session.Id, session.RemoteEndPoint);
       announced = true;

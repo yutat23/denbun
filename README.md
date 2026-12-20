@@ -408,7 +408,7 @@ var options = new ClientOptions
 };
 ```
 
-- The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it.
+- The countdown starts after the login step and restarts whenever anything is received, even a single byte of an unfinished message. Sending does not restart it. Monitoring continues during message classification and logging.
 - A request waiting for a reply fails with `PossiblySent`. Depending on the [connection policy](#choosing-a-queue-timeout-and-connection-policy), queued requests wait for the next connection or fail with `NotSent`.
 - The idle time counts from the last receive, not from sending, so it is independent of the response timeout. For example, with `ReceiveIdleTimeout` at 90 seconds and `ResponseTimeout` at 5 seconds, if you send a request 89 seconds after the last received byte and no more data arrives, denbun closes the connection about a second later. The request fails with `ConnectionLost` / `PossiblySent`.
 

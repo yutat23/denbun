@@ -96,6 +96,41 @@ public class ServerLimitTests
     Assert.Equal("ACK B", await second.ReadAsync());
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 受信トレース中も無受信の期限で切断する(bool classify)
+  {
+    using var release = new ManualResetEventSlim();
+    var recording = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var server = CreateServer(o =>
+    {
+      o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(500);
+      o.Classify = classify ? _ => FrameKind.Request : null;
+    });
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Received)
+      {
+        recording.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    try
+    {
+      await link.WriteAsync("Q\r");
+      await recording.Task.WaitAsync(Wait.Limit);
+      Assert.Empty(await link.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+      Assert.Empty(server.Sessions);
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
   [Fact]
   public async Task 何も受信しないまま期限が過ぎると切断し_理由をトレースに残す()
   {

@@ -139,6 +139,9 @@ internal sealed class Connection
   /// <summary>接続が終わると完了する。失敗にはならない。</summary>
   public Task Closed => _closed.Task;
 
+  internal ReceiveIdleMonitor? MonitorIdle()
+      => _wire.MonitorIdle(_options.ReceiveIdleTimeout, reason => Close(new CloseReason(DenbunFailure.ConnectionLost, reason)));
+
   /// <summary>接続が終わるまで操作を実行し、どう終わったかを返す。</summary>
   public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken)
   {
@@ -285,7 +288,7 @@ internal sealed class Connection
 
       lock (_gate)
       {
-        if (_reason is not null)
+        if (_reason is not null || _wire.Idle is { Expired: true })
         {
           throw new OperationCanceledException();
         }
@@ -377,7 +380,7 @@ internal sealed class Connection
   {
     lock (_gate)
     {
-      if (_reason is not null)
+      if (_reason is not null || _wire.Idle is { Expired: true })
       {
         return StartResult.ConnectionClosed;
       }
@@ -618,7 +621,7 @@ internal sealed class Connection
           peek = !_started || _beforeFirstSend > 0;
         }
 
-        var count = await ReadAsync(buffer, peek).ConfigureAwait(false);
+        var count = await (peek ? _wire.PeekAsync(buffer) : _wire.ReadAsync(buffer)).ConfigureAwait(false);
         if (count == 0)
         {
           Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
@@ -691,23 +694,6 @@ internal sealed class Connection
 
     // 応答がそろった後で例外になった場合。接続を閉じてから、操作を終わらせる
     ReleaseIfAnswered(exchange);
-  }
-
-  /// <summary>
-  /// 受信する。<see cref="ClientOptions.ReceiveIdleTimeout"/> を過ぎても何も届かなければ、接続を閉じて 0 を返す。
-  /// 先に別の理由で閉じていれば、その理由が残る。
-  /// </summary>
-  private async Task<int> ReadAsync(byte[] buffer, bool peek)
-  {
-    var read = peek ? _wire.PeekAsync(buffer) : _wire.ReadAsync(buffer);
-    if (_options.ReceiveIdleTimeout is { } idle && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false))
-    {
-      read.Forget();
-      Close(new CloseReason(DenbunFailure.ConnectionLost, $"Disconnected after {Timeouts.Format(idle)} without receiving data."));
-      return 0;
-    }
-
-    return await read.ConfigureAwait(false);
   }
 
   private void UpdatePending(int appended)

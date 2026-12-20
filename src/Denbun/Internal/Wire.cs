@@ -25,8 +25,23 @@ internal sealed class Wire : IDisposable
 
   public IPEndPoint RemoteEndPoint { get; }
 
+  public ReceiveIdleMonitor? Idle { get; private set; }
+
+  public ReceiveIdleMonitor? MonitorIdle(TimeSpan? timeout, Action<string> disconnect)
+      => Idle = timeout is { } duration ? new ReceiveIdleMonitor(this, duration, disconnect) : null;
+
   public async Task<int> ReadAsync(byte[] buffer)
-      => await _stream.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None).ConfigureAwait(false);
+      => Record(await _stream.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None).ConfigureAwait(false));
+
+  private int Record(int count)
+  {
+    if (count > 0)
+    {
+      Idle?.Received();
+    }
+
+    return count;
+  }
 
   /// <summary>受信済みで、まだ読み取っていないバイト数。</summary>
   public int Available => _socket.Available;
@@ -37,18 +52,19 @@ internal sealed class Wire : IDisposable
 
   /// <summary>到着を確認済みのデータを、指定したバイト数まで読み取る。読み手は接続ごとに 1 つ。</summary>
   public int ReadAvailable(byte[] buffer, int limit)
-      => _socket.Receive(buffer, 0, Math.Min(buffer.Length, limit), SocketFlags.None);
+      => Record(_socket.Receive(buffer, 0, Math.Min(buffer.Length, limit), SocketFlags.None));
 
   /// <summary>読み取れる状態なら読む。待たない。</summary>
   /// <returns>読み取れる状態でなければ null。相手が閉じていれば 0。</returns>
   public int? ReadIfReady(byte[] buffer)
-      => _socket.Poll(0, SelectMode.SelectRead) ? _socket.Receive(buffer, 0, buffer.Length, SocketFlags.None) : null;
+      => _socket.Poll(0, SelectMode.SelectRead) ? ReadAvailable(buffer, buffer.Length) : null;
 
   public async Task WriteAsync(byte[] data)
       => await _stream.WriteAsync(data, 0, data.Length, CancellationToken.None).ConfigureAwait(false);
 
   public void Dispose()
   {
+    Idle?.Dispose();
     try
     {
       // 送信済みのデータを相手に届けてから閉じる

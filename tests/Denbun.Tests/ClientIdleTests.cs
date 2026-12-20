@@ -7,6 +7,55 @@ public class ClientIdleTests
 {
   private static readonly TimeSpan Idle = TimeSpan.FromMilliseconds(300);
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 受信の記録中も無受信を監視し_未読分の増加だけを新しい受信と数える(bool incoming)
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var recording = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+    {
+      o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(600);
+      o.AutoReconnect = false;
+    }));
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Received)
+      {
+        recording.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    client.Start();
+    using var peer = await device.AcceptAsync();
+    try
+    {
+      await peer.WriteAsync("ALIVE\r");
+      await recording.Task.WaitAsync(Wait.Limit);
+      if (incoming)
+      {
+        for (var i = 0; i < 9; i++)
+        {
+          await peer.WriteAsync("x");
+          await Task.Delay(100);
+        }
+
+        Assert.True(client.IsConnected);
+      }
+
+      Assert.Empty(await peer.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+      Assert.False(client.IsConnected);
+      var failure = await Create.FailureAsync(client.SendAsync("SET", ConnectionPolicy.CurrentOnly, CancellationToken.None));
+      Assert.Equal(DeliveryState.NotSent, failure.Delivery);
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
   [Fact]
   public async Task 何も受信しなければ切断して理由を残し_つなぎ直す()
   {

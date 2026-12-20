@@ -153,7 +153,7 @@ public sealed partial class Session
     await AcquireWriterAsync(isReply, cancellationToken).ConfigureAwait(false);
     try
     {
-      if (!IsConnected)
+      if (!IsConnected || _wire.Idle is { Expired: true })
       {
         throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The peer has already disconnected.");
       }
@@ -171,6 +171,11 @@ public sealed partial class Session
         e.Data = data;
         e.IsRaw = isRaw;
       });
+
+      if (_wire.Idle is { Expired: true })
+      {
+        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The receive idle timeout elapsed before sending.");
+      }
 
       var write = _wire.WriteAsync(data);
       if (!await write.CompletesWithinAsync(_options.SendTimeout, CancellationToken.None).ConfigureAwait(false))
@@ -200,13 +205,14 @@ public sealed partial class Session
 
   /// <summary>切断する。</summary>
   /// <returns>この呼び出しで切断したか。既に切断していれば false。</returns>
-  private bool TryDisconnect()
+  private bool TryDisconnect(string? reason = null)
   {
     if (Interlocked.Exchange(ref _closed, 1) != 0)
     {
       return false;
     }
 
+    Volatile.Write(ref _disconnectReason, reason);
     _wire.Dispose();
     _closing.CancelSafely(_logger);
     _handlerClosing.CancelInBackground(_logger);
@@ -303,7 +309,7 @@ public sealed partial class Session
         }
 
         decoder.UpdatePending(appended, _options.SuppressMessageContent);
-        var count = await ReadAsync(buffer).ConfigureAwait(false);
+        var count = await _wire.ReadAsync(buffer).ConfigureAwait(false);
         if (count == 0)
         {
           break;
@@ -325,6 +331,7 @@ public sealed partial class Session
     }
     finally
     {
+      _wire.Idle?.Dispose();
       decoder.ClearPending();
       _incompleteData = decoder.GetIncompleteData();
       if (_incompleteData is not null)
@@ -339,30 +346,29 @@ public sealed partial class Session
     }
   }
 
-  /// <summary>受信する。<see cref="ServerOptions.ReceiveIdleTimeout"/> を過ぎても何も届かなければ切断する。</summary>
-  private async Task<int> ReadAsync(byte[] buffer)
-  {
-    var read = _wire.ReadAsync(buffer);
-    if (_options.ReceiveIdleTimeout is { } idle
-        && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false)
-        && TryDisconnect())
-    {
-      // 切断を確定したときだけ、理由を残す。停止などで先に切断していれば、無受信は理由ではない。
-      // 確定した後に読み終えたデータは、もう処理しない
-      var reason = $"Disconnected after {Timeouts.Format(idle)} without receiving data.";
-      Volatile.Write(ref _disconnectReason, reason);
-      read.Forget();
-      _logger.LogInformation("{Name}: Session {Id}: {Reason}", _options.Name, Id, reason);
-      return 0;
-    }
+  internal ReceiveIdleMonitor? MonitorIdle()
+      => _requests is not null ? _requests.Connection.MonitorIdle() : _wire.MonitorIdle(_options.ReceiveIdleTimeout, OnIdle);
 
-    return await read.ConfigureAwait(false);
+  private void OnIdle(string reason)
+  {
+    if (TryDisconnect(reason))
+    {
+      _logger.LogInformation("{Name}: Session {Id}: {Reason}", _options.Name, Id, reason);
+    }
   }
 
   private async Task AddAsync(Frame frame, RequestTrace trace)
   {
     var write = _received.Writer.WriteAsync((frame, trace), _closing.Token).AsTask();
-    if (!await write.CompletesWithinAsync(_options.BacklogTimeout, CancellationToken.None).ConfigureAwait(false))
+    if (write.Status == TaskStatus.RanToCompletion)
+    {
+      return;
+    }
+
+    _wire.Idle?.Pause();
+    var completed = await write.CompletesWithinAsync(_options.BacklogTimeout, CancellationToken.None).ConfigureAwait(false);
+    _wire.Idle?.Resume();
+    if (!completed)
     {
       // 受信を止めている間は相手の切断に気づけない。処理が切断を待っていると、いつまでも終わらない
       _logger.LogWarning("{Name}: Disconnecting session {Id}: processing stalled", _options.Name, Id);

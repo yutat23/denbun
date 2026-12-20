@@ -236,6 +236,7 @@ internal sealed class ConnectionSupervisor
     var change = _monitor.ChangeState(ConnectionState.Connected);
     connection.Number = _monitor.ConnectionCount;
     _connected.TrySetResult(connection);
+    using var idle = connection.MonitorIdle();
     _monitor.Connected(failures);
     if (change is not null)
     {
