@@ -8,15 +8,18 @@ internal sealed class FrameAssemblyMonitor : IDisposable
   private readonly object _gate = new();
   private readonly TimeSpan _timeout;
   private readonly Action<string> _disconnect;
-  private readonly Stopwatch _elapsed = new();
+  private readonly Stopwatch _clock = new();
+  private readonly Func<TimeSpan>? _readElapsed;
+  private TimeSpan Elapsed => _readElapsed?.Invoke() ?? _clock.Elapsed;
   private readonly Timer _timer;
   private bool _disposed;
   private bool _expired;
 
-  public FrameAssemblyMonitor(TimeSpan timeout, Action<string> disconnect)
+  public FrameAssemblyMonitor(TimeSpan timeout, Action<string> disconnect, Func<TimeSpan>? readElapsed = null)
   {
     _timeout = timeout;
     _disconnect = disconnect;
+    _readElapsed = readElapsed;
     _timer = new Timer(Check, null, Timeout.Infinite, Timeout.Infinite);
   }
 
@@ -27,7 +30,7 @@ internal sealed class FrameAssemblyMonitor : IDisposable
       lock (_gate)
       {
         // 受信終了後の返信猶予中は、新たに期限切れにしない。
-        return _expired || (!_disposed && _elapsed.Elapsed >= _timeout);
+        return _expired || (!_disposed && Elapsed >= _timeout);
       }
     }
   }
@@ -46,9 +49,9 @@ internal sealed class FrameAssemblyMonitor : IDisposable
       {
         Reset();
       }
-      else if (!_elapsed.IsRunning || buffered <= appended)
+      else if (!_clock.IsRunning || buffered <= appended)
       {
-        _elapsed.Restart();
+        _clock.Restart();
         _timer.Change(_timeout, Timeout.InfiniteTimeSpan);
       }
     }
@@ -64,7 +67,7 @@ internal sealed class FrameAssemblyMonitor : IDisposable
         return false;
       }
 
-      if (_elapsed.Elapsed < _timeout)
+      if (Elapsed < _timeout)
       {
         Reset();
         return true;
@@ -77,9 +80,9 @@ internal sealed class FrameAssemblyMonitor : IDisposable
 
   private void Reset()
   {
-    if (_elapsed.IsRunning)
+    if (_clock.IsRunning)
     {
-      _elapsed.Reset();
+      _clock.Reset();
       _timer.Change(Timeout.Infinite, Timeout.Infinite);
     }
   }
@@ -88,13 +91,13 @@ internal sealed class FrameAssemblyMonitor : IDisposable
   {
     lock (_gate)
     {
-      if (_disposed || _expired || !_elapsed.IsRunning)
+      if (_disposed || _expired || !_clock.IsRunning)
       {
         return;
       }
 
       // 前の電文のタイマーが、新しい電文の受信中に呼ばれることがある。
-      var remaining = _timeout - _elapsed.Elapsed;
+      var remaining = _timeout - Elapsed;
       if (remaining > TimeSpan.Zero)
       {
         _timer.Change(remaining.TotalMilliseconds < 1 ? TimeSpan.FromMilliseconds(1) : remaining, Timeout.InfiniteTimeSpan);

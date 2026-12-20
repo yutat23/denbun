@@ -97,18 +97,25 @@ public class FrameAssemblyTests
     Assert.Equal(1, client.GetSnapshot().ConnectionCount);
   }
 
-  [Fact]
-  public async Task 期限以降に完成した電文は処理せず一度だけ切断を通知する()
+  [Theory]
+  [InlineData(9999, true)]
+  [InlineData(10000, false)]
+  [InlineData(10001, false)]
+  public void タイマー発火前に電文が完成しても経過時間で期限を判定する(int elapsedMs, bool accepted)
   {
     var count = 0;
-    using var monitor = new FrameAssemblyMonitor(TimeSpan.FromMilliseconds(50), _ => Interlocked.Increment(ref count));
+    var elapsed = TimeSpan.Zero;
+    using var monitor = new FrameAssemblyMonitor(TimeSpan.FromSeconds(10), _ => count++, () => elapsed);
     monitor.Observe(1, 1);
-    await Task.Delay(100);
-    Assert.False(monitor.Finish());
-    await Wait.UntilAsync(() => Volatile.Read(ref count) == 1, "未完電文の切断");
-    Assert.True(monitor.Expired);
-    Assert.False(monitor.Finish());
-    Assert.Equal(1, Volatile.Read(ref count));
+    elapsed = TimeSpan.FromMilliseconds(elapsedMs);
+    Assert.Equal(accepted, monitor.Finish());
+    Assert.Equal(accepted ? 0 : 1, count);
+    if (!accepted)
+    {
+      Assert.True(monitor.Expired);
+      Assert.False(monitor.Finish());
+      Assert.Equal(1, count);
+    }
   }
 
   [Fact]
