@@ -12,7 +12,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DenbunWebUIExtensions
 {
   /// <summary>
-  /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、この呼び出しまでにキーなしのシングルトンで登録した <see cref="DenbunServer"/> が自動で加わる。
+  /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、キーなしのシングルトンで登録した <see cref="DenbunServer"/> が自動で加わる。
+  /// サーバーの有効期間が混在する場合は、監視するサーバーをこの呼び出しの前に登録する。
   /// それ以外は、<see cref="DenbunWebUI"/> を受け取って <c>Add</c> で加える。
   /// </summary>
   /// <param name="services">登録先。</param>
@@ -28,7 +29,7 @@ public static class DenbunWebUIExtensions
 
     // 誤りは、ホストの起動を待たずに登録した時点で例外にする
     options = options.ValidatedCopy();
-    var servers = options.Enabled ? ServerResolvers(services) : [];
+    var slots = options.Enabled ? RegisterServerSlots(services) : [];
     services.AddSingleton(provider =>
     {
       var ui = new DenbunWebUI(options, provider.GetService<ILoggerFactory>());
@@ -37,14 +38,17 @@ public static class DenbunWebUIExtensions
         return ui;
       }
 
-      foreach (var client in provider.GetService<IDenbunClientRegistry>()?.Clients ?? [])
+      // 後続のサービスが生成に失敗した場合に、購読だけが残らないよう、先に全件を解決する。
+      var clients = provider.GetService<IDenbunClientRegistry>()?.Clients ?? [];
+      var servers = ResolveServers(provider, services, slots).ToArray();
+      foreach (var client in clients)
       {
         ui.Add(client);
       }
 
-      foreach (var resolve in servers)
+      foreach (var server in servers)
       {
-        ui.Add(resolve(provider));
+        ui.Add(server);
       }
 
       return ui;
@@ -53,43 +57,83 @@ public static class DenbunWebUIExtensions
     return services;
   }
 
-  // GetServices<DenbunServer>() はスコープ付きの登録もルートで生成してしまう。
-  // 同じ型の複数のシングルトンを個別に解決できるよう、元の登録と監視で同じ生成先を参照する。
-  private static List<Func<IServiceProvider, DenbunServer>> ServerResolvers(IServiceCollection services)
+  // 有効期間が混在する場合、GetServices<DenbunServer>() はスコープ付きの登録もルートで生成する。
+  // 監視用にキーを付けるのは内部型だけにし、アプリ側のキー付きサーバーの一覧は変えない。
+  private static Dictionary<ServiceDescriptor, object> RegisterServerSlots(IServiceCollection services)
   {
-    var resolvers = new List<Func<IServiceProvider, DenbunServer>>();
+    var slots = new Dictionary<ServiceDescriptor, object>();
     for (var i = 0; i < services.Count; i++)
     {
       var registration = services[i];
-      if (registration.ServiceType != typeof(DenbunServer) || registration.IsKeyedService
-          || registration.Lifetime != ServiceLifetime.Singleton)
+      if (!IsServer(registration) || registration.Lifetime != ServiceLifetime.Singleton
+          || registration.ImplementationInstance is not null)
       {
-        continue;
-      }
-
-      if (registration.ImplementationInstance is DenbunServer instance)
-      {
-        // アプリ側で生成したインスタンスの破棄は引き続きアプリが行う。
-        resolvers.Add(_ => instance);
         continue;
       }
 
       var key = new object();
-      if (registration.ImplementationFactory is { } create)
-      {
-        services.AddKeyedSingleton(key, (provider, _) => (DenbunServer)create(provider));
-      }
-      else
-      {
-        services.AddKeyedSingleton<DenbunServer>(key);
-      }
-
-      DenbunServer Resolve(IServiceProvider provider) => provider.GetRequiredKeyedService<DenbunServer>(key);
-      services[i] = ServiceDescriptor.Singleton<DenbunServer>(Resolve);
-      resolvers.Add(Resolve);
+      services.AddKeyedSingleton(key, (provider, _) => new ServerSlot(
+          registration.ImplementationFactory is { } create
+              ? (DenbunServer)create(provider)
+              : ActivatorUtilities.CreateInstance<DenbunServer>(provider)));
+      services[i] = ServiceDescriptor.Singleton(provider => provider.GetRequiredKeyedService<ServerSlot>(key).Claim());
+      slots.Add(services[i], key);
     }
 
-    return resolvers;
+    return slots;
+  }
+
+  private static bool IsServer(ServiceDescriptor descriptor)
+      => descriptor.ServiceType == typeof(DenbunServer) && !descriptor.IsKeyedService;
+
+  private static IEnumerable<DenbunServer> ResolveServers(
+      IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots)
+  {
+    // シングルトンだけなら、監視画面の後に追加されたサーバーも従来どおり解決する。
+    var registrations = services.Where(IsServer).ToArray();
+    if (registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
+    {
+      return provider.GetServices<DenbunServer>();
+    }
+
+    var servers = new List<DenbunServer>();
+    foreach (var registration in registrations)
+    {
+      if (registration.ImplementationInstance is DenbunServer instance)
+      {
+        servers.Add(instance);
+      }
+      else if (slots.TryGetValue(registration, out var key))
+      {
+        servers.Add(provider.GetRequiredKeyedService<ServerSlot>(key).Server);
+      }
+    }
+
+    return servers;
+  }
+
+  // アプリが通常の登録を解決すると DI がサーバーを破棄する。監視だけが解決した場合はここで破棄する。
+  private sealed class ServerSlot(DenbunServer server) : IDisposable, IAsyncDisposable
+  {
+    private bool _claimed;
+
+    public DenbunServer Server { get; } = server;
+
+    public DenbunServer Claim()
+    {
+      _claimed = true;
+      return Server;
+    }
+
+    public void Dispose()
+    {
+      if (!_claimed)
+      {
+        Server.Dispose();
+      }
+    }
+
+    public ValueTask DisposeAsync() => _claimed ? ValueTask.CompletedTask : Server.DisposeAsync();
   }
 
   /// <summary>設定ファイルの内容で監視画面を登録する。不明な項目は例外にする。</summary>

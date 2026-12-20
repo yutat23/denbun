@@ -40,7 +40,9 @@ Alternatively, call `builder.Services.AddDenbunWebUI(builder.Configuration.GetSe
 
 If the port is in use or the configured IP address is unassigned, the hosted service logs the error and lets the application start.
 
-Register each `DenbunServer` as an unkeyed singleton before `AddDenbunWebUI` for automatic monitoring. The monitor skips scoped, transient and keyed registrations. For servers registered later, call `ui.Add(server)` with the instance to monitor. With `Enabled = false`, the monitor skips client and server resolution.
+Register each `DenbunServer` as an unkeyed singleton for automatic monitoring. The monitor skips scoped, transient and keyed registrations.
+
+If server registrations mix lifetimes, register the singletons to monitor before `AddDenbunWebUI`. For a type or factory registered later in that case, call `ui.Add(server)` with the instance to monitor. Registration order does not matter when all servers are singletons. With `Enabled = false`, the monitor skips client and server resolution.
 
 ### Use an existing ASP.NET Core application
 
