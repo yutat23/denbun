@@ -14,6 +14,7 @@
     <Project Path="src/Denbun/Denbun.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Denbun.Testing/Denbun.Testing.csproj" />
     <Project Path="tests/Denbun.WebUI.Tests/Denbun.WebUI.Tests.csproj" />
     <Project Path="tests/Denbun.Samples.Tests/Denbun.Samples.Tests.csproj" />
     <Project Path="tests/Denbun.Soak/Denbun.Soak.csproj" />

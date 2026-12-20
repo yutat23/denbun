@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="Denbun.Testing" />
+    <ProjectReference Include="../Denbun.Testing/Denbun.Testing.csproj" />
     <ProjectReference Include="../../src/Denbun/Denbun.csproj" SetTargetFramework="TargetFramework=netstandard2.0" />
     <Compile Include="../Denbun.Tests/**/*.cs" Exclude="../Denbun.Tests/bin/**;../Denbun.Tests/obj/**" />
   </ItemGroup>

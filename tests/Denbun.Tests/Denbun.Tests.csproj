@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="Denbun.Testing" />
+    <ProjectReference Include="../Denbun.Testing/Denbun.Testing.csproj" />
     <ProjectReference Include="../../src/Denbun/Denbun.csproj" />
   </ItemGroup>
 

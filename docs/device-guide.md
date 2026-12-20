@@ -426,7 +426,7 @@ The local server returns a zone 3 reading for the zone 2 query. A different requ
 
 ### Check the actual bytes
 
-[ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Tests/TestHelpers.cs), a loopback TCP listener. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.
+[ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Testing/FakeDevice.cs), a loopback TCP listener. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.
 
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
