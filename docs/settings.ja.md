@@ -205,6 +205,7 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 | `Port` | `null` | 省略時は ASP.NET Core の `MapDenbunWebUI` で公開。0 は空きポートを自動選択。 |
 | `Address` | `127.0.0.1` | 専用ポートの待ち受け先。既定はローカルだけ。 |
 | `RecordMessages` | `true` | `false` で電文内容（受信途中のプレビューを含む）、端末 ID、終端、機器の拒否メッセージ、エミュレータの状態要約を伏せる。接続番号や時刻、結果は残る。 |
+| `PollProcessingWarningAfter` | `00:00:10` | 定期照会の結果処理・エラー処理がこの時間以上続くと警告を表示。1 ミリ秒以上。`null` で警告なし。 |
 | `HistoryCapacity` | `1000` | 接続先ごとのメモリ上の記録件数。1 以上。1 往復に複数件使う。 |
 | `AllowSend` | `false` | 画面から機器への送信を許可する。 |
 | `AllowEmulatorControl` | `false` | `AddEmulator` で登録した機器の異常設定と個別切断を許可する。`AllowSend` とは独立。 |

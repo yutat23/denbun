@@ -289,6 +289,34 @@ public class AppScriptTests
   }
 
   [Fact]
+  public void 結果処理の遅延は未接続と区別し処理完了後は警告を解除する()
+  {
+    var engine = Load("POLL_STATES", "pollState", "delayedPoll", "needsAttention", "targetNote", "problemText", "formatSpan");
+    engine.Execute("""
+        let time = 10999;
+        const now = () => new Date(time);
+        const p = {name:'Routing', phase:'processingResult', phaseStartedAt:1000, activeConnection:1};
+        const t = {state:'connected', connections:2, polls:[p], pollWarningMs:10000};
+        """);
+    Assert.Contains("結果処理中", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.Contains("前の接続 #1", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    engine.Execute("time++;");
+    Assert.True(engine.Evaluate("needsAttention(t)").AsBoolean());
+    Assert.Contains("更新遅延", engine.Evaluate("targetNote(t)").AsString());
+    Assert.Contains("Routing", engine.Evaluate("problemText(t)").AsString());
+    Assert.Equal("更新遅延", engine.Evaluate("pollState(p,t).label").AsString());
+    engine.Execute("locale = 'en'; p.phase = 'processingError';");
+    Assert.Equal("Update delayed", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.False(engine.Evaluate("needsAttention({...t,pollWarningMs:null})").AsBoolean());
+    engine.Execute("p.phase = 'querying';");
+    Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    engine.Execute("delete p.phase; p.lastSuccessAt = 12000; p.lastSuccessConnection = 2;");
+    Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    Assert.Equal("OK", engine.Evaluate("pollState(p,t).label").AsString());
+  }
+
+  [Fact]
   public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
   {
     var engine = Load("POLL_STATES", "pollState", "pollFailure", "pollInterval");

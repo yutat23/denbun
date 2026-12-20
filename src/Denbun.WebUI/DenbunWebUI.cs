@@ -57,7 +57,7 @@ public sealed class DenbunWebUI : IAsyncDisposable
   public void Add(DenbunClient client)
   {
     ArgumentNullException.ThrowIfNull(client);
-    Add(count => new ClientTarget($"c{count}", client, History, Options.RecordMessages));
+    Add(count => new ClientTarget($"c{count}", client, History, Options));
   }
 
   /// <summary>サーバーを画面に加える。加える前の電文は記録されないため、開始する前に呼ぶとよい。</summary>

@@ -205,6 +205,7 @@ Choose the [display language](../src/Denbun.WebUI/README.en.md#display-language)
 | `Port` | `null` | Omit to use ASP.NET Core with `MapDenbunWebUI`. Zero selects a free dedicated port. |
 | `Address` | `127.0.0.1` | Listen address for a dedicated port. Local access only by default. |
 | `RecordMessages` | `true` | `false` hides message content (including partial message previews), terminal IDs, terminators, device rejection details and emulator state summaries. Session numbers, times and outcomes remain. |
+| `PollProcessingWarningAfter` | `00:00:10` | Warn when a poll result or error handler runs this long. Minimum 1 ms. Set to `null` to disable warnings. |
 | `HistoryCapacity` | `1000` | In-memory entries per target, at least 1. A round trip uses multiple entries. |
 | `AllowSend` | `false` | Allow sending to devices from the browser. |
 | `AllowEmulatorControl` | `false` | Allow fault injection and disconnection only for servers registered with `AddEmulator`. Independent of `AllowSend`. |

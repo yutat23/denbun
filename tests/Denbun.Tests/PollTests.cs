@@ -165,9 +165,15 @@ public class PollTests
 
     using var next = await device.AcceptAsync();
     await Wait.UntilAsync(() => client.GetSnapshot().ConnectionCount == 2, "再接続");
+    var active = Assert.Single(client.GetPolls());
+    Assert.Equal(PollPhase.ProcessingResult, active.Phase);
+    Assert.NotNull(active.PhaseStartedAt);
+    Assert.Equal(1, active.ActiveConnection);
     finish.SetResult();
     Assert.Equal("P", await next.ReadAsync());
     var previous = Assert.Single(client.GetPolls());
+    Assert.Equal(PollPhase.Querying, previous.Phase);
+    Assert.Equal(2, previous.ActiveConnection);
     Assert.Equal(1, error ? previous.LastFailureConnection : previous.LastSuccessConnection);
     await next.WriteAsync("new\r");
     await Wait.UntilAsync(() => client.GetPolls()[0].LastSuccessConnection == 2, "新しい接続の照会");

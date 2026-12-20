@@ -175,6 +175,37 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 結果処理中の開始時刻と警告の設定を配信し完了時に解除する()
+  {
+    await using var site = await Site.StartAsync(o => o.PollProcessingWarningAfter = TimeSpan.FromSeconds(3));
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var poll = site.Client.Poll(Request.Create("GET").Parse(r => r.Last.Text),
+        TimeSpan.FromMinutes(1), (_, token) => finish.Task.WaitAsync(token));
+    JsonElement current;
+    do
+    {
+      var target = (await stream.ReadAsync()).Data.GetProperty("targets")[0];
+      Assert.Equal(3000, target.GetProperty("pollWarningMs").GetInt32());
+      current = target.GetProperty("polls").EnumerateArray().SingleOrDefault();
+    }
+    while (current.ValueKind == JsonValueKind.Undefined || !current.TryGetProperty("phase", out var phase)
+        || phase.GetString() != "processingResult");
+    Assert.Equal(1, current.GetProperty("activeConnection").GetInt64());
+    Assert.True(current.GetProperty("phaseStartedAt").GetDateTimeOffset() <= DateTimeOffset.UtcNow);
+    Assert.False(current.TryGetProperty("failureCount", out _));
+    finish.SetResult();
+    do
+    {
+      current = (await stream.ReadAsync()).Data.GetProperty("targets")[0].GetProperty("polls")[0];
+    }
+    while (current.TryGetProperty("phase", out _));
+    Assert.False(current.TryGetProperty("phaseStartedAt", out _));
+    Assert.Equal(1, current.GetProperty("successCount").GetInt32());
+  }
+
+  [Fact]
   public async Task 定期照会の集計と設定変更が電文を記録しなくても届き_例外の内容は出ない()
   {
     await using var site = await Site.StartAsync(o => o.RecordMessages = false);

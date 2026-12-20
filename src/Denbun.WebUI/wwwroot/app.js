@@ -637,8 +637,23 @@ const POLL_STATES = {
   ok: { get label() { return msg('healthy'); }, tone: 'connected' },
 };
 
+function delayedPoll(p, target) {
+  return target.state === 'connected' && target.pollWarningMs != null
+    && (p.phase === 'processingResult' || p.phase === 'processingError')
+    && now() - new Date(p.phaseStartedAt) >= target.pollWarningMs;
+}
+
 function pollState(p, target) {
   const { state, since, connections } = target;
+  if (state === 'connected' && p.phase) {
+    const phase = p.phase === 'querying' ? 'pollRunning' : p.phase === 'processingResult' ? 'pollProcessing' : 'pollErrorProcessing';
+    const parts = [msg(phase), formatSpan(new Date(p.phaseStartedAt))];
+    if (p.activeConnection !== connections) parts.push(msg('pollOtherConnection', p.activeConnection));
+    if (p.isPaused) parts.push(msg('paused'));
+    return delayedPoll(p, target)
+      ? { label: msg('pollDelayed'), tone: 'failing', detail: parts.join(' · ') }
+      : { label: parts.join(' · ') };
+  }
   if (p.isPaused) return POLL_STATES.paused;
   if (state === 'stopped' || state === 'reconnectStopped') return POLL_STATES.stopped;
   if (state !== 'connected') return POLL_STATES.waiting;
@@ -665,9 +680,10 @@ function pollInterval(ms) {
 function renderPolls(target) {
   ui.polls.hidden = !target?.polls?.length;
   if (ui.polls.hidden) return;
-  const signature = JSON.stringify([formatDay(now()), target.id, target.state, target.since, target.connections, target.polls]);
-  setChildren(ui.pollRows, signature, () => target.polls.map((p) => {
-    const state = pollState(p, target);
+  const states = target.polls.map((p) => pollState(p, target));
+  const signature = JSON.stringify([formatDay(now()), target.id, target.state, target.since, target.connections, target.polls, states]);
+  setChildren(ui.pollRows, signature, () => target.polls.map((p, i) => {
+    const state = states[i];
     const tone = state.tone ?? '';
     const failure = p.lastFailureAt ? `${formatSince(new Date(p.lastFailureAt))} ${pollFailure(p)}` : '';
     const count = (label, n) => h('td', { 'data-label': label }, (n ?? 0).toLocaleString(locale));
@@ -676,6 +692,7 @@ function renderPolls(target) {
       h('td', { 'data-label': msg('interval') }, pollInterval(p.intervalMs)),
       h('td', { class: 'poll-state' },
         h('span', { class: tone }, h('i', { class: `lamp ${tone}` }), state.label),
+        state.detail ? h('small', null, state.detail) : null,
         state === POLL_STATES.failed ? h('small', { class: 'bad' }, failure) : null),
       h('td', { 'data-label': msg('lastSuccess') }, p.lastSuccessAt ? formatSince(new Date(p.lastSuccessAt)) : '—'),
       count(msg('success'), p.successCount),
@@ -689,12 +706,16 @@ function renderPolls(target) {
 function targetNote(target) {
   if (target.kind === 'server' && target.state === 'running') return target.sessions?.length ? msg('connectedCount', target.sessions.length) : msg('listeningEmpty');
   if (target.state === 'failing') return msg('downFor', formatSpan(new Date(target.since)));
+  if (target.polls?.some((p) => delayedPoll(p, target))) return msg('connected') + ' · ' + msg('pollDelayed');
   return STATES[target.state];
 }
 
-const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped';
+const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped' || !!t.polls?.some((p) => delayedPoll(p, t));
 
 function problemText(t) {
+  if (t.state === 'connected') {
+    return msg('pollDelayNotice', t.polls.filter((p) => delayedPoll(p, t)).map((p) => p.name).join(', '));
+  }
   if (t.state === 'reconnectStopped') {
     return msg('manualRestart', errorText(t) ?? '');
   }
@@ -709,7 +730,7 @@ function renderTargets() {
   const terminals = servers.reduce((n, t) => n + t.sessions.length, 0);
   ui.appTitle.textContent = title;
   ui.appSummary.textContent = !targets.length ? msg('noTargets')
-    : down.length ? msg('offlineCount', down.length)
+    : down.length ? msg(down.some((t) => t.state === 'connected') ? 'attentionCount' : 'offlineCount', down.length)
       : servers.length ? msg('terminalsSummary', terminals, clients.length ? msg('devicesSummary', connected, clients.length) : '')
         : connected === clients.length ? msg('allConnected') : msg('connectedFraction', connected, clients.length);
   document.title = down.length ? `✕${down.length} ${title}` : title;
@@ -793,7 +814,7 @@ function renderHead() {
   const failing = (target ? [target] : targets).filter(needsAttention);
   ui.problem.hidden = !failing.length;
   if (!ui.problem.hidden) {
-    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, t.problem, t.reason, t.responseTimeoutMs])), () => failing.map((t) =>
+    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, problemText(t)])), () => failing.map((t) =>
       h('span', { class: 'line' }, h('span', { class: 'arrow fail' }, '✕'),
         `${target ? '' : `${t.name}: `}${problemText(t)}`)));
   }

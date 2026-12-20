@@ -47,6 +47,19 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
     }
   }
 
+  protected void SetPhase(PollPhase? phase, long? connection)
+  {
+    lock (_gate)
+    {
+      _snapshot = _snapshot with
+      {
+        Phase = phase,
+        PhaseStartedAt = phase is null ? null : DateTimeOffset.UtcNow,
+        ActiveConnection = connection,
+      };
+    }
+  }
+
   protected void RecordSuccess(long connection)
   {
     lock (_gate)
@@ -208,6 +221,7 @@ internal sealed class Poller<T>(
     var handlingResult = false;
     try
     {
+      SetPhase(PollPhase.Querying, connection.Number);
       var operation = _client.CreateOperation(request, token, connection, interval);
       T result;
       try
@@ -223,6 +237,7 @@ internal sealed class Poller<T>(
       // 停止や登録の解除の後に、古い結果を渡さない
       token.ThrowIfCancellationRequested();
       handlingResult = true;
+      SetPhase(PollPhase.ProcessingResult, connection.Number);
       await onResult(result, userToken).ConfigureAwait(false);
       token.ThrowIfCancellationRequested();
       RecordSuccess(connection.Number);
@@ -245,12 +260,17 @@ internal sealed class Poller<T>(
 
       try
       {
+        SetPhase(PollPhase.ProcessingError, connection.Number);
         await onError(ex, userToken).ConfigureAwait(false);
       }
       catch (Exception handlerError) when (!token.IsCancellationRequested)
       {
         _logger.LogError(handlerError, "{Name}: The poll error handler threw an exception", _client.Name);
       }
+    }
+    finally
+    {
+      SetPhase(null, null);
     }
   }
 }

@@ -419,6 +419,7 @@ client.ChangePollInterval(poll.Id, TimeSpan.FromSeconds(10));
 client.ResumePoll(poll.Id);
 ```
 
+- `GetPolls()` の `Phase`（`Querying`、`ProcessingResult`、`ProcessingError`）、`PhaseStartedAt`、`ActiveConnection` で、実行中の処理と開始時刻、接続番号を確認できます。次回の照会を待つ間はすべて `null` です。監視画面は結果処理やエラー処理が既定で 10 秒以上続くと更新遅延を表示します。
 - 表示名は DI の `Poll` でも先頭に指定できます。省略すると `Poll #1` のように表示します。名前が同じでも、登録番号 `Id` はクライアント内で重複しません。登録を解除すると一覧から消え、その番号への操作は `false` を返します。
 - 一時停止は次回の照会から有効です。すでに送信準備（電文のエンコードなど）、順番待ち、実行のいずれかに入った 1 回は最後まで処理します。送信待ちが 0 件でも、一時停止後にその 1 回が送信される場合があります。接続中に再開すると、実行中の照会と結果処理が終わり次第、間隔を待たずに次の照会を行います。待機中に間隔を変えると、前回の処理完了から新しい間隔を数えます。
 - `SuccessCount` と `LastSuccessAt` は結果の処理まで成功すると更新します。失敗すると `FailureCount` と `ConsecutiveFailures` が増え、次に成功すると連続失敗だけが 0 に戻ります。再接続や一時停止で統計は消えません。

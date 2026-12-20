@@ -419,6 +419,7 @@ client.ChangePollInterval(poll.Id, TimeSpan.FromSeconds(10));
 client.ResumePoll(poll.Id);
 ```
 
+- `GetPolls()` reports the active `Phase` (`Querying`, `ProcessingResult` or `ProcessingError`), `PhaseStartedAt` and `ActiveConnection`. All three are `null` between polls. The monitoring page warns when a result or error handler runs for at least 10 seconds by default.
 - The DI overload also accepts a display name as the first argument. Unnamed polls appear as `Poll #1`, for example. Names may repeat. Each `Id` is unique within the client. Disposing the registration removes it from the list. Operations on that ID then return `false`.
 - Pausing takes effect on the next poll. A query already being prepared (including encoding), queued or executed runs to completion. Even with an empty queue, that one query may still be sent after the pause. When connected, resuming starts the next query as soon as any active query and its result handler finish, skipping the usual interval. Changing the interval while waiting counts the new interval from completion of the previous run.
 - `SuccessCount` and `LastSuccessAt` update after the result handler succeeds. A failure increments `FailureCount` and `ConsecutiveFailures`. The next success resets only the consecutive count. Statistics survive pauses and reconnects.

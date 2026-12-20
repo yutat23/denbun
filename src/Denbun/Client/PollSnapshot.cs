@@ -13,6 +13,17 @@ public enum PollFailure
   ResultHandler,
 }
 
+/// <summary>定期照会で進行中の処理。</summary>
+public enum PollPhase
+{
+  /// <summary>送信待ちを含む照会中。</summary>
+  Querying,
+  /// <summary>照会結果を処理中。</summary>
+  ProcessingResult,
+  /// <summary>失敗を通知する処理の実行中。</summary>
+  ProcessingError,
+}
+
 /// <summary>登録した定期照会 1 件の状態。回数は再接続や一時停止をまたいで登録中ずっと数える。</summary>
 public sealed record PollSnapshot
 {
@@ -34,6 +45,15 @@ public sealed record PollSnapshot
 
   /// <summary>次の照会を一時停止しているか。</summary>
   public bool IsPaused { get; internal init; }
+
+  /// <summary>実行中の処理。次の照会を待っているときは null。</summary>
+  public PollPhase? Phase { get; internal init; }
+
+  /// <summary>現在の処理を開始した時刻。</summary>
+  public DateTimeOffset? PhaseStartedAt { get; internal init; }
+
+  /// <summary>実行中の照会の接続番号。処理中に再接続しても変わらない。</summary>
+  public long? ActiveConnection { get; internal init; }
 
   /// <summary>結果の処理まで成功した回数。</summary>
   public long SuccessCount { get; internal init; }

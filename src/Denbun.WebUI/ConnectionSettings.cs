@@ -51,6 +51,7 @@ internal static class ConnectionSettings
   public static SettingGroup ForWebUI(WebUIOptions o) => new("settingWeb", new()
   {
     ["settingRecordMessages"] = o.RecordMessages ? new("settingEnabled") : new("settingDisabled"),
+    ["settingPollWarning"] = o.PollProcessingWarningAfter is { } delay ? Duration(delay) : new("settingDisabled"),
     ["settingCapacity"] = SettingValue.Number("settingItems", o.HistoryCapacity),
     ["settingAllowSend"] = Permission(o.AllowSend, o.SendToken),
     ["controls"] = Permission(o.AllowEmulatorControl, o.SendToken),

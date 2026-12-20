@@ -29,6 +29,9 @@ public sealed class WebUIOptions
   /// </summary>
   public bool RecordMessages { get; set; } = true;
 
+  /// <summary>定期照会の結果処理やエラー処理が長引いたときに警告を表示するまでの時間。null で警告なし。</summary>
+  public TimeSpan? PollProcessingWarningAfter { get; set; } = TimeSpan.FromSeconds(10);
+
   /// <summary>接続先ごとに残す記録の数。アプリのメモリに置き、終了すると消える。</summary>
   public int HistoryCapacity { get; set; } = 1000;
 
@@ -54,6 +57,11 @@ public sealed class WebUIOptions
     if (Port is < 0 or > 65535)
     {
       throw new ArgumentException($"{nameof(Port)} must be between 0 and 65535. Received: {Port}");
+    }
+
+    if (PollProcessingWarningAfter < TimeSpan.FromMilliseconds(1))
+    {
+      throw new ArgumentOutOfRangeException(nameof(PollProcessingWarningAfter), "Specify at least 1 ms or null.");
     }
 
     if (HistoryCapacity < 1)

@@ -42,6 +42,8 @@ internal sealed record TargetStatus
 
   public PendingStatus? Pending { get; init; }
 
+  public double? PollWarningMs { get; init; }
+
   public PollStatus[]? Polls { get; init; }
 
   public SessionStatus[]? Sessions { get; init; }
@@ -57,7 +59,8 @@ internal sealed record EmulatorView(EmulatorStatus Status, bool CanSendInvalidRe
 internal sealed record PollStatus(
     long Id, string Name, double IntervalMs, bool IsPaused, long SuccessCount, long FailureCount, long ConsecutiveFailures,
     DateTimeOffset? LastSuccessAt, DateTimeOffset? LastFailureAt, PollFailure? LastFailure, string? LastFailureReason,
-    long? LastSuccessConnection, long? LastFailureConnection);
+    long? LastSuccessConnection, long? LastFailureConnection,
+    PollPhase? Phase, DateTimeOffset? PhaseStartedAt, long? ActiveConnection);
 
 /// <summary>接続 1 回分の状態。件数は、この接続の監視を始めてから数える。</summary>
 internal sealed record SessionStatus(
@@ -161,15 +164,17 @@ internal abstract class Target(string id, History history, bool recordMessages, 
 internal sealed class ClientTarget : Target
 {
   private readonly DenbunClient _client;
+  private readonly double? _pollWarningMs;
   private readonly object _gate = new();
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
   private ProblemDetails? _problem;
 
   private sealed record ProblemDetails(string Message, string? Reason, double? ResponseTimeoutMs);
 
-  public ClientTarget(string id, DenbunClient client, History history, bool recordMessages)
-      : base(id, history, recordMessages, client.GetOptions().SuppressMessageContent)
+  public ClientTarget(string id, DenbunClient client, History history, WebUIOptions options)
+      : base(id, history, options.RecordMessages, client.GetOptions().SuppressMessageContent)
   {
+    _pollWarningMs = options.PollProcessingWarningAfter?.TotalMilliseconds;
     _client = client;
     client.Traced += OnTraced;
   }
@@ -226,10 +231,11 @@ internal sealed class ClientTarget : Target
       Queued = snapshot.QueuedOperations,
       Dropped = snapshot.DroppedNotifications,
       Connections = snapshot.ConnectionCount,
+      PollWarningMs = _pollWarningMs,
       Polls = [.. _client.GetPolls().Select(static p => new PollStatus(
           p.Id, p.Name, p.Interval.TotalMilliseconds, p.IsPaused, p.SuccessCount, p.FailureCount, p.ConsecutiveFailures,
           p.LastSuccessAt, p.LastFailureAt, p.LastFailure, p.LastFailureReason?.ToString(),
-          p.LastSuccessConnection, p.LastFailureConnection))],
+          p.LastSuccessConnection, p.LastFailureConnection, p.Phase, p.PhaseStartedAt, p.ActiveConnection))],
     };
   }
 
