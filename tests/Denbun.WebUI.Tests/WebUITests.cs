@@ -969,6 +969,29 @@ public class WebUITests
   }
 
   [Fact]
+  public void サーバーの型登録はコンテナー構築時の依存関係の検証を維持する()
+  {
+    var services = new ServiceCollection();
+    services.AddSingleton<DenbunServer>();
+    services.AddDenbunWebUI();
+    var error = Assert.Throws<AggregateException>(() => services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true }));
+    Assert.Contains(nameof(ServerOptions), error.Message);
+  }
+
+  [Fact]
+  public async Task プロバイダー構築後の登録削除でスコープ付きサーバーをルートから取得しない()
+  {
+    var services = new ServiceCollection();
+    services.AddSingleton(new ServerOptions { Framing = Framing.Delimited(Encoding.ASCII, "\r") });
+    services.AddSingleton<DenbunServer>();
+    services.AddScoped<DenbunServer>(_ => throw new InvalidOperationException());
+    services.AddDenbunWebUI();
+    await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    services.Remove(services.Single(d => d.Lifetime == ServiceLifetime.Scoped));
+    Assert.Single(provider.GetRequiredService<DenbunWebUI>().GetStatuses());
+  }
+
+  [Fact]
   public async Task 監視だけが解決したシングルトンもコンテナーの終了時に停止する()
   {
     var services = new ServiceCollection();
@@ -989,14 +1012,15 @@ public class WebUITests
   [Fact]
   public async Task 監視画面の登録後に差し替えたシングルトンも監視する()
   {
-    var services = new ServiceCollection();
+    var builder = Host.CreateApplicationBuilder();
+    var services = builder.Services;
     services.AddSingleton<DenbunServer>(_ => throw new InvalidOperationException("置換前の登録"));
     services.AddDenbunWebUI();
     services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
     services.AddSingleton(_ => CreateDevice([]));
-    await using var provider = services.BuildServiceProvider();
-    var ui = provider.GetRequiredService<DenbunWebUI>();
-    var server = provider.GetRequiredService<DenbunServer>();
+    using var host = builder.Build();
+    var ui = host.Services.GetRequiredService<DenbunWebUI>();
+    var server = host.Services.GetRequiredService<DenbunServer>();
     await server.StartAsync();
     Assert.Equal("running", Assert.Single(ui.GetStatuses()).State);
   }

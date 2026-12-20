@@ -13,7 +13,7 @@ public static class DenbunWebUIExtensions
 {
   /// <summary>
   /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、キーなしのシングルトンで登録した <see cref="DenbunServer"/> が自動で加わる。
-  /// サーバーの有効期間が混在する場合は、監視するサーバーをこの呼び出しの前に登録する。
+  /// サーバーの有効期間が混在する場合や、直接 BuildServiceProvider を呼ぶ場合は、監視するサーバーを先に登録する。
   /// それ以外は、<see cref="DenbunWebUI"/> を受け取って <c>Add</c> で加える。
   /// </summary>
   /// <param name="services">登録先。</param>
@@ -72,10 +72,16 @@ public static class DenbunWebUIExtensions
       }
 
       var key = new object();
-      services.AddKeyedSingleton(key, (provider, _) => new ServerSlot(
-          registration.ImplementationFactory is { } create
-              ? (DenbunServer)create(provider)
-              : ActivatorUtilities.CreateInstance<DenbunServer>(provider)));
+      if (registration.ImplementationFactory is { } create)
+      {
+        services.AddKeyedSingleton(key, (provider, _) => new ServerSlot((DenbunServer)create(provider)));
+      }
+      else
+      {
+        // 型登録では ServerOptions の依存をコンテナー構築時にも検査できるようにする。
+        services.AddKeyedSingleton<ServerSlot>(key);
+      }
+
       services[i] = ServiceDescriptor.Singleton(provider => provider.GetRequiredKeyedService<ServerSlot>(key).Claim());
       slots.Add(services[i], key);
     }
@@ -89,9 +95,10 @@ public static class DenbunWebUIExtensions
   private static IEnumerable<DenbunServer> ResolveServers(
       IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots)
   {
-    // シングルトンだけなら、監視画面の後に追加されたサーバーも従来どおり解決する。
+    // 個別に BuildServiceProvider した後も変更できるコレクションでは、登録一覧とプロバイダーが
+    // 一致するとは限らない。ホストが登録を確定し、シングルトンだけの場合に限り全件解決する。
     var registrations = services.Where(IsServer).ToArray();
-    if (registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
+    if (services.IsReadOnly && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
     {
       return provider.GetServices<DenbunServer>();
     }
@@ -113,11 +120,18 @@ public static class DenbunWebUIExtensions
   }
 
   // アプリが通常の登録を解決すると DI がサーバーを破棄する。監視だけが解決した場合はここで破棄する。
-  private sealed class ServerSlot(DenbunServer server) : IDisposable, IAsyncDisposable
+  private sealed class ServerSlot : IDisposable, IAsyncDisposable
   {
     private bool _claimed;
 
-    public DenbunServer Server { get; } = server;
+    public ServerSlot(ServerOptions options, ILogger<DenbunServer>? logger = null)
+        : this(new DenbunServer(options, logger))
+    {
+    }
+
+    internal ServerSlot(DenbunServer server) => Server = server;
+
+    public DenbunServer Server { get; }
 
     public DenbunServer Claim()
     {

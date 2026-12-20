@@ -882,7 +882,7 @@ dotnet add package Denbun.WebUI --version 0.2.0
 builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://localhost:8080/
 ```
 
-`AddDenbun` で登録したクライアントと、キーなしのシングルトンで登録した `DenbunServer` が自動で一覧に表示されます。サーバーの有効期間が混在する場合は、監視対象を `AddDenbunWebUI` より前に登録してください。要求と応答は 1 行にまとまり、所要時間、失敗の理由、機器に届いた可能性があるかが分かります。
+`AddDenbun` で登録したクライアントと、キーなしのシングルトンで登録した `DenbunServer` が自動で一覧に表示されます。サーバーの有効期間が混在する場合や、`BuildServiceProvider` を直接呼ぶ場合は、監視対象を `AddDenbunWebUI` より前に登録してください。要求と応答は 1 行にまとまり、所要時間、失敗の理由、機器に届いた可能性があるかが分かります。
 既定では、同じコンピューターからしか開けず、画面からの送信もできません。ASP.NET Core のアプリに組み込む方法と設定は、[Denbun.WebUI の README](./src/Denbun.WebUI/README.md) にあります。
 
 [監視画面のサンプル](./samples/Denbun.Sample.WebUI)で「映像切替器」を選ぶと、[定期照会の一覧](./docs/images/webui-polls.png)で映像切替状態と機器温度の最終成功時刻や連続失敗回数を確認できます。表示名は `RecordMessages = false` でも見えるため、機密情報を含めないでください。
