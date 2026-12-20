@@ -24,7 +24,7 @@ The query for zone 2 is `GLOW/2?\r\n` (hex `47 4C 4F 57 2F 32 3F 0D 0A`). The no
 
 ## 2. Configure framing and check the zone
 
-Copy [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) into a C# 12 or later project with [Denbun installed](../README.md#installation). The following excerpts belong inside that class.
+Copy [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) into a C# 12 or later project with [Denbun installed](../README.md#installation). Sections 2–4 show excerpts from that class. To try a change with the tests in section 6, edit `samples/Denbun.Guide/Templates/ZoneDimmer.cs` in this repository. Those tests do not load your separate project copy.
 
 <!-- Source: samples/Denbun.Guide/Templates/ZoneDimmer.cs -->
 ```csharp
@@ -60,17 +60,21 @@ Copy [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) into a C# 
     return client.RequestAsync(request, token);
   }
 
+  private static bool IsValidLevel(int level) => level is >= 0 and <= 100;
+
+  private static string FormatLevel(int level) => level.ToString("D3", CultureInfo.InvariantCulture);
+
   private static int ReadLevel(string text, string address)
   {
     var prefix = address + "=";
-    if (!text.StartsWith(prefix, StringComparison.Ordinal) || text.Length != prefix.Length + 3)
+    if (!text.StartsWith(prefix, StringComparison.Ordinal))
     {
-      throw new FormatException("Expected a three-digit level for the requested zone.");
+      throw new FormatException("Expected a reading for the requested zone.");
     }
 
     var digits = text.Substring(prefix.Length);
     if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
-        || level > 100 || digits != level.ToString("D3", CultureInfo.InvariantCulture))
+        || !IsValidLevel(level) || digits != FormatLevel(level))
     {
       throw new FormatException("Expected a level from 000 to 100.");
     }
@@ -88,12 +92,12 @@ Copy [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) into a C# 
   public Task SetLevelAsync(int zone, int level, CancellationToken token = default)
   {
     var address = Address(zone);
-    if (level is < 0 or > 100)
+    if (!IsValidLevel(level))
     {
       throw new ArgumentOutOfRangeException(nameof(level));
     }
 
-    var command = address + "=" + level.ToString("D3", CultureInfo.InvariantCulture);
+    var command = address + "=" + FormatLevel(level);
     var request = Request.Create(command).Parse(response => response.Last.Text switch
     {
       var text when text == address + "!SET" => response.Last,
@@ -118,7 +122,7 @@ Add `using Denbun;` and `using Guide.Templates;` to the calling file. Put this m
 
 <!-- Source: samples/Denbun.Guide/Examples.cs -->
 ```csharp
-  public static async Task<int> UseDimmerAsync(string host, int port)
+  public static async Task<int> SetAndReadBackLevelAsync(string host, int port)
   {
     await using var client = new DenbunClient(ZoneDimmer.CreateOptions(host, port));
     var dimmer = new ZoneDimmer(client);
@@ -144,7 +148,7 @@ The [tests](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) check the exact re
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
-    var operation = Examples.UseDimmerAsync("127.0.0.1", device.Port);
+    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
     await link.WriteAsync("GLOW/2!SET\r\n");

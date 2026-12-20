@@ -34,17 +34,21 @@ public sealed class ZoneDimmer(DenbunClient client)
     return client.RequestAsync(request, token);
   }
 
+  private static bool IsValidLevel(int level) => level is >= 0 and <= 100;
+
+  private static string FormatLevel(int level) => level.ToString("D3", CultureInfo.InvariantCulture);
+
   private static int ReadLevel(string text, string address)
   {
     var prefix = address + "=";
-    if (!text.StartsWith(prefix, StringComparison.Ordinal) || text.Length != prefix.Length + 3)
+    if (!text.StartsWith(prefix, StringComparison.Ordinal))
     {
-      throw new FormatException("Expected a three-digit level for the requested zone.");
+      throw new FormatException("Expected a reading for the requested zone.");
     }
 
     var digits = text.Substring(prefix.Length);
     if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
-        || level > 100 || digits != level.ToString("D3", CultureInfo.InvariantCulture))
+        || !IsValidLevel(level) || digits != FormatLevel(level))
     {
       throw new FormatException("Expected a level from 000 to 100.");
     }
@@ -55,12 +59,12 @@ public sealed class ZoneDimmer(DenbunClient client)
   public Task SetLevelAsync(int zone, int level, CancellationToken token = default)
   {
     var address = Address(zone);
-    if (level is < 0 or > 100)
+    if (!IsValidLevel(level))
     {
       throw new ArgumentOutOfRangeException(nameof(level));
     }
 
-    var command = address + "=" + level.ToString("D3", CultureInfo.InvariantCulture);
+    var command = address + "=" + FormatLevel(level);
     var request = Request.Create(command).Parse(response => response.Last.Text switch
     {
       var text when text == address + "!SET" => response.Last,

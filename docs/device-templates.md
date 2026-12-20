@@ -15,11 +15,13 @@ Add the chosen file to a C# 12 or later project with [Denbun installed](../READM
 
 For a device with both login and notifications, set `InitializeAsync` and `Classify` on the same `ClientOptions`. Register the handler before `Start()`. See [Mixer.cs](../samples/Denbun.Guide/Mixer.cs) and [Examples.CreateMixer](../samples/Denbun.Guide/Examples.cs) for the combined pattern.
 
+**Notifications at login** can be discarded by default when they arrive with the login reply. The mixer queries the volume after connecting to recover the current value. To preserve unread notifications, call `session.CompleteHandshake()` after verifying the final reply and only when no credentials can remain in the unread bytes. See [messages received during login](device-guide.md#messages-received-during-login).
+
 ## 1. Set the level using ASCII
 
 <!-- Source: samples/Denbun.Guide/Examples.cs -->
 ```csharp
-  public static async Task<int> UseDimmerAsync(string host, int port)
+  public static async Task<int> SetAndReadBackLevelAsync(string host, int port)
   {
     await using var client = new DenbunClient(ZoneDimmer.CreateOptions(host, port));
     var dimmer = new ZoneDimmer(client);
@@ -47,7 +49,7 @@ This example changes the brightness. Omit the `SetLevelAsync` line for a read-on
 
 Messages contain a one-byte type, a one-byte body length and the body. Send `31 00`. In the reply `B1 02 01 0D`, the body length is 2 and the value is `0x010D` (269), high byte first.
 
-`Framing.Custom` returns `null` until the length byte arrives, then returns the total including the header. `0D` is part of the value. When adapting the header, adjust `maxFrameBytes` (4 here) and the offsets inside `Parse` as well.
+The callback passed to `Framing.Custom` returns `null` until the length byte arrives, then returns the total including the header. `0D` is part of the value. When adapting the header, adjust `maxFrameBytes` (4 here) and the offsets inside `Parse` as well.
 
 ## 3. Check a fan after login
 
@@ -90,7 +92,7 @@ Keep `recordEvent` short and thread-safe. Calls may overlap. Use `Frame.Sequence
 
 ## Test with simulated devices
 
-From the repository root, run the [dimmer tests](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) and [the other three devices' tests](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs) to check the outgoing bytes and application results.
+These tests use `samples/Denbun.Guide` in this repository. Changes to a separate project copy have no effect. From the repository root, run the [dimmer tests](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) and [the other three devices' tests](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs) to check the outgoing bytes and application results.
 
 ```sh
 dotnet test tests/Denbun.Samples.Tests --filter "FullyQualifiedName~ZoneDimmerTests|FullyQualifiedName~DeviceTemplateTests"

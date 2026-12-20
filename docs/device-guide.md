@@ -69,7 +69,7 @@ A different model might echo the zone in its reply. The [dimmer](device-tutorial
 
 <!-- Source: samples/Denbun.Guide/Templates/ZoneDimmer.cs -->
 ```csharp
-    var command = address + "=" + level.ToString("D3", CultureInfo.InvariantCulture);
+    var command = address + "=" + FormatLevel(level);
     var request = Request.Create(command).Parse(response => response.Last.Text switch
     {
       var text when text == address + "!SET" => response.Last,
@@ -221,6 +221,12 @@ The prompt has no terminator. Read through the prompt first, then use the config
 The mixer records the successful login frame in `MixerState.BeginConnection`. It throws `DeviceException` for `LOGIN NG` and `FormatException` for other unexpected results. During initialization both errors close the connection. Calling an ordinary operation inside `InitializeAsync` would make it wait for its own initialization to finish. For a complete login with a CR-terminated prompt, see [FanPanel.cs](../samples/Denbun.Guide/Templates/FanPanel.cs).
 
 Keep credentials out of exceptions and names. In particular, the description passed to `DeviceException` can be logged. See [initialization and incoming messages](../README.md#logging-in-after-connecting).
+
+### Messages received during login
+
+If `LOGIN OK\r!VOL=32\r` arrives together, the default behavior can discard the unread notification without logging its contents. The mixer recovers the current volume through the first poll. A poll cannot recover a one-time event such as a button press.
+
+Read all authentication messages, including any password echo, inside `InitializeAsync`. If you know that the remaining bytes are safe to process and log, call `session.CompleteHandshake()` after the final login reply and return. On successful initialization, normal processing resumes at the first unread byte, even if only part of a frame arrived. If the device requires a final exchange before normal traffic, finish that exchange in the session first.
 
 ## 5. Maintain state
 
@@ -396,7 +402,7 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
-    var operation = Examples.UseDimmerAsync("127.0.0.1", device.Port);
+    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
     await link.WriteAsync("GLOW/2!SET\r\n");

@@ -8,23 +8,26 @@ namespace Guide.Templates;
 
 public sealed class DoorContact(DenbunClient client)
 {
+  private const string NotificationPrefix = "!";
+
+  private static bool IsNotification(Frame frame)
+      => frame.Text.StartsWith(NotificationPrefix, StringComparison.Ordinal);
+
   public static ClientOptions CreateOptions(string host, int port) => new()
   {
     Host = host,
     Port = port,
     Framing = Framing.Delimited(Encoding.ASCII, "\n"),
-    Classify = frame => frame.Text.StartsWith("!", StringComparison.Ordinal)
-        ? FrameKind.Notification
-        : FrameKind.Response,
+    Classify = frame => IsNotification(frame) ? FrameKind.Notification : FrameKind.Response,
   };
 
   public void OnChange(Action<bool, Frame> handler)
   {
     client.OnNotification((frame, token) =>
     {
-      if (frame.Text.StartsWith("!", StringComparison.Ordinal))
+      if (IsNotification(frame))
       {
-        handler(ParseState(frame.Text.Substring(1)), frame);
+        handler(ParseState(frame.Text.Substring(NotificationPrefix.Length)), frame);
       }
       return Task.CompletedTask;
     });

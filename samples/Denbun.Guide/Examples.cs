@@ -42,7 +42,7 @@ public static class Examples
     await Task.Delay(Timeout.Infinite, token);
   }
 
-  public static async Task<int> UseDimmerAsync(string host, int port)
+  public static async Task<int> SetAndReadBackLevelAsync(string host, int port)
   {
     await using var client = new DenbunClient(ZoneDimmer.CreateOptions(host, port));
     var dimmer = new ZoneDimmer(client);

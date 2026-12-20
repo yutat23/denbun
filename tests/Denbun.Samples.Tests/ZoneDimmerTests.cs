@@ -10,7 +10,7 @@ public sealed class ZoneDimmerTests
   public async Task 設定完了後に同じ系統の明るさを読み戻す()
   {
     using var device = new FakeDevice();
-    var operation = Examples.UseDimmerAsync("127.0.0.1", device.Port);
+    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
     await link.WriteAsync("GLOW/2!SET\r\n");
@@ -42,6 +42,7 @@ public sealed class ZoneDimmerTests
   [Theory]
   [InlineData("GLOW/3=065")]
   [InlineData("GLOW/2=65")]
+  [InlineData("GLOW/2=0065")]
   [InlineData("GLOW/2=101")]
   [InlineData("GLOW/2=6X5")]
   [InlineData("GLOW/2=65\0")]
@@ -67,7 +68,7 @@ public sealed class ZoneDimmerTests
   public async Task 設定応答の系統と種別を検証する(string reply)
   {
     using var device = new FakeDevice();
-    var operation = Examples.UseDimmerAsync("127.0.0.1", device.Port);
+    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
     await link.WriteAsync(reply + "\r\n");

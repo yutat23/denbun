@@ -15,11 +15,13 @@
 
 同じ機器がログインと通知の両方に対応する場合は、同じ `ClientOptions` に `InitializeAsync` と `Classify` を設定し、`Start()` の前に通知処理を登録します。両方を組み合わせた例は [Mixer.cs](../samples/Denbun.Guide/Mixer.cs) と [Examples.CreateMixer](../samples/Denbun.Guide/Examples.cs) です。
 
+**ログイン直後の通知**は、完了応答と同時に届くと既定では破棄されることがあります。ミキサーの例は接続後に音量を照会して補います。通知を引き継ぐ場合は、完了応答を確認し、未読部分に認証情報が残らないことが確実なときだけ `session.CompleteHandshake()` を呼びます。[初期化中に受信した電文の扱い](device-guide.ja.md#初期化中に受信した電文の扱い)
+
 ## 1. ASCII 電文で明るさを設定する
 
 <!-- 出典: samples/Denbun.Guide/Examples.cs -->
 ```csharp
-  public static async Task<int> UseDimmerAsync(string host, int port)
+  public static async Task<int> SetAndReadBackLevelAsync(string host, int port)
   {
     await using var client = new DenbunClient(ZoneDimmer.CreateOptions(host, port));
     var dimmer = new ZoneDimmer(client);
@@ -47,7 +49,7 @@
 
 電文は「種別 1 バイト、本文長 1 バイト、本文」の順です。`31 00` に対する応答 `B1 02 01 0D` は、本文長が 2、値が `0x010D`（269）です。値は上位バイトから並びます。
 
-`Framing.Custom` は長さのバイトが届くまで `null`、届いたらヘッダーを含む全長を返します。`0D` は値の一部です。ヘッダーを変更したら、`maxFrameBytes`（この例では 4）と `Parse` の読み取り位置も合わせてください。
+`Framing.Custom` に渡すコールバックは、長さのバイトが届くまで `null`、届いたらヘッダーを含む全長を返します。`0D` は値の一部です。ヘッダーを変更したら、`maxFrameBytes`（この例では 4）と `Parse` の読み取り位置も合わせてください。
 
 ## 3. ログイン後にファンの運転状態を照会する
 
@@ -90,7 +92,7 @@
 
 ## 模擬機器での試験
 
-リポジトリのルートで次のコマンドを実行します。[調光器の試験](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs)と[残りの 3 機種の試験](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs)で、要求のバイト列とアプリが受け取る結果を確認できます。
+試験対象はリポジトリ内の `samples/Denbun.Guide` です。別プロジェクトにコピーしたファイルの変更は反映されません。リポジトリのルートで次のコマンドを実行します。[調光器の試験](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs)と[残りの 3 機種の試験](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs)で、要求のバイト列とアプリが受け取る結果を確認できます。
 
 ```sh
 dotnet test tests/Denbun.Samples.Tests --filter "FullyQualifiedName~ZoneDimmerTests|FullyQualifiedName~DeviceTemplateTests"
