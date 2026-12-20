@@ -25,6 +25,17 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   public long ConnectionCount => Interlocked.Read(ref _connections);
 
+  public long LastReceivedSequence
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _lastReceivedSequence;
+      }
+    }
+  }
+
   public ILogger Logger => logger;
 
   public ConnectionState State
@@ -332,7 +343,6 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         StoppedByReconnectPolicy = _stoppedByReconnectPolicy,
         ConnectedAt = _connectedAt,
         LastReceivedAt = _lastReceivedAt,
-        LastReceivedSequence = _lastReceivedSequence,
         ConnectionCount = _connections,
         Pending = _state == ConnectionState.Connected && current?.Number == _connections ? current.Pending : null,
         MessagesSent = _sent,

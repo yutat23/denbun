@@ -99,7 +99,10 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
     void Cancel()
     {
       var delivery = TryWithdraw(operation) ? DeliveryState.NotSent : DeliveryState.PossiblySent;
-      Fail(new DenbunCanceledException(delivery, operation.CancellationToken));
+      Fail(new DenbunCanceledException(delivery, operation.CancellationToken)
+      {
+        LastReceivedSequence = delivery == DeliveryState.PossiblySent ? monitor.LastReceivedSequence : 0,
+      });
     }
 
     void Fail(Exception exception)

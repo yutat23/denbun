@@ -71,6 +71,12 @@ public sealed class DenbunException : Exception
 
   /// <summary>電文が相手に届いた可能性があるか。送り直してよいかの判断に使う。</summary>
   public DeliveryState Delivery { get; }
+
+  /// <summary>
+  /// 通常の操作で <see cref="DeliveryState.PossiblySent"/> を返すとき、失敗またはキャンセルの判定時点で
+  /// 最後に記録した受信電文の <see cref="Frame.Sequence"/>。未受信または対象外なら 0。
+  /// </summary>
+  public long LastReceivedSequence { get; internal init; }
 }
 
 /// <summary>
@@ -90,4 +96,10 @@ public sealed class DenbunCanceledException : OperationCanceledException
 
   /// <summary>電文が相手に届いた可能性があるか。</summary>
   public DeliveryState Delivery { get; }
+
+  /// <summary>
+  /// 通常の操作で <see cref="DeliveryState.PossiblySent"/> を返すとき、失敗またはキャンセルの判定時点で
+  /// 最後に記録した受信電文の <see cref="Frame.Sequence"/>。未受信または対象外なら 0。
+  /// </summary>
+  public long LastReceivedSequence { get; internal init; }
 }

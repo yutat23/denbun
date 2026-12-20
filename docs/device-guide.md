@@ -234,7 +234,7 @@ The mixer accepts both volume query results and notifications. These callbacks c
 
 For devices without login, compare `Frame.ConnectionNumber` with the connected client's `GetSnapshot().ConnectionCount`. Also check that the state is `Connected` because the count survives a disconnect. In [Switcher.cs](../samples/Denbun.Sample/Switcher.cs), `FirstInput` captures the response frame’s `Sequence` and `ConnectionNumber`. In [SwitchController.cs](../samples/Denbun.Sample.Terminals/SwitchController.cs), `IsCurrent` checks the connection number against the current snapshot and `ApplyReadingAsync` discards older readings.
 
-If a change from 20 to 40 is canceled after sending, the mixer may already be at 40. On `PossiblySent`, the example rethrows the exception and marks the current volume unknown. Query with `GetVolumeAsync` using a fresh token or wait for the next poll. A query response or a successful new setting received after the saved `LastReceivedSequence` confirms the value. Notifications alone and delayed processing of earlier replies cannot confirm it. An unsent request or an explicit refusal leaves the previous reading valid.
+If a change from 20 to 40 is canceled after sending, the mixer may already be at 40. On `PossiblySent`, the example rethrows the exception and marks the current volume unknown. Query with `GetVolumeAsync` using a fresh token or wait for the next poll. A query response or a successful new setting received after the exception’s `LastReceivedSequence` confirms the value. Notifications alone and delayed processing of earlier replies cannot confirm it. An unsent request or an explicit refusal leaves the previous reading valid.
 
 Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` if the client is connected, no setting remains unconfirmed, the reading arrived after the latest successful login and its age is at most `maxAge`. Otherwise it returns `false` and sets the `out` parameter to `0`. Zero is also a valid volume, so use the reading only when the method returns `true`. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
 
@@ -276,10 +276,13 @@ Suppose a query receives volume 30 at sequence 41 and a notification reports 45 
     lock (_gate)
     {
       // 設定完了前の通知や、処理が遅れた前の接続の照会結果では確定しない。
-      if (!fromNotification && _confirmAfter is { } boundary && reading.Sequence > boundary
-          && _connectedAfter is { } login && reading.Sequence > login)
+      if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
-        _confirmAfter = null;
+        _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);
+        if (_lastConfirmation > _confirmAfter)
+        {
+          _confirmAfter = null;
+        }
       }
 
       if (_volume is null || reading.Sequence > _volume.Sequence)

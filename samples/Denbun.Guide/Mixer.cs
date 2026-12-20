@@ -138,11 +138,15 @@ public sealed class Mixer(DenbunClient client, MixerState state)
     {
       state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
     }
-    catch (Exception ex) when (ex is DenbunCanceledException { Delivery: DeliveryState.PossiblySent }
-                                 or DenbunException { Delivery: DeliveryState.PossiblySent })
+    catch (DenbunCanceledException ex) when (ex.Delivery == DeliveryState.PossiblySent)
     {
-      // 機器が実行した可能性がある。自動再送せず、次の照会または設定成功まで現在値を不明とする。
-      state.RequireConfirmationAfter(client.GetSnapshot().LastReceivedSequence);
+      // キャンセル後も機器が実行する可能性がある。自動再送せず、状態を改めて確認する。
+      state.RequireConfirmationAfter(ex.LastReceivedSequence);
+      throw;
+    }
+    catch (DenbunException ex) when (ex.Delivery == DeliveryState.PossiblySent)
+    {
+      state.RequireConfirmationAfter(ex.LastReceivedSequence);
       throw;
     }
   }
@@ -152,7 +156,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   {
     if (frame is not null && frame.Text.StartsWith("!VOL=", StringComparison.Ordinal))
     {
-      state.Remember(ReadVolume(frame, "!VOL="), fromNotification: true);
+      state.Remember(ReadVolume(frame, "!VOL="));
     }
   }
 
@@ -181,13 +185,18 @@ public sealed class MixerState
   // 直近の LOGIN OK の Sequence。初回ログイン成功前は null。これより後に受信した音量だけを現在値の候補とする
   private long? _connectedAfter;
   private long? _confirmAfter;
+  private long _lastConfirmation;
 
   /// <summary>設定結果が不明になった時点までに届いた応答では、現在値を確定しない。</summary>
   public void RequireConfirmationAfter(long sequence)
   {
     lock (_gate)
     {
-      _confirmAfter = Math.Max(_confirmAfter ?? 0, sequence);
+      // 例外を捕捉するより先に、次の照会結果が反映される場合もある。
+      if (_lastConfirmation <= sequence)
+      {
+        _confirmAfter = Math.Max(_confirmAfter ?? 0, sequence);
+      }
     }
   }
 
@@ -229,7 +238,7 @@ public sealed class MixerState
   /// 同じロックの中で比べて覚える。
   /// </summary>
   /// <returns>渡された結果。覚えなかった場合も、そのまま返す。</returns>
-  public VolumeReading Remember(VolumeReading reading, bool fromNotification = false)
+  public VolumeReading Remember(VolumeReading reading)
   {
     if (reading is null)
     {
@@ -239,10 +248,13 @@ public sealed class MixerState
     lock (_gate)
     {
       // 設定完了前の通知や、処理が遅れた前の接続の照会結果では確定しない。
-      if (!fromNotification && _confirmAfter is { } boundary && reading.Sequence > boundary
-          && _connectedAfter is { } login && reading.Sequence > login)
+      if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
-        _confirmAfter = null;
+        _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);
+        if (_lastConfirmation > _confirmAfter)
+        {
+          _confirmAfter = null;
+        }
       }
 
       if (_volume is null || reading.Sequence > _volume.Sequence)
@@ -283,11 +295,14 @@ public sealed class VolumeReading
     }
 
     Value = value;
+    IsNotification = Mixer.Classify(frame) == FrameKind.Notification;
     Sequence = frame.Sequence;
     ReceivedAt = frame.ReceivedAt;
   }
 
   public int Value { get; }
+
+  internal bool IsNotification { get; }
 
   /// <summary>受信した順番。大きいほど後に受信した。</summary>
   public long Sequence { get; }

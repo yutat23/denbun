@@ -288,7 +288,6 @@ public sealed class MixerTests
     await link.ExpectAsync("VOL?\r");
     await link.WriteAsync("VOL=25\r");
     var earlier = await pending.WaitAsync(Wait.Limit);
-    Assert.Equal(earlier.Sequence, client.GetSnapshot().LastReceivedSequence);
 
     using var cancel = new CancellationTokenSource();
     var set = mixer.SetVolumeAsync(40, cancel.Token);
@@ -296,6 +295,7 @@ public sealed class MixerTests
     cancel.Cancel();
     var error = await Assert.ThrowsAsync<DenbunCanceledException>(() => set.WaitAsync(Wait.Limit));
     Assert.Equal(DeliveryState.PossiblySent, error.Delivery);
+    Assert.Equal(earlier.Sequence, error.LastReceivedSequence);
     Assert.Equal(20, mixer.LastVolume!.Value);
     Assert.False(mixer.TryGetVolume(age, out _));
 
@@ -444,6 +444,33 @@ public sealed class MixerTests
     state.Remember(new VolumeReading(5, frames[1]));
 
     Assert.False(state.TryGetCurrentVolume(TimeSpan.FromMinutes(1), out _));
+  }
+
+  [Fact]
+  public async Task キャンセルの例外処理が再照会より遅れても新しい確認結果を無効にしない()
+  {
+    using var device = new FakeDevice();
+    using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var state = new MixerState();
+    var login = client.RequestAsync("LOGIN");
+    await link.ReadAsync();
+    await link.WriteAsync("OK\r");
+    state.BeginConnection(await login.WaitAsync(Wait.Limit));
+
+    using var cancel = new CancellationTokenSource();
+    var set = client.RequestAsync("VOL=40", cancel.Token);
+    await link.ReadAsync();
+    cancel.Cancel();
+    await link.WriteAsync("OK\r");
+    var query = client.RequestAsync(Mixer.VolumeQuery);
+    await link.ReadAsync();
+    await link.WriteAsync("VOL=40\r");
+    state.Remember(await query.WaitAsync(Wait.Limit));
+    var error = await Assert.ThrowsAsync<DenbunCanceledException>(() => set.WaitAsync(Wait.Limit));
+    state.RequireConfirmationAfter(error.LastReceivedSequence);
+    Assert.True(state.TryGetCurrentVolume(TimeSpan.FromMinutes(1), out var current));
+    Assert.Equal(40, current);
   }
 
   [Fact]

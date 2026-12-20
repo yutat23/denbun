@@ -14,7 +14,11 @@ internal sealed class CloseReason(DenbunFailure failure, string message, Excepti
 
   public TimeSpan? ResponseTimeout { get; init; }
 
-  public DenbunException ToException() => new(Failure, DeliveryState.PossiblySent, Message, Exception) { ResponseTimeout = this.ResponseTimeout };
+  public DenbunException ToException(long lastReceivedSequence) => new(Failure, DeliveryState.PossiblySent, Message, Exception)
+  {
+    ResponseTimeout = this.ResponseTimeout,
+    LastReceivedSequence = lastReceivedSequence,
+  };
 }
 
 /// <summary>接続がどう終わったか。</summary>
@@ -530,7 +534,7 @@ internal sealed class Connection
 
   private void Fail(Operation operation, CloseReason reason, TimeSpan elapsed)
   {
-    var exception = reason.ToException();
+    var exception = reason.ToException(_monitor.LastReceivedSequence);
     _monitor.Failed(operation, exception, elapsed);
     operation.Fail(exception);
   }
