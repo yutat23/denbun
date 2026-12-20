@@ -39,6 +39,14 @@ public static class Examples
     return routing;
   }
 
+  public static async Task UseGreetingSwitcherAsync(string host, int port)
+  {
+    await using var client = new DenbunClient(GreetingSwitcher.CreateOptions(host, port));
+    var switcher = new GreetingSwitcher(client);
+    client.Start();
+    await switcher.SwitchAsync(output: 1, input: 7);
+  }
+
   /// <summary>
   /// クライアントを作り、ミキサーに必要な処理を登録する。クライアントは呼び出し側が開始し、使い終えたら破棄する。
   /// </summary>
