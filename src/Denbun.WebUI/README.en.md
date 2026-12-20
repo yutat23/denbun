@@ -71,7 +71,7 @@ Select a target and open **Active settings** to inspect the [configured defaults
 
 ![Active settings](../../docs/images/webui-settings-en.png)
 
-- **Stopped · restart required** indicates that reconnection was disabled or retries ran out. After resolving the problem, call `client.Start()` in your application.
+- **Stopped · restart required** indicates that reconnection was disabled or retries ran out. If you call `ui.Add(client)` after an automatic stop, the monitor shows the reason subject to the message visibility settings. History begins when you add the client. After resolving the problem, call `client.Start()` in your application.
 - Consecutive connection failures with the same cause share one row. Distinct causes or hidden device explanations that cannot be compared stay separate.
 - For a partial message, check the byte count, elapsed time and terminator. For example, sending `ROUTES` followed by CR to the [sample switcher](../../samples/Denbun.Sample.Emulator/README.en.md) leaves `ROUTES<CR>` pending because the device expects LF. Set your TCP client to LF and reconnect to clear the partial message.
 - Previews contain up to 64 bytes and disappear on completion or disconnect. Brief waits may fall between updates, which occur about every half second. See also `client.GetSnapshot().Pending` and `session.Pending`.

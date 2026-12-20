@@ -12,6 +12,8 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   private DateTimeOffset? _lastReceivedAt;
   private DateTimeOffset? _lastErrorAt;
   private string? _lastError;
+  private DenbunFailure? _lastErrorReason;
+  private TimeSpan? _lastErrorResponseTimeout;
   private string? _lastDeviceMessage;
   private long _connections;
   private long _sent;
@@ -48,7 +50,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
       // 切断を見た側が同じスナップショットで理由も確認できるよう、状態と一緒に記録する。
       if (reason is { Failure: not DenbunFailure.Stopped })
       {
-        RecordError(reason.Message);
+        RecordError(reason.Message, disconnect: reason);
       }
       _state = state;
       _stoppedByReconnectPolicy = stoppedByReconnectPolicy;
@@ -329,6 +331,8 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         QueuedOperations = queuedOperations,
         DroppedNotifications = droppedNotifications,
         LastError = _lastError,
+        LastErrorReason = _lastErrorReason,
+        LastErrorResponseTimeout = _lastErrorResponseTimeout,
         LastDeviceMessage = _lastDeviceMessage,
         LastErrorAt = _lastErrorAt,
       };
@@ -350,11 +354,13 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         Elapsed = elapsed,
       };
 
-  private void RecordError(string message, string? deviceMessage = null)
+  private void RecordError(string message, string? deviceMessage = null, CloseReason? disconnect = null)
   {
     lock (_gate)
     {
       _lastError = message;
+      _lastErrorReason = disconnect?.Failure;
+      _lastErrorResponseTimeout = disconnect?.ResponseTimeout;
       _lastDeviceMessage = deviceMessage;
       _lastErrorAt = DateTimeOffset.UtcNow;
     }

@@ -1160,6 +1160,64 @@ public class WebUITests
     return http.SendAsync(request);
   }
 
+  [Theory]
+  [InlineData(false, false)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task 自動停止後に監視を始めても表示設定に従って理由を示し履歴は追加しない(bool record, bool suppress)
+  {
+    await using var device = CreateDevice([]);
+    await device.StartAsync();
+    var options = CreateOptions(device.Port);
+    options.AutoReconnect = false;
+    options.SuppressMessageContent = suppress;
+    options.InitializeAsync = (_, _) => throw new DeviceException("SECRET");
+    await using var client = new DenbunClient(options);
+    client.Start();
+    await Assert.ThrowsAsync<DenbunException>(() => client.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+
+    await using var ui = new DenbunWebUI(new WebUIOptions { RecordMessages = record });
+    ui.Add(client);
+    var status = Assert.Single(ui.GetStatuses());
+    Assert.Equal("reconnectStopped", status.State);
+    Assert.Equal(client.GetSnapshot().LastErrorAt, status.Since);
+    Assert.NotNull(status.Problem);
+    Assert.Contains("Connection initialization failed", status.Problem);
+    Assert.Equal(record && !suppress, status.Problem.Contains("SECRET", StringComparison.Ordinal));
+    Assert.Empty(ui.History.GetAfter(0).Entries);
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 自動停止後の監視でも不正な分類値を伏せて応答期限を区別できる(bool invalid)
+  {
+    await using var device = CreateDevice([]);
+    await device.StartAsync();
+    var options = CreateOptions(device.Port);
+    options.AutoReconnect = false;
+    options.Classify = frame => (FrameKind)int.Parse(frame.Text[3..]);
+    await using var client = new DenbunClient(options);
+    client.Start();
+    await client.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    var failure = await Assert.ThrowsAsync<DenbunException>(() => client.RequestAsync(invalid ? "12345678" : "SILENT"));
+
+    await using var ui = new DenbunWebUI(new WebUIOptions { RecordMessages = false });
+    ui.Add(client);
+    var status = Assert.Single(ui.GetStatuses());
+    Assert.Equal("reconnectStopped", status.State);
+    Assert.Equal(failure.Reason.ToString(), status.Reason);
+    if (invalid)
+    {
+      Assert.Equal(Target.HiddenProtocolError, status.Problem);
+      Assert.Null(status.ResponseTimeoutMs);
+    }
+    else
+    {
+      Assert.Equal(options.ResponseTimeout.TotalMilliseconds, status.ResponseTimeoutMs);
+    }
+  }
+
   [Fact]
   public async Task 自動停止では機器の説明を伏せて理由を残し_再開後の手動停止では警告しない()
   {

@@ -820,7 +820,9 @@ foreach (var device in devices)
 
 ### Connection state
 
-`IsConnected`, `State`, `Host` and `Port` report the current state and the endpoint. `GetSnapshot()` gives counters and the last error (`LastError`, a string); `StateChanged` reports changes.
+`IsConnected`, `State`, `Host` and `Port` report the current state and the endpoint. `GetSnapshot()` gives counters and the last error (`LastError`, a string). `StateChanged` reports changes.
+
+If the last error was a disconnect after the connection was established, `LastErrorReason` gives the reason as a `DenbunFailure`. It is `null` for connection and initialization failures. If a response timeout caused the disconnect, `LastErrorResponseTimeout` gives the time limit for that operation.
 
 ```csharp
 foreach (DenbunClient item in registry.Clients) // IDenbunClientRegistry

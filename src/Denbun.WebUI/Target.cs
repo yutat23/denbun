@@ -137,19 +137,23 @@ internal abstract class Target(string id, History history, bool recordMessages, 
   /// <summary>接続直後の処理で機器が拒否した場合の説明は、内容を記録する設定のときだけ加える。</summary>
   protected string? ErrorOf(TraceEventArgs e)
   {
-    if (RecordMessages)
+    if (!RecordMessages && (e.Kind == TraceKind.Rejected || (e.Kind == TraceKind.Disconnected && e.Session is not null)))
     {
-      return e.DeviceMessage is null ? e.Error : $"{e.Error} Device message: {e.DeviceMessage}";
+      return null;
     }
 
+    return ErrorOf(e.Error, e.DeviceMessage, e.Reason);
+  }
+
+  protected string? ErrorOf(string? error, string? deviceMessage, DenbunFailure? reason)
+  {
     // 受信ヘッダーの値や利用側の説明を含み得る。履歴と現在の状態で同じ説明を使う。
-    return e.Kind switch
+    if (!RecordMessages)
     {
-      TraceKind.Rejected => null,
-      TraceKind.Disconnected when e.Session is not null => null,
-      _ when e.Reason == DenbunFailure.ProtocolViolation => HiddenProtocolError,
-      _ => e.Error,
-    };
+      return reason == DenbunFailure.ProtocolViolation ? HiddenProtocolError : error;
+    }
+
+    return deviceMessage is null ? error : $"{error} Device message: {deviceMessage}";
   }
 }
 
@@ -190,7 +194,15 @@ internal sealed class ClientTarget : Target
       ConnectionState.Stopped when snapshot.StoppedByReconnectPolicy => "reconnectStopped",
       _ => "stopped",
     };
-    if (state is not ("failing" or "reconnectStopped"))
+    // 自動停止後に監視を開始した場合も、履歴を作らず、現在の停止理由だけを表示する。
+    if (state == "reconnectStopped")
+    {
+      since = snapshot.LastErrorAt ?? since;
+      problem = ErrorOf(snapshot.LastError, snapshot.LastDeviceMessage, snapshot.LastErrorReason) is { } error
+          ? new(error, snapshot.LastErrorReason?.ToString(), snapshot.LastErrorResponseTimeout?.TotalMilliseconds)
+          : null;
+    }
+    else if (state != "failing")
     {
       problem = null;
     }

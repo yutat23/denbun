@@ -71,6 +71,12 @@ public sealed class ConnectionSnapshot
   /// <summary>最後に起きた接続の失敗または切断の理由。機器が拒否した場合も、利用側が書いた説明は含まない。</summary>
   public string? LastError { get; internal set; }
 
+  /// <summary><see cref="LastError"/> が接続成立後の切断なら、その理由。接続や初期化の失敗では null。</summary>
+  public DenbunFailure? LastErrorReason { get; internal set; }
+
+  /// <summary>応答の期限切れで切断した場合に、その操作に適用した制限時間。それ以外は null。</summary>
+  public TimeSpan? LastErrorResponseTimeout { get; internal set; }
+
   /// <summary>
   /// <see cref="LastError"/> の原因が接続直後の処理での機器の拒否なら、利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)が入る。
   /// それ以外は null。受信内容を含めて書いた場合は、そのまま入る。
