@@ -17,6 +17,7 @@ public class ConnectionSettingsTests
   public void 省略時は従来の設定になり_接続先ごとに設定を読み込める()
   {
     var defaults = Read("""{"Device":{"Host":"localhost"}}""");
+    Assert.Equal(TimeSpan.Zero, defaults.ReconnectJitter);
     Assert.Equal(1000, defaults.MaxQueuedNotifications);
     Assert.Equal(NotificationOverflowPolicy.DropIncoming, defaults.NotificationOverflow);
     Assert.True(defaults.AutoReconnect);
@@ -27,12 +28,14 @@ public class ConnectionSettingsTests
     var options = Read("""
         {"Device":{
           "Host":"localhost","Port":1234,"Framing":{"Send":"\r"},
+          "ReconnectJitter":"00:00:00.500",
           "MaxQueuedNotifications":12,"NotificationOverflow":"dropoldest",
           "AutoReconnect":false,"MaxReconnectAttempts":2,"ReconnectStrategy":"fixed",
           "ReconnectInitialDelay":"00:01:00","PollOnConnect":false,"FailIfNotConnected":true,
           "TcpKeepAlive":{"Time":"00:01:00","Interval":"00:00:10","RetryCount":4}
         }}
         """).ValidatedCopy();
+    Assert.Equal(TimeSpan.FromMilliseconds(500), options.ReconnectJitter);
     Assert.Equal(12, options.MaxQueuedNotifications);
     Assert.Equal(NotificationOverflowPolicy.DropOldest, options.NotificationOverflow);
     Assert.False(options.AutoReconnect);
@@ -42,6 +45,28 @@ public class ConnectionSettingsTests
     Assert.False(options.PollOnConnect);
     Assert.True(options.FailIfNotConnected);
     Assert.Equal(4, options.TcpKeepAlive!.RetryCount);
+  }
+
+  [Fact]
+  public void 再接続の分散時間はゼロで無効になり_設定した範囲内で変化する()
+  {
+    Assert.Equal(TimeSpan.Zero, ConnectionSupervisor.NextJitter(TimeSpan.Zero));
+    foreach (var ms in new[] { 1, 500, int.MaxValue })
+    {
+      var limit = TimeSpan.FromMilliseconds(ms);
+      var samples = Enumerable.Range(0, 128).Select(_ => ConnectionSupervisor.NextJitter(limit)).ToArray();
+      Assert.All(samples, delay => Assert.InRange(delay, TimeSpan.Zero, limit));
+      Assert.Contains(samples, delay => delay != samples[0]);
+    }
+  }
+
+  [Theory]
+  [InlineData(-1)]
+  [InlineData(0.5)]
+  [InlineData(2147483648)]
+  public void 再接続の分散時間の範囲を検査する(double ms)
+  {
+    Assert.Throws<ArgumentOutOfRangeException>(() => Create.Options(1, o => o.ReconnectJitter = TimeSpan.FromMilliseconds(ms)).ValidatedCopy());
   }
 
   [Theory]

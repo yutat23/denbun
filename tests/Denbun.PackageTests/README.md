@@ -18,7 +18,10 @@ dotnet run --project tests/Denbun.PackageTests -c Release --no-restore
 
 ```bash
 dotnet run --project tests/Denbun.PackageTests -c Release --no-build -- --recovery 32
+dotnet run --project tests/Denbun.PackageTests -c Release --no-build -- --recovery 32 500
 ```
+
+2 行目では `ReconnectJitter` に 500 ミリ秒を指定します。省略時は 0 です。切断から全台の接続失敗を確認するまでにも各機器が別々の時間を待つため、再開後の照会成功時刻の幅は指定値と一致するとは限りません。
 
 1. 機器ごとに別の TCP ポートで待ち受け、全台の初回照会成功を監視画面 2 つ分の配信で確認します。
 2. 全台の待ち受けを停止して接続を閉じ、各クライアントで再接続の失敗が発生し、両配信に未接続状態が届くまで待ちます。

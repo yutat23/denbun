@@ -7,6 +7,9 @@ namespace Denbun;
 /// </summary>
 internal sealed class ConnectionSupervisor
 {
+  // 同じ時刻に作られたクライアントでも再試行が重ならないよう、乱数列を共有する。
+  private static readonly Random JitterSource = new(Guid.NewGuid().GetHashCode());
+
   private readonly ClientOptions _options;
   private readonly ClientMonitor _monitor;
   private readonly Action<ConnectionStateChangedEventArgs> _onStateChanged;
@@ -258,10 +261,32 @@ internal sealed class ConnectionSupervisor
     return result;
   }
 
+  internal static TimeSpan NextJitter(TimeSpan limit)
+  {
+    if (limit == TimeSpan.Zero)
+    {
+      return TimeSpan.Zero;
+    }
+
+    lock (JitterSource)
+    {
+      // Task.Delay の分解能に合わせる。上限が int.MaxValue ミリ秒でも +1 があふれないようにする。
+      var milliseconds = (long)limit.TotalMilliseconds;
+      return TimeSpan.FromMilliseconds((long)(JitterSource.NextDouble() * (milliseconds + 1)));
+    }
+  }
+
   /// <param name="failures">続けて失敗した回数。</param>
   /// <param name="canShorten">操作が待っていれば、最初の待ち時間を超える分を打ち切るか。</param>
   private async Task DelayAsync(int failures, bool canShorten)
   {
+    // 基本待ち時間と別に待つ。安定後の切断でも分散し、操作が来てもこの部分は短縮しない。
+    var jitter = NextJitter(_options.ReconnectJitter);
+    if (jitter > TimeSpan.Zero)
+    {
+      await Task.Delay(jitter, Stopping).ConfigureAwait(false);
+    }
+
     if (_options.ReconnectStrategy == ReconnectStrategy.Fixed)
     {
       await Task.Delay(_options.ReconnectInitialDelay, Stopping).ConfigureAwait(false);

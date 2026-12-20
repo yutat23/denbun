@@ -57,6 +57,7 @@ public class WebUITests
     options.Framing = Framing.Delimited(Encoding.ASCII, "SENSITIVE");
     options.InitializeAsync = (session, token) => session.SendAsync("PRIVATE-LOGIN", token);
     options.ReconnectStrategy = ReconnectStrategy.Fixed;
+    options.ReconnectJitter = TimeSpan.FromMilliseconds(350);
     options.MaxQueuedNotifications = 42;
     options.NotificationOverflow = NotificationOverflowPolicy.DropOldest;
     options.MaxReconnectAttempts = 2;
@@ -76,6 +77,7 @@ public class WebUITests
     var values = Settings(data, "c1");
     Assert.Equal(new SettingValue("settingFixed"), values["settingStrategy"]);
     Assert.Equal(new SettingValue("settingCount", "2"), values["settingMaxRetries"]);
+    Assert.Equal(new SettingValue("milliseconds", "350"), values["settingJitter"]);
     Assert.Equal(new SettingValue("settingItems", "42"), values["settingNotificationLimit"]);
     Assert.Equal(new SettingValue("settingDropOldest"), values["settingNotificationOverflow"]);
     Assert.False(values.ContainsKey("settingMaxDelay"));

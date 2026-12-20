@@ -75,8 +75,14 @@ public sealed class ClientOptions
   /// <summary>再接続の最初の待ち時間。固定間隔の場合は毎回この時間を待つ。</summary>
   public TimeSpan ReconnectInitialDelay { get; set; } = TimeSpan.FromSeconds(1);
 
-  /// <summary>指数バックオフでの待ち時間の上限。固定間隔では使わない。</summary>
+  /// <summary>指数バックオフでの基本待ち時間の上限。固定間隔では使わない。追加の分散時間は含まない。</summary>
   public TimeSpan ReconnectMaxDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+  /// <summary>
+  /// 再試行ごとに基本待ち時間に加えるランダムな時間の上限。既定は 0 (無効)。初回接続には適用しない。
+  /// 固定間隔と安定した接続の切断後にも適用する。送信待ちの操作があっても追加分は短縮しない。
+  /// </summary>
+  public TimeSpan ReconnectJitter { get; set; }
 
   /// <summary>初回接続、再接続、接続中の登録時にすぐ定期照会するか。false なら最初も照会間隔だけ待つ。</summary>
   public bool PollOnConnect { get; set; } = true;
@@ -230,6 +236,11 @@ public sealed class ClientOptions
     Timeouts.Validate(InitializationTimeout, nameof(InitializationTimeout));
     Timeouts.Validate(ReconnectInitialDelay, nameof(ReconnectInitialDelay));
     Timeouts.Validate(ReconnectMaxDelay, nameof(ReconnectMaxDelay));
+    if (ReconnectJitter != TimeSpan.Zero)
+    {
+      Timeouts.Validate(ReconnectJitter, nameof(ReconnectJitter));
+    }
+
     if (FrameAssemblyTimeout is { } assembly)
     {
       Timeouts.Validate(assembly, nameof(FrameAssemblyTimeout));

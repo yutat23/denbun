@@ -81,6 +81,7 @@ internal static class ConnectionSettings
       values["settingStrategy"] = fixedDelay ? new("settingFixed") : new("settingExponential");
       values["settingMaxRetries"] = o.MaxReconnectAttempts is int max ? SettingValue.Number("settingCount", max) : new("settingUnlimited");
       values[fixedDelay ? "settingDelayBeforeRetry" : "settingInitialDelay"] = Duration(o.ReconnectInitialDelay);
+      values["settingJitter"] = o.ReconnectJitter == TimeSpan.Zero ? new("settingDisabled") : Duration(o.ReconnectJitter);
       if (!fixedDelay)
       {
         values["settingMaxDelay"] = Duration(o.ReconnectMaxDelay);

@@ -8,15 +8,16 @@ if (args is ["--soak", var count, var duration])
   return;
 }
 
-if (args is ["--recovery", var size])
+if (args.Length is 2 or 3 && args[0] == "--recovery")
 {
-  await FleetTest.RunAsync(int.Parse(size), duration: null);
+  var jitterMs = args.Length == 3 ? int.Parse(args[2]) : 0;
+  await FleetTest.RunAsync(int.Parse(args[1]), duration: null, jitter: TimeSpan.FromMilliseconds(jitterMs));
   return;
 }
 
 if (args.Length != 0)
 {
-  throw new ArgumentException("引数なし、--recovery 台数、または --soak 台数 日.時:分:秒 を指定してください。");
+  throw new ArgumentException("引数なし、--recovery 台数 [分散上限ミリ秒]、または --soak 台数 日.時:分:秒 を指定してください。");
 }
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));

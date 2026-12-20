@@ -40,6 +40,7 @@ internal static class ConfigurationReader
         case "POLLONCONNECT": options.PollOnConnect = ReadBool(item); break;
         case "FAILIFNOTCONNECTED": options.FailIfNotConnected = ReadBool(item); break;
         case "RECONNECTINITIALDELAY": options.ReconnectInitialDelay = ReadTime(item); break;
+        case "RECONNECTJITTER": options.ReconnectJitter = ReadTime(item); break;
         case "RECONNECTMAXDELAY": options.ReconnectMaxDelay = ReadTime(item); break;
         case "MAXQUEUEDNOTIFICATIONS": options.MaxQueuedNotifications = ReadInt(item); break;
         case "NOTIFICATIONOVERFLOW":

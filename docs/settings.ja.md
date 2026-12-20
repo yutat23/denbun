@@ -87,7 +87,8 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `MaxReconnectAttempts` | `null` | 初回を除く再試行回数。省略で無制限、0 で再試行なし。 |
 | `ReconnectStrategy` | `ExponentialBackoff` | 待ち時間を延ばす方式。一定にするには `Fixed`。 |
 | `ReconnectInitialDelay` | `00:00:01` | 最初の待ち時間。固定間隔では毎回この時間。 |
-| `ReconnectMaxDelay` | `00:00:30` | 指数バックオフの上限。初期間隔以上にする。固定間隔では使わない。 |
+| `ReconnectMaxDelay` | `00:00:30` | 指数バックオフの基本待ち時間の上限。初期間隔以上にする。固定間隔では使わない。 |
+| `ReconnectJitter` | `00:00:00` | 再接続時に加えるランダムな待ち時間の上限。0 で無効。有効時は 1 ミリ秒以上。 |
 | `FailIfNotConnected` | `false` | 未接続時（初期化中を含む）の新規送信・要求を直ちに拒否する。 |
 | `FailPendingOnDisconnect` | `false` | 切断時に送信待ちの通常操作を失敗として終了する。 |
 | `PollOnConnect` | `true` | 接続・再接続・接続中の登録直後に初回の Poll を実行する。 |
@@ -115,6 +116,8 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 `GetSnapshot().DroppedNotifications` は満杯で破棄した件数です。切断で未読のまま失った通知は含みません。どの方式でも欠落した警報の復元には、機器側の履歴取得や再配信が必要です。`StateChanged` の待ち行列やサーバーの受信処理には適用しません。
 
 ### 再接続と停止
+
+同時に切断された多数の機器への再接続を分散するには、例えば `ReconnectJitter = TimeSpan.FromMilliseconds(500)` を指定します。再試行ごとに 0～500 ミリ秒（1 ミリ秒単位）を基本待ち時間に加えます。`Fixed` でも、安定した接続の切断で基本待ち時間が 0 になっても適用します。初回接続には適用しません。追加分は `ReconnectMaxDelay` の上限とは別で、操作による短縮の対象外です。`QueueTimeout` は延長されません。以下は分散を無効にした場合の動作です。
 
 - `InitializeAsync` 内で送受信を終えた後、再試行しても回復しないと判断した場合だけ `session.StopReconnect()` を呼び、すぐに戻るか `DeviceException` で拒否を伝えます。その後に同じセッションで送受信や `CompleteHandshake()` はできません。初期化が終了するとクライアントは自動停止します。既定では `DeviceException` だけで再試行を止めることはありません。
 - `Start()` は初回接続を開始してすぐ戻ります。DI の `DenbunBuilder.StartWithHost` は既定で `true`。コードで `false` にすると、クライアントはアプリが `Start()` を呼ぶまで接続しません。どちらの場合もホストの停止時に全クライアントの停止を開始します。ホストの停止トークンがキャンセルされると、クライアントの停止処理は継続し、ホストは終了待ちを打ち切ります。

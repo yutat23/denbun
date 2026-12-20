@@ -10,7 +10,7 @@ internal static class FleetTest
   private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
   private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(15);
 
-  public static async Task RunAsync(int count, TimeSpan? duration)
+  public static async Task RunAsync(int count, TimeSpan? duration, TimeSpan jitter = default)
   {
     if (count is < 1 or > 256 || duration < MinInterval || duration > TimeSpan.FromDays(7))
     {
@@ -26,7 +26,7 @@ internal static class FleetTest
       for (var id = 1; id <= count; id++)
       {
         var name = $"device-{id}";
-        var device = new Device(name, recovery);
+        var device = new Device(name, recovery, jitter);
         devices.Add(name, device);
         await device.StartAsync(ui, stop.Token);
       }
@@ -160,7 +160,7 @@ internal static class FleetTest
     }
   }
 
-  private sealed class Device(string name, Stopwatch? recovery) : IAsyncDisposable
+  private sealed class Device(string name, Stopwatch? recovery, TimeSpan jitter) : IAsyncDisposable
   {
     private DenbunServer _server = CreateServer(0);
     private readonly long[] _seen = new long[2];
@@ -191,6 +191,7 @@ internal static class FleetTest
       _client = new DenbunClient(new ClientOptions
       {
         Name = name,
+        ReconnectJitter = jitter,
         Host = "127.0.0.1",
         Port = _server.Port,
         Framing = Framing.Delimited(Encoding.ASCII, "\r"),

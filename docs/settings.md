@@ -87,7 +87,8 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `MaxReconnectAttempts` | `null` | Retries after the first attempt. Omit for unlimited retries, use 0 for none. |
 | `ReconnectStrategy` | `ExponentialBackoff` | Increases the delay on repeated failures. Choose `Fixed` for a constant delay. |
 | `ReconnectInitialDelay` | `00:00:01` | Initial delay. Used for every retry in fixed mode. |
-| `ReconnectMaxDelay` | `00:00:30` | Backoff limit, at least the initial delay. Unused in fixed mode. |
+| `ReconnectMaxDelay` | `00:00:30` | Base backoff limit, at least the initial delay. Unused in fixed mode. |
+| `ReconnectJitter` | `00:00:00` | Maximum random delay added per retry. Zero disables it. Use at least 1 ms when enabled. |
 | `FailIfNotConnected` | `false` | Immediately fail new sends and requests while disconnected or initializing. |
 | `FailPendingOnDisconnect` | `false` | Fail ordinary operations already waiting to send when an established connection drops. |
 | `PollOnConnect` | `true` | Poll immediately on connection, reconnection or registration while connected. |
@@ -115,6 +116,8 @@ The receive loop never waits for queue space. The default `DropIncoming` preserv
 `GetSnapshot().DroppedNotifications` counts drops due to overflow. It excludes unread data lost on disconnect. Recovering missed alarms requires device history or replay with any policy. These options apply only to client notifications. They leave `StateChanged` and server processing unchanged.
 
 ### Reconnection and stopping
+
+To spread out retries during a shared outage, set `ReconnectJitter = TimeSpan.FromMilliseconds(500)`. Each retry adds 0–500 ms in whole milliseconds to the base delay, including fixed retries and immediate retries after stable connections. The first connection attempt always starts without jitter. The extra delay can take the total above `ReconnectMaxDelay`. Pending operations cannot shorten the jitter, and `QueueTimeout` still applies. The rules below describe the base delay with jitter disabled.
 
 - Inside `InitializeAsync`, finish all I/O first. If retrying cannot help, call `session.StopReconnect()` and immediately return or throw `DeviceException` to report a refusal. No further I/O or `CompleteHandshake()` is allowed on that session. The client stops when initialization ends. A `DeviceException` alone leaves the retry policy unchanged.
 - `Start()` begins connecting and returns immediately. With DI, `DenbunBuilder.StartWithHost` defaults to `true`. Set it to `false` in code to call `Start()` yourself. In both cases shutdown starts stopping all clients. If the host cancels its shutdown token, the clients continue stopping and the hosted service stops waiting for them.

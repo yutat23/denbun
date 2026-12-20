@@ -315,6 +315,7 @@ Clients reconnect automatically by default. Choose the behavior for each client.
 - Set `MaxReconnectAttempts = 3` for up to three retries after the initial attempt. Successful initialization resets the count. Call `Start()` to restart a stopped client.
 - The default `ExponentialBackoff` increases the delay after repeated failures up to `ReconnectMaxDelay` (30 seconds by default). Pending requests shorten the delay to `ReconnectInitialDelay` (one second by default), except after an initialization failure.
 - For a constant delay, set `ReconnectStrategy = ReconnectStrategy.Fixed` and choose the interval with `ReconnectInitialDelay`.
+- To spread retries after a shared outage, set `ReconnectJitter = TimeSpan.FromMilliseconds(500)`. Each retry adds a random 0–500 ms. Jitter defaults to zero and never delays the initial connection.
 
 The [settings reference](./docs/settings.md) lists all settings and defaults, including TCP KeepAlive timing, retry limits and behavior while offline.
 
@@ -579,7 +580,7 @@ var options = new ClientOptions
 - If a send or receive fails, the connection is closed at once. Catching the exception and returning normally still counts as a failure. If initialization I/O detects a disconnect, denbun signals cancellation and follows the reconnection policy without waiting for the callback to return. Cleanup and the next initialization can overlap.
 - By default, denbun drops frames containing unread bytes from initialization or bytes immediately available on the socket when the callback returns. It does not log their contents.
 - **If notifications or requests follow the login or registration reply immediately**, call `session.CompleteHandshake()` after validating the final reply and return. On success, normal classification and logging start at the first unread byte, including partial frames. Use this only if no credentials remain in the unread data. Further initialization I/O is disabled. Failed initialization never forwards unread data.
-- An exception or expiry of `InitializationTimeout` closes the connection. If the [reconnection settings](#reconnection-settings) allow retries, the default delay doubles up to the limit. `Fixed` keeps the delay constant. Pending requests never shorten this delay, to avoid submitting a wrong password in quick succession.
+- An exception or expiry of `InitializationTimeout` closes the connection. If the [reconnection settings](#reconnection-settings) allow retries, the default delay doubles up to the limit. `Fixed` keeps the base delay constant. Pending requests never shorten this delay, to avoid submitting a wrong password in quick succession.
 - With dependency injection, set it with `denbun.Client("name").OnInitialize((services, session, token) => ...)`. You can get services such as a password store from `services` on each connection. It cannot be combined with `InitializeAsync`.
 
 ### Server
