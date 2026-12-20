@@ -92,7 +92,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
           : Reply.Text("ERR");
 
   /// <summary>
-  /// 接続中で、今回のログイン後に受信した音量が有効期間内なら true を返し、volume に値を設定する。
+  /// 接続中で、設定結果に不明な点がなく、今回のログイン後に受信した音量が有効期間内なら true を返し、volume に値を設定する。
   /// 未接続の場合、該当する値がない場合、受信から <paramref name="maxAge"/> を過ぎた場合は volume に 0 を設定し、false を返す。
   /// 切断中や最終受信後に機器本体で音量が変更された可能性があるため、古い値は使用しない。
   /// </summary>
@@ -134,7 +134,17 @@ public sealed class Mixer(DenbunClient client, MixerState state)
           "NG" => throw new DeviceException("ミキサーが音量の設定を拒否しました。"),
           var text => throw new FormatException("音量の設定への応答ではありません: " + text),
         });
-    state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
+    try
+    {
+      state.Remember(await client.RequestAsync(request, cancellationToken).ConfigureAwait(false));
+    }
+    catch (Exception ex) when (ex is DenbunCanceledException { Delivery: DeliveryState.PossiblySent }
+                                 or DenbunException { Delivery: DeliveryState.PossiblySent })
+    {
+      // 機器が実行した可能性がある。自動再送せず、次の照会または設定成功まで現在値を不明とする。
+      state.RequireConfirmationAfter(client.GetSnapshot().LastReceivedSequence);
+      throw;
+    }
   }
 
   /// <summary>音量通知を処理する。ほかの通知は無視する。音量が不正な場合は例外をスローし、保存済みの値を維持する。</summary>
@@ -142,7 +152,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   {
     if (frame is not null && frame.Text.StartsWith("!VOL=", StringComparison.Ordinal))
     {
-      state.Remember(ReadVolume(frame, "!VOL="));
+      state.Remember(ReadVolume(frame, "!VOL="), fromNotification: true);
     }
   }
 
@@ -170,6 +180,16 @@ public sealed class MixerState
 
   // 直近の LOGIN OK の Sequence。初回ログイン成功前は null。これより後に受信した音量だけを現在値の候補とする
   private long? _connectedAfter;
+  private long? _confirmAfter;
+
+  /// <summary>設定結果が不明になった時点までに届いた応答では、現在値を確定しない。</summary>
+  public void RequireConfirmationAfter(long sequence)
+  {
+    lock (_gate)
+    {
+      _confirmAfter = Math.Max(_confirmAfter ?? 0, sequence);
+    }
+  }
 
   /// <summary>最後に確かめた音量。古いかもしれない。まだ確かめていなければ null。</summary>
   public VolumeReading? LastVolume
@@ -209,7 +229,7 @@ public sealed class MixerState
   /// 同じロックの中で比べて覚える。
   /// </summary>
   /// <returns>渡された結果。覚えなかった場合も、そのまま返す。</returns>
-  public VolumeReading Remember(VolumeReading reading)
+  public VolumeReading Remember(VolumeReading reading, bool fromNotification = false)
   {
     if (reading is null)
     {
@@ -218,6 +238,13 @@ public sealed class MixerState
 
     lock (_gate)
     {
+      // 設定完了前の通知や、処理が遅れた前の接続の照会結果では確定しない。
+      if (!fromNotification && _confirmAfter is { } boundary && reading.Sequence > boundary
+          && _connectedAfter is { } login && reading.Sequence > login)
+      {
+        _confirmAfter = null;
+      }
+
       if (_volume is null || reading.Sequence > _volume.Sequence)
       {
         _volume = reading;
@@ -232,7 +259,7 @@ public sealed class MixerState
   {
     lock (_gate)
     {
-      if (_volume is { } reading && _connectedAfter is { } connectedAfter && reading.Sequence > connectedAfter
+      if (_confirmAfter is null && _volume is { } reading && _connectedAfter is { } connectedAfter && reading.Sequence > connectedAfter
           && DateTimeOffset.Now - reading.ReceivedAt <= maxAge)
       {
         volume = reading.Value;

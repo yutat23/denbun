@@ -64,6 +64,9 @@ public sealed class ConnectionSnapshot
   /// <summary>最後に電文を受信した時刻。</summary>
   public DateTimeOffset? LastReceivedAt { get; internal set; }
 
+  /// <summary>通常の受信で最後に記録した電文の <see cref="Frame.Sequence"/>。初期化中の電文は含めず、未受信なら 0。</summary>
+  public long LastReceivedSequence { get; internal set; }
+
   /// <summary>接続に成功した回数。</summary>
   public long ConnectionCount { get; internal set; }
 

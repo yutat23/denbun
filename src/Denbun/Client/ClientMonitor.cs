@@ -10,6 +10,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   private bool _stoppedByReconnectPolicy;
   private DateTimeOffset? _connectedAt;
   private DateTimeOffset? _lastReceivedAt;
+  private long _lastReceivedSequence;
   private DateTimeOffset? _lastErrorAt;
   private string? _lastError;
   private DenbunFailure? _lastErrorReason;
@@ -292,6 +293,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     {
       _received++;
       _lastReceivedAt = frame.ReceivedAt;
+      _lastReceivedSequence = frame.Sequence;
     }
 
     var level = isIgnored ? LogLevel.Debug : MessageLevel;
@@ -330,6 +332,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         StoppedByReconnectPolicy = _stoppedByReconnectPolicy,
         ConnectedAt = _connectedAt,
         LastReceivedAt = _lastReceivedAt,
+        LastReceivedSequence = _lastReceivedSequence,
         ConnectionCount = _connections,
         Pending = _state == ConnectionState.Connected && current?.Number == _connections ? current.Pending : null,
         MessagesSent = _sent,

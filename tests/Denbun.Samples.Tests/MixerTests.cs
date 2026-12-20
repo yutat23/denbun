@@ -269,6 +269,61 @@ public sealed class MixerTests
     Assert.Equal(80, current);
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 送信後にキャンセルした設定は新しい照会か設定成功で確認する(bool query)
+  {
+    using var device = CreateMixerDevice();
+    var handled = new ConcurrentQueue<string>();
+    using var client = Started(device.Port, out var mixer, handled: handled);
+    using var link = await LoginAsync(device, "secret", client);
+    var age = TimeSpan.FromMinutes(1);
+    var initial = mixer.GetVolumeAsync();
+    await link.ExpectAsync("VOL?\r");
+    await link.WriteAsync("VOL=20\r");
+    Assert.Equal(20, await initial.WaitAsync(Wait.Limit));
+
+    var pending = client.RequestAsync(Mixer.VolumeQuery);
+    await link.ExpectAsync("VOL?\r");
+    await link.WriteAsync("VOL=25\r");
+    var earlier = await pending.WaitAsync(Wait.Limit);
+    Assert.Equal(earlier.Sequence, client.GetSnapshot().LastReceivedSequence);
+
+    using var cancel = new CancellationTokenSource();
+    var set = mixer.SetVolumeAsync(40, cancel.Token);
+    await link.ExpectAsync("VOL=40\r");
+    cancel.Cancel();
+    var error = await Assert.ThrowsAsync<DenbunCanceledException>(() => set.WaitAsync(Wait.Limit));
+    Assert.Equal(DeliveryState.PossiblySent, error.Delivery);
+    Assert.Equal(20, mixer.LastVolume!.Value);
+    Assert.False(mixer.TryGetVolume(age, out _));
+
+    mixer.Remember(earlier);
+    Assert.False(mixer.TryGetVolume(age, out _));
+    await link.WriteAsync("!VOL=26\rOK\r!VOL=40\r");
+    await Wait.UntilAsync(() => handled.Count == 2, "遅れた応答と通知");
+    Assert.True(client.IsConnected);
+    Assert.False(mixer.TryGetVolume(age, out _));
+    if (query)
+    {
+      var read = mixer.GetVolumeAsync();
+      await link.ExpectAsync("VOL?\r");
+      await link.WriteAsync("VOL=40\r");
+      Assert.Equal(40, await read.WaitAsync(Wait.Limit));
+    }
+    else
+    {
+      var next = mixer.SetVolumeAsync(50);
+      await link.ExpectAsync("VOL=50\r");
+      await link.WriteAsync("OK\r");
+      await next.WaitAsync(Wait.Limit);
+    }
+
+    Assert.True(mixer.TryGetVolume(age, out var current));
+    Assert.Equal(query ? 40 : 50, current);
+  }
+
   [Fact]
   public async Task 音量の設定を受け付けたら覚え_拒否されても不明な応答でも変えない()
   {
@@ -284,12 +339,18 @@ public sealed class MixerTests
       Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var current));
       Assert.Equal(40, current);
 
+      var canceled = mixer.SetVolumeAsync(55, new CancellationToken(canceled: true));
+      Assert.Equal(DeliveryState.NotSent, (await Assert.ThrowsAsync<DenbunCanceledException>(() => canceled)).Delivery);
+      Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out current));
+      Assert.Equal(40, current);
       var refused = mixer.SetVolumeAsync(50);
       await link.ExpectAsync("VOL=50\r");
       await link.WriteAsync("NG\r");
       await Assert.ThrowsAsync<DeviceException>(() => refused.WaitAsync(Wait.Limit));
       Assert.Equal(40, mixer.LastVolume!.Value);
 
+      Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out current));
+      Assert.Equal(40, current);
       // 拒否されても接続はそのまま使える
       var unknown = mixer.SetVolumeAsync(60);
       await link.ExpectAsync("VOL=60\r");
