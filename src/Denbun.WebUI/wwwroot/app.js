@@ -674,6 +674,9 @@ function pollState(p, target) {
     const parts = [msg(phase.label), formatSpan(new Date(p.phaseStartedAt))];
     if (p.activeConnection !== connections) parts.push(msg('pollOtherConnection', p.activeConnection));
     if (p.isPaused) parts.push(msg('paused'));
+    if (p.phase === 'querying' && p.consecutiveFailures && p.lastFailureConnection === connections) {
+      return { ...POLL_STATES.failed, detail: parts.join(' · '), showFailure: true };
+    }
     return delayedPoll(p, target)
       ? { label: msg('pollDelayed'), tone: 'failing', detail: parts.join(' · ') }
       : { label: parts.join(' · ') };
@@ -717,7 +720,7 @@ function renderPolls(target) {
       h('td', { class: 'poll-state' },
         h('span', { class: tone }, h('i', { class: `lamp ${tone}` }), state.label),
         state.detail ? h('small', null, state.detail) : null,
-        state === POLL_STATES.failed ? h('small', { class: 'bad' }, failure) : null),
+        state === POLL_STATES.failed || state.showFailure ? h('small', { class: 'bad' }, failure) : null),
       h('td', { 'data-label': msg('lastSuccess') }, p.lastSuccessAt ? formatSince(new Date(p.lastSuccessAt)) : '—'),
       count(msg('success'), p.successCount),
       h('td', { 'data-label': msg('failed'), title: failure || null }, (p.failureCount ?? 0).toLocaleString(locale)),

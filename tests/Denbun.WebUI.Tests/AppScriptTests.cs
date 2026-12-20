@@ -337,6 +337,10 @@ public class AppScriptTests
     Assert.False(engine.Evaluate("needsAttention({...t,pollWarningMs:null})").AsBoolean());
     engine.Execute("p.phase = 'querying';");
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    engine.Execute("const retry = {...p, consecutiveFailures:1, lastFailureConnection:2, activeConnection:2};");
+    Assert.True(engine.Evaluate("pollState(retry,t).showFailure").AsBoolean());
+    Assert.Contains("Query", engine.Evaluate("pollState(retry,t).detail").AsString());
+    Assert.True(engine.Evaluate("!pollState({...retry,lastFailureConnection:1},t).showFailure").AsBoolean());
     engine.Execute("delete p.phase; p.lastSuccessAt = 12000; p.lastSuccessConnection = 2;");
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
     Assert.Equal("OK", engine.Evaluate("pollState(p,t).label").AsString());

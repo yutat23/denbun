@@ -6,6 +6,36 @@ public class PollTests
 {
   private static readonly Request<string> Status = Request.Create("P").Parse(r => r.Last.Text);
 
+  [Fact]
+  public async Task エラー処理中は失敗した照会の接続番号と開始時刻を保持する()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var poll = client.Poll(Status, TimeSpan.FromMinutes(1),
+        (_, _) => throw new FormatException(), (_, token) =>
+        {
+          entered.TrySetResult();
+          return finish.Task.WaitAsync(token);
+        });
+    Assert.Equal("P", await link.ReadAsync());
+    await link.WriteAsync("OK\r");
+    await entered.Task.WaitAsync(Wait.Limit);
+    var active = Assert.Single(client.GetPolls());
+    Assert.Equal(PollPhase.ProcessingError, active.Phase);
+    Assert.NotNull(active.PhaseStartedAt);
+    Assert.Equal(1, active.ActiveConnection);
+    Assert.Equal(1, active.FailureCount);
+    finish.SetResult();
+    await Wait.UntilAsync(() => client.GetPolls()[0].Phase is null, "エラー処理完了");
+    var idle = Assert.Single(client.GetPolls());
+    Assert.Null(idle.ActiveConnection);
+    Assert.Null(idle.PhaseStartedAt);
+    Assert.Equal(1, idle.FailureCount);
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
