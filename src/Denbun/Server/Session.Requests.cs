@@ -69,6 +69,7 @@ public sealed partial class Session
         ResponseTimeout = options.ResponseTimeout,
         MaxResponseFrames = options.MaxResponseFrames,
         ReceiveIdleTimeout = options.ReceiveIdleTimeout,
+        FrameAssemblyTimeout = options.FrameAssemblyTimeout,
         FailPendingOnDisconnect = true,
         LogMessages = options.LogMessages,
         SuppressMessageContent = options.SuppressMessageContent,

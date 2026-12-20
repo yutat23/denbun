@@ -25,6 +25,7 @@ internal static class ConfigurationReader
         case "RESPONSETIMEOUT": options.ResponseTimeout = ReadTime(item); break;
         case "SENDINTERVAL": options.SendInterval = ReadTime(item); break;
         case "INITIALIZATIONTIMEOUT": options.InitializationTimeout = ReadTime(item); break;
+        case "FRAMEASSEMBLYTIMEOUT": options.FrameAssemblyTimeout = ReadTime(item); break;
         case "RECEIVEIDLETIMEOUT": options.ReceiveIdleTimeout = ReadTime(item); break;
         case "AUTORECONNECT": options.AutoReconnect = ReadBool(item); break;
         case "MAXRECONNECTATTEMPTS": options.MaxReconnectAttempts = ReadInt(item); break;
@@ -75,6 +76,7 @@ internal static class ConfigurationReader
         case "DISCONNECTGRACEPERIOD": options.DisconnectGracePeriod = ReadTime(item); break;
         case "MAXQUEUEDSENDS": options.MaxQueuedSends = ReadInt(item); break;
         case "MAXCONNECTIONS": options.MaxConnections = ReadInt(item); break;
+        case "FRAMEASSEMBLYTIMEOUT": options.FrameAssemblyTimeout = ReadTime(item); break;
         case "RECEIVEIDLETIMEOUT": options.ReceiveIdleTimeout = ReadTime(item); break;
         case "TCPKEEPALIVE": options.TcpKeepAlive = ReadKeepAlive(item); break;
         case "SUPPRESSMESSAGECONTENT": options.SuppressMessageContent = ReadBool(item); break;

@@ -91,6 +91,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `FailIfNotConnected` | `false` | 未接続時（初期化中を含む）の新規送信・要求を直ちに拒否する。 |
 | `FailPendingOnDisconnect` | `false` | 切断時に送信待ちの通常操作を失敗として終了する。 |
 | `PollOnConnect` | `true` | 接続・再接続・接続中の登録直後に初回の Poll を実行する。 |
+| `FrameAssemblyTimeout` | `null` | 未完の電文を検出してから完成までの期限。省略で無効。追加受信では延長しない。 |
 | `ReceiveIdleTimeout` | `null` | 無受信で接続を閉じるまでの時間。省略で無効。 |
 | `TcpKeepAlive` | `true` | TCP の生存確認。詳細は下の表。C# では既定で設定オブジェクトを生成する。 |
 | `QueueTimeout` | `00:00:10` | 通常操作の受付から送信開始まで。接続待ちを含み、再接続でも延長しない。 |
@@ -155,6 +156,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `RegisterAsync` | `null` | コードのみ。最初の電文で端末を登録する。拒否・同一 ID の重複は新しい接続を閉じる。 |
 | `RegistrationTimeout` | `00:00:10` | 最初の電文待ち、登録処理、返信を含む期限。 |
 | `MaxConnections` | `null` | 同時接続数。省略で無制限。1 以上を指定。登録中も数え、超えた新規接続を閉じる。 |
+| `FrameAssemblyTimeout` | `null` | 未完の電文を検出してから完成までの期限。省略で無効。追加受信では延長しない。 |
 | `ReceiveIdleTimeout` | `null` | 無受信で切断。省略で無効。処理待ちで受信を止めている時間を除く。 |
 | `TcpKeepAlive` | `true` | 受け付けた接続に適用する TCP の生存確認。 |
 | `MaxQueuedSends` | `1000` | 1 接続で書き込みを待てる片道送信の上限（1 以上）。個別・一斉送信、文字列・バイト列で共有。超過はその接続だけ `QueueFull` / `NotSent`。一斉送信では `Failures` に入る。書き込み中の 1 件と返信は除き、応答を待つ要求には `MaxQueuedOperations` が適用される。 |
@@ -168,6 +170,12 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
 
 サーバーは接続を受け付けます。再接続はクライアント側で指定します。切断したセッションの未送信要求は新しい接続に引き継ぎません。端末の登録と認証の判定、`Handle`、`Reply.WithOutcome` による操作結果の指定はコードで行います。
+
+### 未完電文の受信期限
+
+例えば `"FrameAssemblyTimeout": "00:00:05"` を指定すると、終端や必要なバイト数がそろわないまま 5 秒が経過した接続を閉じます。通常受信で電文を切り出せずに未完と判定した時点から計測します。次の電文では改めて計測し、電文間の無通信時間は含めません。初期化中と端末登録中はそれぞれ専用の期限が適用されます。クライアントは再接続設定に従い、サーバーは該当する接続だけを閉じます。
+
+正常な電文の受信に必要な最長時間より長く設定してください。電文の途中で長時間停止する機器もあるため、既定は無効です。`ReceiveIdleTimeout` と併用すると、どちらかの期限に達した時点で切断します。監視画面の接続設定で両方の値を確認できます。
 
 ## TcpKeepAliveOptions
 

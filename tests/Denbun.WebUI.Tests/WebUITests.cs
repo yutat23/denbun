@@ -89,6 +89,7 @@ public class WebUITests
       MaxConnections = 8,
       TcpKeepAlive = null,
       ReceiveIdleTimeout = TimeSpan.FromSeconds(90),
+      FrameAssemblyTimeout = TimeSpan.FromSeconds(7),
     });
     site.UI.Add(server);
     do
@@ -100,6 +101,7 @@ public class WebUITests
     Assert.Equal(new SettingValue("settingDevices", "8"), serverValues["settingConnections"]);
     Assert.Equal(new SettingValue("settingDisabled"), serverValues["settingKeepAlive"]);
     Assert.Equal(new SettingValue("seconds", "90"), serverValues["settingIdleTimeout"]);
+    Assert.Equal(new SettingValue("seconds", "7"), serverValues["settingAssemblyTimeout"]);
     Assert.Equal(new SettingValue("settingCustom"), serverValues["settingFraming"]);
     Assert.False(serverValues.ContainsKey("settingSendTerminator"));
 

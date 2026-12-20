@@ -26,7 +26,7 @@ internal static class ConnectionSettings
       ["settingFirstPoll"] = o.PollOnConnect ? new("settingPollNow") : new("settingWaitInterval"),
     }),
     Reconnect(o),
-    Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout),
+    Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout, o.FrameAssemblyTimeout),
     Requests(o.QueueTimeout, o.ResponseTimeout, o.MaxQueuedOperations, o.MaxResponseFrames, o.SendInterval),
     Messages(o.Framing!, o.Classify is not null, MessageLevel(o.LogMessages, o.SuppressMessageContent), recordMessages),
   ];
@@ -43,7 +43,7 @@ internal static class ConnectionSettings
       ["settingWriteTimeout"] = Duration(o.SendTimeout),
       ["settingGracePeriod"] = o.Classify is null ? Duration(o.DisconnectGracePeriod) : new("settingClassified"),
     }),
-    Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout),
+    Liveness(o.TcpKeepAlive, o.ReceiveIdleTimeout, o.FrameAssemblyTimeout),
     Requests(o.QueueTimeout, o.ResponseTimeout, o.MaxQueuedOperations, o.MaxResponseFrames, null),
     Messages(o.Framing!, o.Classify is not null, MessageLevel(o.LogMessages, o.SuppressMessageContent), recordMessages),
   ];
@@ -83,7 +83,7 @@ internal static class ConnectionSettings
     return new("settingAutoReconnect", values);
   }
 
-  private static SettingGroup Liveness(TcpKeepAliveOptions? keepAlive, TimeSpan? idle)
+  private static SettingGroup Liveness(TcpKeepAliveOptions? keepAlive, TimeSpan? idle, TimeSpan? assembly)
   {
     var values = new Dictionary<string, SettingValue> { ["settingKeepAlive"] = keepAlive is null ? new("settingDisabled") : new("settingEnabled") };
     if (keepAlive is not null)
@@ -94,6 +94,7 @@ internal static class ConnectionSettings
     }
 
     values["settingIdleTimeout"] = idle is TimeSpan timeout ? Duration(timeout) : new("settingDisabled");
+    values["settingAssemblyTimeout"] = assembly is TimeSpan limit ? Duration(limit) : new("settingDisabled");
     return new("settingLiveness", values);
   }
 

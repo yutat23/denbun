@@ -11,6 +11,7 @@ namespace Denbun;
 internal sealed class Wire : IDisposable
 {
   private readonly Socket _socket;
+  private int _disposed;
   private readonly NetworkStream _stream;
 
   public Wire(Socket socket, TcpKeepAliveOptions? keepAlive, ILogger logger)
@@ -27,8 +28,28 @@ internal sealed class Wire : IDisposable
 
   public ReceiveIdleMonitor? Idle { get; private set; }
 
-  public ReceiveIdleMonitor? MonitorIdle(TimeSpan? timeout, Action<string> disconnect)
-      => Idle = timeout is { } duration ? new ReceiveIdleMonitor(this, duration, disconnect) : null;
+  public FrameAssemblyMonitor? Assembly { get; private set; }
+
+  public bool ReceiveExpired => Idle is { Expired: true } || Assembly is { Expired: true };
+
+  public void MonitorReceive(TimeSpan? idle, TimeSpan? assembly, Action<string> disconnect)
+  {
+    if (idle is { } silence)
+    {
+      Idle = new ReceiveIdleMonitor(this, silence, disconnect);
+    }
+    if (assembly is { } duration)
+    {
+      Assembly = new FrameAssemblyMonitor(duration, disconnect);
+    }
+
+    // 端末登録と同時にサーバーが停止して、既に閉じていた場合もタイマーを残さない。
+    if (Interlocked.CompareExchange(ref _disposed, 0, 0) != 0)
+    {
+      Idle?.Dispose();
+      Assembly?.Dispose();
+    }
+  }
 
   public async Task<int> ReadAsync(byte[] buffer)
       => Record(await _stream.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None).ConfigureAwait(false));
@@ -67,7 +88,9 @@ internal sealed class Wire : IDisposable
 
   public void Dispose()
   {
+    Interlocked.Exchange(ref _disposed, 1);
     Idle?.Dispose();
+    Assembly?.Dispose();
     try
     {
       // 送信済みのデータを相手に届けてから閉じる

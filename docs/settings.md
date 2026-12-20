@@ -91,6 +91,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `FailIfNotConnected` | `false` | Immediately fail new sends and requests while disconnected or initializing. |
 | `FailPendingOnDisconnect` | `false` | Fail ordinary operations already waiting to send when an established connection drops. |
 | `PollOnConnect` | `true` | Poll immediately on connection, reconnection or registration while connected. |
+| `FrameAssemblyTimeout` | `null` | Deadline to complete a partial frame. Disabled by default. Additional bytes do not extend it. |
 | `ReceiveIdleTimeout` | `null` | Close after this long without receiving data. Disabled when omitted. |
 | `TcpKeepAlive` | `true` | TCP probes, detailed below. C# creates an options object by default. |
 | `QueueTimeout` | `00:00:10` | From admission to start of sending, including connection waits. Reconnecting never extends it. |
@@ -155,6 +156,7 @@ These failures all have delivery state `NotSent`. Before checking a terminal ID 
 | `RegisterAsync` | `null` | Code only. Register a terminal from its first frame. Refusal or duplicate ID closes the new session. |
 | `RegistrationTimeout` | `00:00:10` | Covers the first frame, registration and reply. |
 | `MaxConnections` | `null` | Concurrent connections including registrations. Omit for unlimited, otherwise at least 1. Excess new sessions are closed. |
+| `FrameAssemblyTimeout` | `null` | Deadline to complete a partial frame. Disabled by default. Additional bytes do not extend it. |
 | `ReceiveIdleTimeout` | `null` | Close an idle session. Disabled by default. Paused reads due to handler backlog do not count. |
 | `TcpKeepAlive` | `true` | TCP probes on accepted connections. |
 | `MaxQueuedSends` | `1000` | One-way sends waiting per connection, at least 1. Text, raw and broadcast sends share this limit. Overflow returns `QueueFull` / `NotSent` for that connection only (in `Failures` for broadcasts). Excludes the active write and replies. Requests use `MaxQueuedOperations`. |
@@ -168,6 +170,10 @@ These failures all have delivery state `NotSent`. Before checking a terminal ID 
 | `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
 
 Servers accept connections. Configure reconnection on the client. Unsent requests never carry over from a disconnected server session to a new one. Use code for terminal identity and authentication, `Handle`, and outcomes set with `Reply.WithOutcome`.
+
+### Incomplete frames
+
+Set `"FrameAssemblyTimeout": "00:00:05"` to close a connection if a partial frame still lacks a terminator or the required bytes after five seconds. The timer starts when the decoder first reports an incomplete frame during normal reception. It resets for the next frame and stays off while the connection is silent between frames. Initialization and terminal registration use their own deadlines. The client follows its reconnect policy. On the server only the affected session closes. Choose a duration longer than the slowest valid frame. Leave it unset for devices that pause indefinitely between fragments. If both receive timeouts are enabled, the first one to expire closes the connection. The monitor shows both settings.
 
 ## TcpKeepAliveOptions
 

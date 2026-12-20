@@ -339,6 +339,7 @@ const messages = {
   settingKeepAliveTime: { ja: '最初の確認まで', en: 'Time before first probe' },
   settingKeepAliveInterval: { ja: '再確認の間隔', en: 'Probe interval' },
   settingKeepAliveRetries: { ja: '再確認の回数', en: 'Probe retries' },
+  settingAssemblyTimeout: { ja: '未完電文の受信期限', en: 'Frame assembly timeout' },
   settingIdleTimeout: { ja: '無受信で切断', en: 'Receive idle timeout' },
   settingRequests: { ja: '要求と応答', en: 'Requests and responses' },
   settingQueueDeadline: { ja: '送信待ちの期限', en: 'Queue timeout' },

@@ -153,7 +153,7 @@ public sealed partial class Session
     await AcquireWriterAsync(isReply, cancellationToken).ConfigureAwait(false);
     try
     {
-      if (!IsConnected || _wire.Idle is { Expired: true })
+      if (!IsConnected || _wire.ReceiveExpired)
       {
         throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The peer has already disconnected.");
       }
@@ -172,9 +172,9 @@ public sealed partial class Session
         e.IsRaw = isRaw;
       });
 
-      if (_wire.Idle is { Expired: true })
+      if (_wire.ReceiveExpired)
       {
-        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The receive idle timeout elapsed before sending.");
+        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The receive deadline elapsed before sending.");
       }
 
       var write = _wire.WriteAsync(data);
@@ -297,6 +297,10 @@ public sealed partial class Session
       {
         while (decoder.TryRead(Id, out var frame))
         {
+          if (_wire.Assembly?.Finish() == false)
+          {
+            return;
+          }
           decoder.ClearPending();
           var trace = new RequestTrace(frame.Sequence);
           Log("Received", frame.ToString());
@@ -308,6 +312,7 @@ public sealed partial class Session
           await AddAsync(frame, trace).ConfigureAwait(false);
         }
 
+        _wire.Assembly?.Observe(decoder.Buffered, appended);
         decoder.UpdatePending(appended, _options.SuppressMessageContent);
         var count = await _wire.ReadAsync(buffer).ConfigureAwait(false);
         if (count == 0)
@@ -332,6 +337,7 @@ public sealed partial class Session
     finally
     {
       _wire.Idle?.Dispose();
+      _wire.Assembly?.Dispose();
       decoder.ClearPending();
       _incompleteData = decoder.GetIncompleteData();
       if (_incompleteData is not null)
@@ -346,8 +352,17 @@ public sealed partial class Session
     }
   }
 
-  internal ReceiveIdleMonitor? MonitorIdle()
-      => _requests is not null ? _requests.Connection.MonitorIdle() : _wire.MonitorIdle(_options.ReceiveIdleTimeout, OnIdle);
+  internal void MonitorReceive()
+  {
+    if (_requests is not null)
+    {
+      _requests.Connection.MonitorReceive();
+    }
+    else
+    {
+      _wire.MonitorReceive(_options.ReceiveIdleTimeout, _options.FrameAssemblyTimeout, OnIdle);
+    }
+  }
 
   private void OnIdle(string reason)
   {

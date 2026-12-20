@@ -139,6 +139,12 @@ public sealed class ClientOptions
   /// </remarks>
   public TimeSpan? ReceiveIdleTimeout { get; set; }
 
+  /// <summary>
+  /// 通常受信中に未完の電文を検出してから、1 件を切り出すまでの期限。追加の受信では延長しない。
+  /// 期限を過ぎたら接続を閉じる。null (既定) は無効。
+  /// </summary>
+  public TimeSpan? FrameAssemblyTimeout { get; set; }
+
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
@@ -205,6 +211,11 @@ public sealed class ClientOptions
     Timeouts.Validate(InitializationTimeout, nameof(InitializationTimeout));
     Timeouts.Validate(ReconnectInitialDelay, nameof(ReconnectInitialDelay));
     Timeouts.Validate(ReconnectMaxDelay, nameof(ReconnectMaxDelay));
+    if (FrameAssemblyTimeout is { } assembly)
+    {
+      Timeouts.Validate(assembly, nameof(FrameAssemblyTimeout));
+    }
+
     if (ReceiveIdleTimeout is { } idle)
     {
       Timeouts.Validate(idle, nameof(ReceiveIdleTimeout));

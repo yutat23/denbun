@@ -77,6 +77,12 @@ public sealed class ServerOptions
   /// <remarks>何か受信するたびに数え直し、こちらから送信しても数え直さない。受信した電文の処理が詰まって受信を止めている間は、無受信の時間に含めない。</remarks>
   public TimeSpan? ReceiveIdleTimeout { get; set; }
 
+  /// <summary>
+  /// 通常受信中に未完の電文を検出してから、1 件を切り出すまでの期限。追加の受信では延長しない。
+  /// 期限を過ぎたら接続を閉じる。null (既定) は無効。
+  /// </summary>
+  public TimeSpan? FrameAssemblyTimeout { get; set; }
+
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
@@ -132,6 +138,11 @@ public sealed class ServerOptions
     if (MaxConnections is < 1)
     {
       throw new ArgumentException($"{nameof(MaxConnections)} must be at least 1 or null for unlimited connections. Received: {MaxConnections}");
+    }
+
+    if (FrameAssemblyTimeout is { } assembly)
+    {
+      Timeouts.Validate(assembly, nameof(FrameAssemblyTimeout));
     }
 
     if (ReceiveIdleTimeout is { } idle)

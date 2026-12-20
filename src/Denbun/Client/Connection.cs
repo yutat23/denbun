@@ -142,8 +142,8 @@ internal sealed class Connection
   /// <summary>接続が終わると完了する。失敗にはならない。</summary>
   public Task Closed => _closed.Task;
 
-  internal ReceiveIdleMonitor? MonitorIdle()
-      => _wire.MonitorIdle(_options.ReceiveIdleTimeout, reason => Close(new CloseReason(DenbunFailure.ConnectionLost, reason)));
+  internal void MonitorReceive()
+      => _wire.MonitorReceive(_options.ReceiveIdleTimeout, _options.FrameAssemblyTimeout, reason => Close(new CloseReason(DenbunFailure.ConnectionLost, reason)));
 
   /// <summary>接続が終わるまで操作を実行し、どう終わったかを返す。</summary>
   public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken)
@@ -291,7 +291,7 @@ internal sealed class Connection
 
       lock (_gate)
       {
-        if (_reason is not null || _wire.Idle is { Expired: true })
+        if (_reason is not null || _wire.ReceiveExpired)
         {
           throw new OperationCanceledException();
         }
@@ -389,7 +389,7 @@ internal sealed class Connection
   {
     lock (_gate)
     {
-      if (_reason is not null || _wire.Idle is { Expired: true })
+      if (_reason is not null || _wire.ReceiveExpired)
       {
         return StartResult.ConnectionClosed;
       }
@@ -724,6 +724,7 @@ internal sealed class Connection
 
   private void UpdatePending(int appended)
   {
+    _wire.Assembly?.Observe(_decoder.Buffered, appended);
     if (!_hideInitialFrames || _initialBytes == 0)
     {
       _decoder.UpdatePending(appended, _options.SuppressMessageContent);
@@ -754,6 +755,11 @@ internal sealed class Connection
     try
     {
       if (!_decoder.TryRead(_session?.Id ?? Number, out var read))
+      {
+        return false;
+      }
+
+      if (_wire.Assembly?.Finish() == false)
       {
         return false;
       }
