@@ -38,7 +38,9 @@ Alternatively, call `builder.Services.AddDenbunWebUI(builder.Configuration.GetSe
 { "WebUI": { "Port": 8080, "Title": "Meeting room 1" } }
 ```
 
-If the port is in use, the hosted service logs the `IOException` and lets the application start.
+If the port is in use or the configured IP address is unassigned, the hosted service logs the error and lets the application start.
+
+Register each `DenbunServer` as a singleton for automatic monitoring. With `Enabled = false`, the monitor skips client and server resolution.
 
 ### Use an existing ASP.NET Core application
 

@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Denbun;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -11,7 +12,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DenbunWebUIExtensions
 {
   /// <summary>
-  /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、DI に登録した <see cref="DenbunServer"/> が自動で加わる。
+  /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、DI にシングルトンで登録した <see cref="DenbunServer"/> が自動で加わる。
   /// それ以外は、<see cref="DenbunWebUI"/> を受け取って <c>Add</c> で加える。
   /// </summary>
   /// <param name="services">登録先。</param>
@@ -30,6 +31,11 @@ public static class DenbunWebUIExtensions
     services.AddSingleton(provider =>
     {
       var ui = new DenbunWebUI(options, provider.GetService<ILoggerFactory>());
+      if (!options.Enabled)
+      {
+        return ui;
+      }
+
       foreach (var client in provider.GetService<IDenbunClientRegistry>()?.Clients ?? [])
       {
         ui.Add(client);
@@ -84,12 +90,18 @@ internal sealed class DenbunWebUIHostedService(DenbunWebUI ui) : IHostedLifecycl
     {
       await ui.StartAsync(cancellationToken).ConfigureAwait(false);
     }
-    catch (IOException ex)
+    catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsListenerFailure(ex))
     {
-      // 監視画面のポートが使えないだけで、機器を制御するアプリを止めない
-      ui.Logger.LogError(ex, "Could not start the web UI. Check whether port {Port} is in use", ui.Options.Port);
+      // 監視専用のアドレスが未割当の間も、機器を制御するアプリは起動する。
+      ui.Logger.LogError(ex, "Could not start the web UI on {Address}:{Port}", ui.Options.Address, ui.Options.Port);
     }
   }
+
+  internal static bool IsListenerFailure(Exception error)
+      => error is IOException or SocketException
+      {
+        SocketErrorCode: SocketError.AddressNotAvailable or SocketError.AddressAlreadyInUse or SocketError.AccessDenied,
+      };
 
   public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

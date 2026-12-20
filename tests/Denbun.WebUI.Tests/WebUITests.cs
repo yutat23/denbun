@@ -976,6 +976,30 @@ public class WebUITests
     await host.StopAsync();
   }
 
+  [Theory]
+  [InlineData(SocketError.AddressNotAvailable, true)]
+  [InlineData(SocketError.AddressAlreadyInUse, true)]
+  [InlineData(SocketError.AccessDenied, true)]
+  [InlineData(SocketError.ConnectionReset, false)]
+  public void 待ち受けに関係するソケットエラーだけをホスト起動時に捕捉する(SocketError error, bool expected)
+      => Assert.Equal(expected, DenbunWebUIHostedService.IsListenerFailure(new SocketException((int)error)));
+
+  [Fact]
+  public async Task 無効な監視画面はホスト起動時にスコープ単位のサーバーを解決しない()
+  {
+    using var host = new HostBuilder()
+        .UseDefaultServiceProvider(o => o.ValidateScopes = true)
+        .ConfigureServices(services =>
+        {
+          services.AddScoped<DenbunServer>(_ => throw new InvalidOperationException("不要なサーバー生成"));
+          services.AddDenbunWebUI(o => o.Enabled = false);
+        }).Build();
+
+    await host.StartAsync();
+    Assert.Empty(host.Services.GetRequiredService<DenbunWebUI>().GetStatuses());
+    await host.StopAsync();
+  }
+
   [Fact]
   public void 危険な設定と誤った設定は_登録した時点で例外になる()
   {

@@ -50,7 +50,9 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 { "WebUI": { "Port": 8080, "Title": "第1会議室" } }
 ```
 
-`AddDenbunWebUI` で登録した場合は、ポートが使用中でもホストの起動は続きます。起動処理が `IOException` を捕捉し、エラーログを出力します。
+`AddDenbunWebUI` で登録した場合は、専用ポートが使用中、または指定した IP アドレスが未割当であっても、エラーログを残してホストの起動を続けます。
+
+自動で監視する `DenbunServer` は DI にシングルトンで登録してください。`Enabled = false` の場合、監視画面はクライアントやサーバーを DI から取得しません。
 
 ## ASP.NET Core アプリに組み込む
 
