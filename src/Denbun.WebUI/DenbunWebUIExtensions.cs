@@ -12,7 +12,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DenbunWebUIExtensions
 {
   /// <summary>
-  /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、DI にシングルトンで登録した <see cref="DenbunServer"/> が自動で加わる。
+  /// 監視画面を登録する。<c>AddDenbun</c> で登録したクライアントと、この呼び出しまでにキーなしのシングルトンで登録した <see cref="DenbunServer"/> が自動で加わる。
   /// それ以外は、<see cref="DenbunWebUI"/> を受け取って <c>Add</c> で加える。
   /// </summary>
   /// <param name="services">登録先。</param>
@@ -28,6 +28,7 @@ public static class DenbunWebUIExtensions
 
     // 誤りは、ホストの起動を待たずに登録した時点で例外にする
     options = options.ValidatedCopy();
+    var servers = options.Enabled ? ServerResolvers(services) : [];
     services.AddSingleton(provider =>
     {
       var ui = new DenbunWebUI(options, provider.GetService<ILoggerFactory>());
@@ -41,15 +42,54 @@ public static class DenbunWebUIExtensions
         ui.Add(client);
       }
 
-      foreach (var server in provider.GetServices<DenbunServer>())
+      foreach (var resolve in servers)
       {
-        ui.Add(server);
+        ui.Add(resolve(provider));
       }
 
       return ui;
     });
     services.AddHostedService<DenbunWebUIHostedService>();
     return services;
+  }
+
+  // GetServices<DenbunServer>() はスコープ付きの登録もルートで生成してしまう。
+  // 同じ型の複数のシングルトンを個別に解決できるよう、元の登録と監視で同じ生成先を参照する。
+  private static List<Func<IServiceProvider, DenbunServer>> ServerResolvers(IServiceCollection services)
+  {
+    var resolvers = new List<Func<IServiceProvider, DenbunServer>>();
+    for (var i = 0; i < services.Count; i++)
+    {
+      var registration = services[i];
+      if (registration.ServiceType != typeof(DenbunServer) || registration.IsKeyedService
+          || registration.Lifetime != ServiceLifetime.Singleton)
+      {
+        continue;
+      }
+
+      if (registration.ImplementationInstance is DenbunServer instance)
+      {
+        // アプリ側で生成したインスタンスの破棄は引き続きアプリが行う。
+        resolvers.Add(_ => instance);
+        continue;
+      }
+
+      var key = new object();
+      if (registration.ImplementationFactory is { } create)
+      {
+        services.AddKeyedSingleton(key, (provider, _) => (DenbunServer)create(provider));
+      }
+      else
+      {
+        services.AddKeyedSingleton<DenbunServer>(key);
+      }
+
+      DenbunServer Resolve(IServiceProvider provider) => provider.GetRequiredKeyedService<DenbunServer>(key);
+      services[i] = ServiceDescriptor.Singleton<DenbunServer>(Resolve);
+      resolvers.Add(Resolve);
+    }
+
+    return resolvers;
   }
 
   /// <summary>設定ファイルの内容で監視画面を登録する。不明な項目は例外にする。</summary>

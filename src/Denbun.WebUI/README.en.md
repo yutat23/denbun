@@ -25,7 +25,7 @@ denbun writes its own logs and exception messages in English. Use the exception 
 
 ## Host the page
 
-For a console app or service, use a dedicated port. The listener binds to loopback by default. Registered clients and servers appear automatically.
+For a console app or service, use a dedicated port. The listener binds to loopback by default. Clients registered with `AddDenbun` appear automatically.
 
 ```csharp
 builder.Services.AddDenbun(denbun => { /* ... */ });
@@ -40,7 +40,7 @@ Alternatively, call `builder.Services.AddDenbunWebUI(builder.Configuration.GetSe
 
 If the port is in use or the configured IP address is unassigned, the hosted service logs the error and lets the application start.
 
-Register each `DenbunServer` as a singleton for automatic monitoring. With `Enabled = false`, the monitor skips client and server resolution.
+Register each `DenbunServer` as an unkeyed singleton before `AddDenbunWebUI` for automatic monitoring. The monitor skips scoped, transient and keyed registrations. For servers registered later, call `ui.Add(server)` with the instance to monitor. With `Enabled = false`, the monitor skips client and server resolution.
 
 ### Use an existing ASP.NET Core application
 

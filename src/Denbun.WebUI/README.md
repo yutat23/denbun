@@ -52,7 +52,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 `AddDenbunWebUI` で登録した場合は、専用ポートが使用中、または指定した IP アドレスが未割当であっても、エラーログを残してホストの起動を続けます。
 
-自動で監視する `DenbunServer` は DI にシングルトンで登録してください。`Enabled = false` の場合、監視画面はクライアントやサーバーを DI から取得しません。
+自動で監視する `DenbunServer` は `AddDenbunWebUI` より前にキーなしのシングルトンで登録してください。スコープ単位、一時的なサービス、キー付きの登録は監視のために生成しません。後から登録したサーバーは、対象のインスタンスを `ui.Add(server)` で追加できます。`Enabled = false` の場合、監視画面はクライアントやサーバーを DI から取得しません。
 
 ## ASP.NET Core アプリに組み込む
 

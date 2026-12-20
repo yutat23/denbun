@@ -869,7 +869,7 @@ dotnet add package Denbun.WebUI --version 0.2.0
 builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://localhost:8080/
 ```
 
-Clients registered with `AddDenbun` and any `DenbunServer` registered in DI appear automatically. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
+Clients registered with `AddDenbun` and unkeyed `DenbunServer` singletons registered before `AddDenbunWebUI` appear automatically. For servers registered later, call `ui.Add(server)`. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI guide](./src/Denbun.WebUI/README.en.md) for hosting it inside an ASP.NET Core application and for the options.
 
 Select `映像切替器` in the [Web UI sample](./samples/Denbun.Sample.WebUI) to see [the last success and consecutive failures](./docs/images/webui-en.png) for routing and temperature queries. Poll names are visible even with `RecordMessages = false`, so keep secrets out of names.

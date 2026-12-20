@@ -929,6 +929,44 @@ public class WebUITests
     Assert.Equal(status.Id, Assert.Single(ui.History.GetAfter(0).Entries).Session);
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task DIで監視するのはキーなしのシングルトンだけでアプリと同じ実体を使う(bool validateScopes)
+  {
+    static DenbunServer Create(string name) => new(new ServerOptions
+    {
+      Name = name,
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    });
+    var created = 0;
+    await using var external = Create("外部");
+    using var host = new HostBuilder()
+        .UseDefaultServiceProvider(o => o.ValidateScopes = validateScopes)
+        .ConfigureServices(services =>
+        {
+          services.AddSingleton(external);
+          services.AddScoped(_ => { created++; return Create("スコープ"); });
+          services.AddSingleton(_ => { created++; return Create("共有"); });
+          services.AddTransient(_ => { created++; return Create("一時"); });
+          services.AddKeyedSingleton<DenbunServer>("other", (_, _) => throw new InvalidOperationException());
+          services.AddDenbunWebUI();
+        }).Build();
+    await host.StartAsync();
+    var ui = host.Services.GetRequiredService<DenbunWebUI>();
+    Assert.Equal(["外部", "共有"], ui.GetStatuses().Select(t => t.Name));
+    Assert.Equal(1, created);
+    await using var scope = host.Services.CreateAsyncScope();
+    var servers = scope.ServiceProvider.GetServices<DenbunServer>().ToArray();
+    Assert.Equal(["外部", "スコープ", "共有", "一時"], servers.Select(s => s.Name));
+    Assert.Equal(3, created);
+    servers[2].Handle((_, _, _) => Task.FromResult(Reply.None));
+    await servers[2].StartAsync();
+    Assert.Equal("running", ui.GetStatuses()[1].State);
+    await host.StopAsync();
+  }
+
   [Fact]
   public async Task DIで登録すると_クライアントとサーバーが最初の接続から記録される()
   {
