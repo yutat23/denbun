@@ -7,6 +7,26 @@ namespace Denbun.Samples.Tests;
 public sealed class ZoneDimmerTests
 {
   [Fact]
+  public async Task RejectReadingForAnotherZone()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = System.Net.IPAddress.Loopback,
+      Port = 0,
+      Framing = Framing.Delimited(System.Text.Encoding.ASCII, "\r\n"),
+    });
+    server.Handle((_, frame, _) => Task.FromResult(
+        frame.Text == "GLOW/2?" ? Reply.Text("GLOW/3=065") : Reply.None));
+    await server.StartAsync();
+
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", server.Port));
+    client.Start();
+    var dimmer = new ZoneDimmer(client);
+    var error = await Assert.ThrowsAsync<DenbunException>(() => dimmer.GetLevelAsync(2));
+    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
+  }
+
+  [Fact]
   public async Task 設定完了後に同じ系統の明るさを読み戻す()
   {
     using var device = new FakeDevice();

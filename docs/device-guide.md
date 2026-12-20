@@ -395,6 +395,35 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 
 [SwitcherTests.cs](../tests/Denbun.Samples.Tests/SwitcherTests.cs) covers successful switches, refusals and mismatched responses. [GreetingSwitcherTests.cs](../tests/Denbun.Samples.Tests/GreetingSwitcherTests.cs) checks that no command is sent until the complete greeting arrives, including after reconnecting following an invalid greeting.
 
+### Test your own copy of a device class
+
+Reference the project containing your copy of [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) from a .NET 10 xUnit test project. Enable implicit usings and import `Xunit`, `Denbun` and the device namespace (`Guide.Templates` here). Put this method in a test class and run `dotnet test`.
+
+The local server returns a zone 3 reading for the zone 2 query. A different request gets no response, so an incorrect command causes a timeout and fails the test.
+
+<!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
+```csharp
+  [Fact]
+  public async Task RejectReadingForAnotherZone()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = System.Net.IPAddress.Loopback,
+      Port = 0,
+      Framing = Framing.Delimited(System.Text.Encoding.ASCII, "\r\n"),
+    });
+    server.Handle((_, frame, _) => Task.FromResult(
+        frame.Text == "GLOW/2?" ? Reply.Text("GLOW/3=065") : Reply.None));
+    await server.StartAsync();
+
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", server.Port));
+    client.Start();
+    var dimmer = new ZoneDimmer(client);
+    var error = await Assert.ThrowsAsync<DenbunException>(() => dimmer.GetLevelAsync(2));
+    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
+  }
+```
+
 ### Check the actual bytes
 
 [ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Tests/TestHelpers.cs), a loopback TCP listener. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.

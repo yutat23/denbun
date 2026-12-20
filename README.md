@@ -142,10 +142,21 @@ static readonly Request<int[]> GetRouting = Request
     .Create("ROUTES")
     .Parse(response => response.Last.Terminator switch
     {
-        ":OK\n" => response.Last.Text.Split(',').Select(int.Parse).ToArray(),
+        ":OK\n" => ParseRouting(response.Last.Text),
         ":CMD\n" or ":ARGS\n" => throw new DeviceException("The device rejected the request"),
         _ => throw new FormatException("Unknown terminator"),
     });
+
+static int[] ParseRouting(string body)
+{
+    var inputs = body.Split(',');
+    if (inputs.Length != 4 || inputs.Any(s => s.Length != 1 || s[0] is < '1' or > '8'))
+    {
+        throw new FormatException("Expected four input numbers from 1 to 8.");
+    }
+
+    return inputs.Select(s => s[0] - '0').ToArray();
+}
 ```
 
 Validate the response against the device specification in `Parse`. The exception type determines what the caller receives and whether the connection stays open.
@@ -154,7 +165,7 @@ Validate the response against the device specification in `Parse`. The exception
 |---|---|---|
 | Returned a value | The value | Kept |
 | Threw `DeviceException` | The same exception | Kept |
-| Threw anything else, e.g. `int.Parse` failed | `DenbunException` (`ProtocolViolation`) | Closed. Reconnection depends on the client settings |
+| Threw anything else, e.g. an incorrect output count | `DenbunException` (`ProtocolViolation`) | Closed. Reconnection depends on the client settings |
 
 Throw `DeviceException` only for errors or rejections defined by the device protocol. An unexpected response may belong to another request. In that case, throw a different exception such as `FormatException` so denbun closes the connection.
 As soon as `Parse` returns a value, denbun records the operation as successful and moves on. If the application detects a rejection or an invalid response after `RequestAsync` completes, the trace and monitoring page still show success. denbun leaves the connection open and does not wrap exceptions from that application code in `DenbunException`. To share validation across requests, call a common function from `Parse`.
@@ -174,7 +185,7 @@ sealed class Switcher(DenbunClient client)
 {
     public static readonly Request<int[]> Routing = Request
         .Create("ROUTES")
-        .Parse(response => GetBody(response).Split(',').Select(int.Parse).ToArray());
+        .Parse(response => ParseRouting(GetBody(response)));
 
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
@@ -189,6 +200,17 @@ sealed class Switcher(DenbunClient client)
         => client.RequestAsync(Switch(output, input), cancellationToken);
 
     // The device rejects unknown commands with :CMD and invalid arguments with :ARGS.
+    static int[] ParseRouting(string body)
+    {
+        var inputs = body.Split(',');
+        if (inputs.Length != 4 || inputs.Any(s => s.Length != 1 || s[0] is < '1' or > '8'))
+        {
+            throw new FormatException("Expected four input numbers from 1 to 8.");
+        }
+
+        return inputs.Select(s => s[0] - '0').ToArray();
+    }
+
     static string GetBody(Response response) => response.Last.Terminator switch
     {
         ":OK\n" => response.Last.Text,
@@ -329,6 +351,7 @@ The bundled switcher replies with `:OK\n` when `PATCH 7 TO 1` succeeds, so use `
 #### Receiving multiple response messages
 
 `PrecededBy` specifies what to send before the query. On this model, a rejected switch produces `:ARGS\n` followed by the query response. `Until` tells the client to wait for the message ending in `:OK\n` so `Parse` can check both messages.
+Reuse `ParseRouting` from the first request example.
 
 ```csharp
 // A device that sends ":ARGS\n" before the query response when switching fails
@@ -337,7 +360,7 @@ static readonly Request<int[]> GetRouting = Request
     .Until(frame => frame.Terminator == ":OK\n")
     .Parse(response => response.Frames.Count > 1
         ? throw new DeviceException("The device rejected the switch")
-        : response.Last.Text.Split(',').Select(int.Parse).ToArray());
+        : ParseRouting(response.Last.Text));
 ```
 
 In this example, `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` sends the switch command first and the query second.

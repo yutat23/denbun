@@ -178,6 +178,49 @@ public sealed class ReadmeTests
 
   [Theory]
   [MemberData(nameof(Readmes))]
+  public async Task どの照会例も出力数と入力番号を検証する(string readme)
+  {
+    var replies = new[] { "1,2", "1,2,3,9", "1,2,3,01", "1,2,3,+4", "1,2,3, 4" };
+    var pending = new ConcurrentQueue<string>(Enumerable.Repeat(replies, 3).SelectMany(values => values));
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
+    });
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text(pending.TryDequeue(out var body) ? body : "1,2,3,4")));
+    await server.StartAsync();
+
+    var multi = Find(readme, "csharp", c => c.Contains(".Until(frame => frame.Terminator == \":OK\\n\""));
+    var program = $$"""
+        using Denbun;
+        using System.Text;
+        foreach (var query in new[] { GetRouting, Switcher.Routing, Multi })
+        {
+            for (var i = 0; i < {{replies.Length}}; i++)
+            {
+                await using var client = new DenbunClient(new ClientOptions
+                {
+                    Host = "127.0.0.1", Port = {{server.Port}}, AutoReconnect = false,
+                    Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n", ":ARGS\n"]),
+                });
+                client.Start();
+                try { await client.RequestAsync(query); }
+                catch (DenbunException ex) { Console.WriteLine(ex.Reason); }
+            }
+        }
+
+        partial class Program
+        {
+            {{multi.Replace("GetRouting", "Multi")}}
+        }
+        """;
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
+    Assert.Equal(Enumerable.Repeat("ProtocolViolation", replies.Length * 3), Lines(output));
+    Assert.Empty(pending);
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
   public async Task 照会と同じ接続でだけ切り替える例は_再接続後に古い指示を送らない(string readme)
   {
     await using var stub = await Stub.StartAsync();

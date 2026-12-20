@@ -1298,6 +1298,35 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 
 スタブ側でも受信電文を検証します。不正な電文を受理すると、機器クラスの電文生成処理にある誤りを検出できないためです。
 
+### コピーした機器クラスを自分のプロジェクトで試す
+
+.NET 10 の xUnit テストプロジェクトから、[ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) をコピーしたプロジェクトを参照します。暗黙の using を有効にし、`using Xunit;`、`using Denbun;` と機器クラスの名前空間（例では `using Guide.Templates;`）を追加し、テストクラスに次のメソッドを置きます。`dotnet test` で実行できます。
+
+系統 2 の照会に系統 3 の値を返し、応答の不一致を検出できるか確認します。送信電文が違う場合は応答しないため、タイムアウトになりテストが失敗します。
+
+<!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
+```csharp
+  [Fact]
+  public async Task RejectReadingForAnotherZone()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = System.Net.IPAddress.Loopback,
+      Port = 0,
+      Framing = Framing.Delimited(System.Text.Encoding.ASCII, "\r\n"),
+    });
+    server.Handle((_, frame, _) => Task.FromResult(
+        frame.Text == "GLOW/2?" ? Reply.Text("GLOW/3=065") : Reply.None));
+    await server.StartAsync();
+
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", server.Port));
+    client.Start();
+    var dimmer = new ZoneDimmer(client);
+    var error = await Assert.ThrowsAsync<DenbunException>(() => dimmer.GetLevelAsync(2));
+    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
+  }
+```
+
 ### スタブやサーバーを書くとき
 
 機器のスタブや、操作端末から接続される側を `DenbunServer` で書くときは、機器クラスを書くときの注意に加え、次の 3 点にも気をつけます。

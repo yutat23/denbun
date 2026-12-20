@@ -142,10 +142,21 @@ static readonly Request<int[]> GetRouting = Request
     .Create("ROUTES")
     .Parse(response => response.Last.Terminator switch
     {
-        ":OK\n" => response.Last.Text.Split(',').Select(int.Parse).ToArray(),
+        ":OK\n" => ParseRouting(response.Last.Text),
         ":CMD\n" or ":ARGS\n" => throw new DeviceException("機器が拒否しました"),
         _ => throw new FormatException("未知の終端です"),
     });
+
+static int[] ParseRouting(string body)
+{
+    var inputs = body.Split(',');
+    if (inputs.Length != 4 || inputs.Any(s => s.Length != 1 || s[0] is < '1' or > '8'))
+    {
+        throw new FormatException("入力番号は 1～8 の 1 桁で、4 出力分必要です。");
+    }
+
+    return inputs.Select(s => s[0] - '0').ToArray();
+}
 ```
 
 `Parse` で応答が機器の仕様に一致するか検証します。例外の種類によって、呼び出し側が受け取る例外と接続の扱いが変わります。
@@ -154,7 +165,7 @@ static readonly Request<int[]> GetRouting = Request
 |---|---|---|
 | 正常終了 | 戻り値 | 維持 |
 | `DeviceException` が発生 | 元の `DeviceException` | 維持 |
-| その他の例外が発生（`int.Parse` の失敗など） | `DenbunException`（`ProtocolViolation`） | 切断後、設定に従って再接続 |
+| その他の例外が発生（出力数の不一致など） | `DenbunException`（`ProtocolViolation`） | 切断後、設定に従って再接続 |
 
 機器の仕様で定義されたエラーや拒否を受信した場合に限り、`Parse` から `DeviceException` をスローします。想定外の応答は別の要求に対する応答の可能性があります。この場合は `FormatException` などをスローして、denbun に接続を切断させます。
 `Parse` が値を返すと、denbun は操作の成功を記録し、次の操作に進みます。`RequestAsync` の完了後にアプリで拒否や不正な応答を検出しても、通信記録（トレース）と監視画面には成功と表示され、denbun は切断しません。完了後にアプリで発生した例外も `DenbunException` には変換されません。複数の要求で共通の検証処理は、`Parse` から呼び出す関数にまとめてください。
@@ -174,7 +185,7 @@ sealed class Switcher(DenbunClient client)
 {
     public static readonly Request<int[]> Routing = Request
         .Create("ROUTES")
-        .Parse(response => GetBody(response).Split(',').Select(int.Parse).ToArray());
+        .Parse(response => ParseRouting(GetBody(response)));
 
     public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
         => client.RequestAsync(Routing, cancellationToken);
@@ -189,6 +200,17 @@ sealed class Switcher(DenbunClient client)
         => client.RequestAsync(Switch(output, input), cancellationToken);
 
     // 終端で成否を分ける。:CMD は未対応の命令、:ARGS は引数の誤りを示す
+    static int[] ParseRouting(string body)
+    {
+        var inputs = body.Split(',');
+        if (inputs.Length != 4 || inputs.Any(s => s.Length != 1 || s[0] is < '1' or > '8'))
+        {
+            throw new FormatException("入力番号は 1～8 の 1 桁で、4 出力分必要です。");
+        }
+
+        return inputs.Select(s => s[0] - '0').ToArray();
+    }
+
     static string GetBody(Response response) => response.Last.Terminator switch
     {
         ":OK\n" => response.Last.Text,
@@ -329,6 +351,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 #### 複数の応答電文を受け取る
 
 `PrecededBy` は照会の前に送る電文を指定します。次の機種では、切替が拒否されると `:ARGS\n` が届き、その後に照会の応答が届きます。`Until` で「終端が `:OK\n` の電文が届くまで待つ」と指定して、両方を `Parse` に渡します。
+この例では、先ほどの `ParseRouting` をそのまま使います。
 
 ```csharp
 // 切替に失敗すると、照会の応答より前に ":ARGS\n" が届く機器
@@ -337,7 +360,7 @@ static readonly Request<int[]> GetRouting = Request
     .Until(frame => frame.Terminator == ":OK\n")
     .Parse(response => response.Frames.Count > 1
         ? throw new DeviceException("機器が切替を拒否しました")
-        : response.Last.Text.Split(',').Select(int.Parse).ToArray());
+        : ParseRouting(response.Last.Text));
 ```
 
 この例では `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` で切替、照会の順に送ります。
