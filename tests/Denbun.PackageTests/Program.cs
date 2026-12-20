@@ -8,9 +8,15 @@ if (args is ["--soak", var count, var duration])
   return;
 }
 
+if (args is ["--recovery", var size])
+{
+  await FleetTest.RunAsync(int.Parse(size), duration: null);
+  return;
+}
+
 if (args.Length != 0)
 {
-  throw new ArgumentException("引数なし、または --soak 台数 日.時:分:秒 を指定してください。");
+  throw new ArgumentException("引数なし、--recovery 台数、または --soak 台数 日.時:分:秒 を指定してください。");
 }
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
