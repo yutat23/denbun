@@ -585,10 +585,15 @@ function admissionSummary(admission) {
   if (!admission) return '';
   const parts = [];
   if (admission.pendingRegistrations != null) parts.push(msg('registrationPending', admission.pendingRegistrations));
-  for (const key of ['connectionLimit', 'duplicateId', 'rejected', 'timedOut', 'peerClosed', 'failed']) {
-    const failure = admission[key];
-    if (failure) parts.push(msg('admissionTotal', msg('admission_' + key), failure.count, formatSince(new Date(failure.lastAt))));
-  }
+  const add = (failure, label) => {
+    if (failure) parts.push(msg('admissionTotal', label, failure.count, formatSince(new Date(failure.lastAt))));
+  };
+  add(admission.connectionLimit, msg('admission_connectionLimit'));
+  add(admission.duplicateId, msg('admission_duplicateId'));
+  add(admission.rejected, msg('admission_rejected'));
+  add(admission.timedOut, msg('admission_timedOut'));
+  add(admission.peerClosed, msg('admission_peerClosed'));
+  add(admission.failed, msg('admission_failed'));
   return parts.length ? msg('serverAdmissions', parts.join(' · ')) : '';
 }
 

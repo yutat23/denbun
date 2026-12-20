@@ -14,14 +14,18 @@ public class AppScriptTests
     engine.Execute("""
         const formatSince = d => d.toISOString().slice(11, 16);
         const issue = {count: 2, lastAt: '2026-01-01T12:34:00Z'};
-        const summary = () => admissionSummary({pendingRegistrations:0, duplicateId:issue, connectionLimit:issue});
+        const summary = () => admissionSummary({pendingRegistrations:0, duplicateId:issue, connectionLimit:issue, timedOut:issue, peerClosed:issue, failed:issue, rejected:issue});
         """);
     Assert.Equal("", engine.Evaluate("admissionSummary({})").AsString());
     Assert.Contains("登録待ち 0 件", engine.Evaluate("summary()").AsString());
     Assert.Contains("ID 重複 累計 2 件（最終 12:34）", engine.Evaluate("summary()").AsString());
     engine.Execute("locale = 'en';");
     Assert.Contains("Connection limit: 2 total (last 12:34)", engine.Evaluate("summary()").AsString());
-    Assert.DoesNotContain("Registration rejected", engine.Evaluate("summary()").AsString());
+    foreach (var reason in new[] { "Registration rejected", "Registration timeout", "Peer closed before registration", "Registration error" })
+    {
+      Assert.Contains(reason, engine.Evaluate("summary()").AsString());
+    }
+    Assert.DoesNotContain("Registration rejected", engine.Evaluate("admissionSummary({duplicateId:issue})").AsString());
   }
 
   [Fact]

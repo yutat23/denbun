@@ -35,28 +35,32 @@ public sealed partial class Session
   {
     // 同期的に止まる判定も期限の対象にする。返信を終えるまでは一覧や一斉送信に含めない。
     _registrationTime = Stopwatch.StartNew();
-    var task = Task.Run(() => RegisterCoreAsync(reserve));
+    var task = Task.Run(() => RegisterWithinDeadlineAsync(reserve));
+    if (await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
+    {
+      var result = await task.ConfigureAwait(false);
+      return IsReceiving ? result : RegistrationResult.Stopped;
+    }
+
+    var timedOut = TryDisconnect();
+    task.Forget();
+    return timedOut ? RegistrationResult.TimedOut : RegistrationResult.Stopped;
+  }
+
+  private async Task<RegistrationResult> RegisterWithinDeadlineAsync(Func<Session, string, bool> reserve)
+  {
+    // 呼び出し側の再開を待たず、判定や返信が終わった時点で期限を確認する。
     try
     {
-      if (await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
-      {
-        var result = await task.ConfigureAwait(false);
-        if (result == RegistrationResult.Accepted || CanRegister)
-        {
-          return IsReceiving ? result : RegistrationResult.Stopped;
-        }
-      }
-
-      // 記録中に登録処理が戻っても、端末 ID の確保や成功返信を始めさせない。
-      var timedOut = TryDisconnect();
-      task.Forget();
-      return timedOut ? RegistrationResult.TimedOut : RegistrationResult.Stopped;
+      var result = await RegisterCoreAsync(reserve).ConfigureAwait(false);
+      return CanRegister ? result : RegistrationResult.TimedOut;
     }
     catch (Exception ex)
     {
+      var result = CanRegister ? RegistrationResult.Failed : RegistrationResult.TimedOut;
       // 登録電文やアプリの例外には認証情報が含まれることがある。
       _logger.LogDebug("{Name}: Registration of session {Id} failed ({Type})", _options.Name, Id, ex.GetType().Name);
-      return IsReceiving ? RegistrationResult.Failed : RegistrationResult.Stopped;
+      return result;
     }
   }
 
@@ -107,7 +111,7 @@ public sealed partial class Session
       await _wire.WriteAsync(data).ConfigureAwait(false);
     }
 
-    return CanRegister ? RegistrationResult.Accepted : RegistrationResult.TimedOut;
+    return RegistrationResult.Accepted;
   }
 
   private void CancelRegistration(CancellationTokenSource source)

@@ -366,11 +366,15 @@ public class TerminalTests
     Assert.Equal(snapshot with { PendingRegistrations = 0 }, server.GetAdmissionSnapshot());
   }
 
-  [Fact]
-  public async Task 登録拒否と重複を区別し電文や端末IDを記録しない()
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 登録拒否と重複を区別し電文や端末IDを記録しない(bool suppress)
   {
     var logger = new ListLogger<DenbunServer>();
-    await using var server = new DenbunServer(Options(), logger);
+    var options = Options();
+    options.SuppressMessageContent = suppress;
+    await using var server = new DenbunServer(options, logger);
     server.Handle((_, _, _) => Task.FromResult(Reply.None));
     await server.StartAsync();
     using var original = await OpenAsync(server);
@@ -386,8 +390,31 @@ public class TerminalTests
     Assert.Equal(1, snapshot.Rejected!.Count);
     Assert.Equal(1, snapshot.DuplicateId!.Count);
     Assert.DoesNotContain("SECRET", snapshot.ToString());
-    Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: Rejected"));
+    Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: Rejected (1 since"));
     Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: DuplicateId"));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("SECRET"));
+  }
+
+  [Fact]
+  public async Task 登録前の相手切断と登録処理の例外を別々に数える()
+  {
+    var options = Options();
+    options.RegisterAsync = (_, _) => throw new InvalidOperationException("SECRET");
+    var logger = new ListLogger<DenbunServer>();
+    await using var server = new DenbunServer(options, logger);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using (var peer = new TcpClient())
+    {
+      await peer.ConnectAsync(IPAddress.Loopback, server.Port);
+      peer.Client.Shutdown(SocketShutdown.Send);
+      await Wait.UntilAsync(() => server.GetAdmissionSnapshot().PeerClosed?.Count == 1, "登録前に切断");
+    }
+    using var failed = await OpenAsync(server);
+    await failed.WriteAsync("SECRET\r");
+    await failed.WaitForCloseAsync();
+    await server.StopAsync();
+    Assert.Equal(1, server.GetAdmissionSnapshot().Failed!.Count);
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("SECRET"));
   }
 

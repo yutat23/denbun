@@ -432,11 +432,11 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
             var count = _registrationWarnings[result].Record();
             if (count == 0)
             {
-              _logger.LogDebug("{Name}: Session {Id} registration failed: {Result}", Name, session.Id, result);
+              _logger.LogDebug("{Name}: Session {Id} registration failed: {Kind}", Name, session.Id, result);
             }
             else
             {
-              _logger.LogWarning("{Name}: Session {Id} registration failed: {Result} ({Count} since the last warning)",
+              _logger.LogWarning("{Name}: Session {Id} registration failed: {Kind} ({Failures} since the last warning)",
                   Name, session.Id, result, count);
             }
           }
