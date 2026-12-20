@@ -1,17 +1,19 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Denbun;
 
 /// <summary>DI に登録するクライアントを組み立てる。</summary>
 public sealed class DenbunBuilder
 {
-  private readonly DenbunRegistrations _registrations;
+  internal DenbunBuilder(IServiceCollection services) => Services = services;
 
-  internal DenbunBuilder(IServiceCollection services, DenbunRegistrations registrations)
+  // BuildServiceProvider は登録記述子をコピーする。既存のプロバイダーを変えないよう、変更時は記述子ごと差し替える。
+  internal DenbunRegistrations Registrations
   {
-    Services = services;
-    _registrations = registrations;
+    get => (DenbunRegistrations)Services.First(s => s.ServiceType == typeof(DenbunRegistrations)).ImplementationInstance!;
+    set => Services.Replace(ServiceDescriptor.Singleton(value));
   }
 
   /// <summary>登録先。</summary>
@@ -23,8 +25,8 @@ public sealed class DenbunBuilder
   /// </summary>
   public bool StartWithHost
   {
-    get => _registrations.StartWithHost;
-    set => _registrations.StartWithHost = value;
+    get => Registrations.StartWithHost;
+    set => Registrations = Registrations with { StartWithHost = value };
   }
 
   /// <summary>クライアントを登録する。</summary>
@@ -42,14 +44,15 @@ public sealed class DenbunBuilder
       throw new ArgumentNullException(nameof(options));
     }
 
-    if (_registrations.Clients.Any(c => c.Name == name))
+    var registrations = Registrations;
+    if (registrations.Clients.Any(c => c.Name == name))
     {
       throw new ArgumentException($"Client {name} is already registered.", nameof(name));
     }
 
     var registration = new ClientRegistration(name, options);
-    _registrations.Clients.Add(registration);
-    return new DenbunClientBuilder(registration);
+    Registrations = registrations with { Clients = [.. registrations.Clients, registration] };
+    return new DenbunClientBuilder(this, registrations.Clients.Length);
   }
 
   /// <summary>
@@ -103,18 +106,35 @@ public sealed class DenbunBuilder
 
   /// <summary>登録済みのクライアントに、定期照会などを追加する。設定ファイルから登録したものに使う。</summary>
   public DenbunClientBuilder Client(string name)
-      => new(_registrations.Clients.FirstOrDefault(c => c.Name == name)
-          ?? throw new ArgumentException($"Client {name} is not registered.", nameof(name)));
+  {
+    var index = Array.FindIndex(Registrations.Clients, c => c.Name == name);
+    return index >= 0 ? new DenbunClientBuilder(this, index)
+        : throw new ArgumentException($"Client {name} is not registered.", nameof(name));
+  }
 }
 
 /// <summary>登録したクライアント 1 つに、処理を追加する。</summary>
 public sealed class DenbunClientBuilder
 {
-  private readonly ClientRegistration _registration;
+  private readonly DenbunBuilder _builder;
+  private readonly int _index;
 
-  internal DenbunClientBuilder(ClientRegistration registration)
+  internal DenbunClientBuilder(DenbunBuilder builder, int index)
   {
-    _registration = registration;
+    _builder = builder;
+    _index = index;
+  }
+
+  private ClientRegistration Registration
+  {
+    get => _builder.Registrations.Clients[_index];
+    set
+    {
+      var registrations = _builder.Registrations;
+      var clients = registrations.Clients.ToArray();
+      clients[_index] = value;
+      _builder.Registrations = registrations with { Clients = clients };
+    }
   }
 
   /// <summary>
@@ -127,16 +147,22 @@ public sealed class DenbunClientBuilder
       throw new ArgumentNullException(nameof(configure));
     }
 
-    var options = _registration.Options.ValidatedCopy();
+    var options = Registration.Options.ValidatedCopy();
     configure(options);
-    _registration.Options = options;
+    Registration = Registration with { Options = options };
     return this;
   }
 
   /// <summary>クライアントを作った直後、開始する前に実行する処理を追加する。</summary>
   public DenbunClientBuilder Configure(Action<IServiceProvider, DenbunClient> configure)
   {
-    _registration.Configure.Add(configure ?? throw new ArgumentNullException(nameof(configure)));
+    if (configure is null)
+    {
+      throw new ArgumentNullException(nameof(configure));
+    }
+
+    var registration = Registration;
+    Registration = registration with { Configure = [.. registration.Configure, configure] };
     return this;
   }
 
@@ -225,25 +251,26 @@ public sealed class DenbunClientBuilder
       throw new ArgumentNullException(nameof(initialize));
     }
 
-    if (_registration.Initialize is not null || _registration.Options.InitializeAsync is not null)
+    var registration = Registration;
+    if (registration.Initialize is not null || registration.Options.InitializeAsync is not null)
     {
       throw new InvalidOperationException(
-          $"Client {_registration.Name} already has an initializer. Set only one of {nameof(ClientOptions.InitializeAsync)} and {nameof(OnInitialize)}.");
+          $"Client {registration.Name} already has an initializer. Set only one of {nameof(ClientOptions.InitializeAsync)} and {nameof(OnInitialize)}.");
     }
 
-    _registration.Initialize = initialize;
+    Registration = registration with { Initialize = initialize };
     return this;
   }
 }
 
-internal sealed class DenbunRegistrations
+internal sealed record DenbunRegistrations
 {
-  public bool StartWithHost { get; set; } = true;
+  public bool StartWithHost { get; init; } = true;
 
-  public List<ClientRegistration> Clients { get; } = [];
+  public ClientRegistration[] Clients { get; init; } = [];
 }
 
-internal sealed class ClientRegistration
+internal sealed record ClientRegistration
 {
   private ClientOptions _options = null!;
 
@@ -259,7 +286,7 @@ internal sealed class ClientRegistration
   public ClientOptions Options
   {
     get => _options;
-    set
+    init
     {
       try
       {
@@ -280,9 +307,9 @@ internal sealed class ClientRegistration
   }
 
   /// <summary><see cref="DenbunClientBuilder.OnInitialize"/> で設定した処理。</summary>
-  public Func<IServiceProvider, InitializationSession, CancellationToken, Task>? Initialize { get; set; }
+  public Func<IServiceProvider, InitializationSession, CancellationToken, Task>? Initialize { get; init; }
 
-  public List<Action<IServiceProvider, DenbunClient>> Configure { get; } = [];
+  public Action<IServiceProvider, DenbunClient>[] Configure { get; init; } = [];
 
   /// <summary>クライアントに渡す設定。DI のサービスを使う処理は、ここで設定に加える。</summary>
   public ClientOptions CreateOptions(IServiceProvider services)

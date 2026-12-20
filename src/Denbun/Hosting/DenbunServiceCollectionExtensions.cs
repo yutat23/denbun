@@ -24,16 +24,10 @@ public static class DenbunServiceCollectionExtensions
       throw new ArgumentNullException(nameof(configure));
     }
 
-    if (services.FirstOrDefault(static s => s.ServiceType == typeof(DenbunRegistrations))?.ImplementationInstance
-        is not DenbunRegistrations registrations)
-    {
-      registrations = new DenbunRegistrations();
-      services.AddSingleton(registrations);
-    }
-
+    services.TryAddSingleton(new DenbunRegistrations());
     services.TryAddSingleton<IDenbunClientRegistry, DenbunClientRegistry>();
     services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DenbunHostedService>());
-    configure(new DenbunBuilder(services, registrations));
+    configure(new DenbunBuilder(services));
     return services;
   }
 }

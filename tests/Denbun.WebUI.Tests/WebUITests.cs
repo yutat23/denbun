@@ -997,6 +997,33 @@ public class WebUITests
     Assert.Single(provider.GetRequiredService<DenbunWebUI>().GetStatuses());
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 先に構築した監視画面に別のプロバイダーのサーバーを混ぜない(bool factory)
+  {
+    var services = new ServiceCollection();
+    await using var original = new DenbunServer(new ServerOptions { Name = "Original", Framing = Framing.Delimited(Encoding.ASCII, "\r") });
+    await using var other = new DenbunServer(new ServerOptions { Name = "Other", Framing = Framing.Delimited(Encoding.ASCII, "\r") });
+    if (factory)
+    {
+      services.AddSingleton(_ => original);
+    }
+    else
+    {
+      services.AddSingleton(original);
+    }
+    services.AddDenbunWebUI();
+    await using var first = services.BuildServiceProvider();
+    services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
+    services.AddSingleton(other);
+    services.AddDenbunWebUI();
+    await using var second = services.BuildServiceProvider();
+    Assert.Equal("Original", Assert.Single(first.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
+    Assert.Same(original, first.GetRequiredService<DenbunServer>());
+    Assert.Equal("Other", Assert.Single(second.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
+  }
+
   [Fact]
   public async Task 監視だけが解決したシングルトンもコンテナーの終了時に停止する()
   {

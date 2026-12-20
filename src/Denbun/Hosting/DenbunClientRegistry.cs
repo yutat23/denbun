@@ -19,16 +19,16 @@ public interface IDenbunClientRegistry
 internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDisposable, IDisposable
 {
   // DI はサービスを同じスレッドで続けて解決するので、作っている途中の登録をスレッドごとに覚える。
-  // 別の DI コンテナーのクライアントを使うことは妨げないよう、登録ごとに見分ける
+  // 別の DI コンテナーのクライアントを使うことは妨げないよう、プロバイダーごとに見分ける
   [ThreadStatic]
-  private static HashSet<DenbunRegistrations>? t_building;
+  private static HashSet<IServiceProvider>? t_building;
 
   private readonly Dictionary<string, DenbunClient> _byName = [];
 
   public DenbunClientRegistry(DenbunRegistrations registrations, IServiceProvider services, ILoggerFactory? loggerFactory = null)
   {
     t_building ??= [];
-    if (!t_building.Add(registrations))
+    if (!t_building.Add(services))
     {
       // そのままでは、DI がこのクラスを作り直し続け、止まったように見えた後でスタックオーバーフローになる
       throw new InvalidOperationException(
@@ -68,7 +68,7 @@ internal sealed class DenbunClientRegistry : IDenbunClientRegistry, IAsyncDispos
     }
     finally
     {
-      t_building.Remove(registrations);
+      t_building.Remove(services);
       if (t_building.Count == 0)
       {
         t_building = null;

@@ -267,6 +267,37 @@ public class HostingTests
   }
 
   [Fact]
+  public async Task 一覧を再利用しても構築済みのプロバイダーの設定と処理は変わらない()
+  {
+    var services = new ServiceCollection();
+    DenbunClientBuilder? saved = null;
+    services.AddDenbun(d => saved = d.AddClient("A", Create.Options(1)));
+    await using var first = services.BuildServiceProvider();
+    var configured = 0;
+    services.AddDenbun(d =>
+    {
+      d.StartWithHost = false;
+      d.AddClient("B", Create.Options(2));
+      d.Client("A").ConfigureOptions(o => o.Port = 3).OnInitialize((_, _, _) => Task.CompletedTask);
+    });
+    saved!.Configure((_, _) => configured++);
+    await using var second = services.BuildServiceProvider();
+
+    var a = Assert.Single(first.GetRequiredService<IDenbunClientRegistry>().Clients);
+    Assert.Equal(1, a.GetOptions().Port);
+    Assert.Null(a.GetOptions().InitializeAsync);
+    Assert.True(first.GetRequiredService<DenbunRegistrations>().StartWithHost);
+    Assert.Equal(0, configured);
+
+    var clients = second.GetRequiredService<IDenbunClientRegistry>().Clients;
+    Assert.Equal(["A", "B"], clients.Select(c => c.Name));
+    Assert.Equal(3, clients[0].GetOptions().Port);
+    Assert.NotNull(clients[0].GetOptions().InitializeAsync);
+    Assert.False(second.GetRequiredService<DenbunRegistrations>().StartWithHost);
+    Assert.Equal(1, configured);
+  }
+
+  [Fact]
   public void 同期のDisposeでも例外にならない()
   {
     var services = new ServiceCollection();

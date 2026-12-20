@@ -29,9 +29,8 @@ public static class DenbunWebUIExtensions
 
     // 誤りは、ホストの起動を待たずに登録した時点で例外にする
     options = options.ValidatedCopy();
-    // 登録時点で有効期間が混在していた場合は、その後サービス一覧が変更されても一括解決しない。
-    var singletonOnly = services.Where(IsServer).All(static d => d.Lifetime == ServiceLifetime.Singleton);
     var slots = options.Enabled ? RegisterServerSlots(services) : [];
+    var registrations = services.Where(IsServer).ToArray();
     services.AddSingleton(provider =>
     {
       var ui = new DenbunWebUI(options, provider.GetService<ILoggerFactory>());
@@ -42,7 +41,7 @@ public static class DenbunWebUIExtensions
 
       // 後続のサービスが生成に失敗した場合に、購読だけが残らないよう、先に全件を解決する。
       var clients = provider.GetService<IDenbunClientRegistry>()?.Clients ?? [];
-      var servers = ResolveServers(provider, services, slots, singletonOnly).ToArray();
+      var servers = ResolveServers(provider, services, slots, registrations).ToArray();
       foreach (var client in clients)
       {
         ui.Add(client);
@@ -95,17 +94,19 @@ public static class DenbunWebUIExtensions
       => descriptor.ServiceType == typeof(DenbunServer) && !descriptor.IsKeyedService;
 
   private static IEnumerable<DenbunServer> ResolveServers(
-      IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots, bool singletonOnly)
+      IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots,
+      ServiceDescriptor[] registrations)
   {
-    // 個別に BuildServiceProvider した後も変更できるコレクションでは、登録一覧とプロバイダーが
-    // 一致するとは限らない。ホストが登録を確定し、シングルトンだけの場合に限り全件解決する。
-    var registrations = services.Where(IsServer).ToArray();
-    if (singletonOnly && services.IsReadOnly && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton)
-        && registrations.Any(d => d.ImplementationInstance is null && !slots.ContainsKey(d)))
+    // ホストがサービス一覧を確定し、有効期間が混在しないときだけ、後から登録したサーバーも解決する。
+    // 一覧からインスタンスを直接取り出さず、このプロバイダーの登録を使う。
+    if (services.IsReadOnly && provider.GetService<IHostEnvironment>() is not null
+        && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton)
+        && services.Where(IsServer).All(static d => d.Lifetime == ServiceLifetime.Singleton))
     {
       return provider.GetServices<DenbunServer>();
     }
 
+    // 直接 BuildServiceProvider を呼ぶ場合や有効期間が混在する場合、監視対象は登録時に確定する。
     var servers = new List<DenbunServer>();
     foreach (var registration in registrations)
     {
