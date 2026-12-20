@@ -571,6 +571,39 @@ public class AppScriptTests
     Assert.True(engine.Evaluate("[sent, reply, result].every(e => exportLines(e)[0].includes('端末 A #1 host'))").AsBoolean());
   }
 
+  [Theory]
+  [InlineData("ja")]
+  [InlineData("en")]
+  public void 操作追跡と保存で機器別に応答の欠落を判定し結果を変えない(string language)
+  {
+    var engine = Load("entryOf", "entriesOf", "addEntry", "removeEntries", "traceEntries", "traceHistoryNote",
+        "requestResult", "saveEntries", "exportLines", "deliveryText", "formatElapsed");
+    engine.SetValue("language", language);
+    engine.Execute("""
+        locale = language;
+        const logs = new Map(), targets = [], title = 'Trace', now = () => 0;
+        const formatDay = () => '', formatTime = formatDay, formatMs = formatDay, nameOf = formatDay, named = formatDay;
+        let saved;
+        const Blob = function(parts) { saved = parts.join(''); };
+        const URL = { createObjectURL() {} }, h = () => ({click(){}}), setTimeout = () => {};
+        const push = (target, seq, kind, other) => addEntry({target, seq, kind, at:seq, correlationId:9, ...other});
+        push('s0',1,'received',{session:2});
+        push('c0',2,'sending',{op:4});
+        push('c0',3,'received',{op:4});
+        push('c0',4,'completed',{op:4,responseFrames:1,ms:1});
+        push('c1',5,'sending',{op:4});
+        push('c1',6,'received',{op:4});
+        push('c1',7,'completed',{op:4,responseFrames:1,ms:1});
+        push('c1',8,'sending',{op:5});
+        push('c1',9,'completed',{op:5,responseFrames:0,ms:1});
+        push('s0',10,'requestFinished',{session:2,outcome:'succeeded',ms:5});
+        const note = () => traceHistoryNote(traceEntries(9));
+        """);
+    Assert.Equal("", engine.Evaluate("note()").AsString());
+    engine.Execute("removeEntries({c0:[2,3]}); saveEntries(traceEntries(9),9);");
+    Assert.True(engine.Evaluate("note() === msg('missingResponseHistory') && saved.includes(note()) && saved.includes(msg('success'))").AsBoolean());
+  }
+
   [Fact]
   public void 操作の追跡は表示中の絞り込みに関係なく同じ番号の通信だけを記録順に集める()
   {

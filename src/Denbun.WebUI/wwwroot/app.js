@@ -1184,6 +1184,18 @@ function traceStep(e, server) {
       h('span', null, data, e.truncated && h('small', null, msg('partial')))));
 }
 
+// 一つの追跡番号には複数の機器や操作が含まれる。応答数は送信先と操作番号の組ごとに確かめる。
+function traceHistoryNote(entries) {
+  let partial = !entries.some((e) => e.kind === 'received' && !e.op);
+  for (const e of entries) {
+    if (e.kind !== 'completed' || !e.op) continue;
+    const item = logs.get(e.target)?.ops.get(e.op);
+    if (e.responseFrames > (item?.received.length ?? 0)) return msg('missingResponseHistory');
+    if (!item?.sent.length) partial = true;
+  }
+  return partial ? msg('partialHistory') : '';
+}
+
 function renderTrace() {
   const entries = traceEntries(traceId);
   const start = entries.find((e) => e.kind === 'received' && !e.op);
@@ -1198,7 +1210,7 @@ function renderTrace() {
   ui.traceResult.textContent = end ? `${status}　${formatElapsed(end.ms)}` : status;
   const issues = entries.filter((e) => e.kind === 'failed' || e.kind === 'rejected').length;
   ui.traceNote.textContent = [
-    !start && msg('partialHistory'),
+    traceHistoryNote(entries),
     issues && msg('issues', issues),
     end?.outcome === 'unknown' && msg('checkState'),
   ].filter(Boolean).join('　');
@@ -1219,9 +1231,11 @@ function save() {
 
 function saveEntries(entries, id) {
   const list = id ? targets.filter((t) => entries.some((e) => e.target === t.id)) : selected ? targets.filter((t) => t.id === selected) : targets;
+  const historyNote = id && traceHistoryNote(entries);
   const text = [
     msg('exportTitle', title, id ? msg('operationSuffix', id) : ''),
     msg('savedAt', formatDay(now()), formatTime(now())),
+    ...(historyNote ? [historyNote] : []),
     ...list.map((t) => msg('targetAddress', t.name, addressOf(t))),
     ...(!id && selectedPeer ? [named(peerLabel(selectedPeer)) + (selectedSession ? msg('connectionSuffix', selectedSession) : '')] : []),
     '',

@@ -105,7 +105,7 @@ In the [three-tier sample](../../README.md#terminals-control-server-and-video-sw
 
 **Save operation** includes related traffic even from targets hidden by the filter. Here the input changed despite the missing reply. Check device state before resending. The poll after reconnection is a separate operation.
 
-The number in **Operation #** is the correlation ID (`CorrelationId`). It links a terminal request to related traffic within the same process. An operation ID (`OperationId`) identifies the sends, responses and result of one operation. See [Trace identifiers](../../docs/glossary.md#trace-identifiers). Only retained events appear in the trace or export. If the completion record remains after some or all responses expire, the history shows that responses are missing. With recording off, you can still see connection numbers, outcomes and elapsed times.
+The number in **Operation #** is the correlation ID (`CorrelationId`). It links a terminal request to related traffic within the same process. An operation ID (`OperationId`) identifies the sends, responses and result of one operation. See [Trace identifiers](../../docs/glossary.md#trace-identifiers). Only retained events appear in the trace or export. If the completion record remains after some or all responses expire, the history, operation trace and saved trace indicate that responses are missing. The operation outcome stays the same. With recording off, you can still see connection numbers, outcomes and elapsed times.
 
 ## Simulate faults
 
