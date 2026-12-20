@@ -11,9 +11,11 @@ public sealed class FakeDevice : IDisposable
   private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
   private readonly TcpListener _listener;
   private readonly TimeSpan _timeout;
+  private readonly bool _maskPayloads;
 
-  public FakeDevice(int port = 0, TimeSpan? timeout = null)
+  public FakeDevice(int port = 0, TimeSpan? timeout = null, bool maskPayloads = false)
   {
+    _maskPayloads = maskPayloads;
     _timeout = timeout ?? DefaultTimeout;
     if (_timeout.TotalMilliseconds is < 1 or > int.MaxValue)
     {
@@ -34,7 +36,7 @@ public sealed class FakeDevice : IDisposable
     using var deadline = new Deadline(_timeout, token);
     try
     {
-      return new Link(await _listener.AcceptTcpClientAsync(deadline.Token), _timeout);
+      return new Link(await _listener.AcceptTcpClientAsync(deadline.Token), _timeout, _maskPayloads);
     }
     catch (OperationCanceledException ex) when (deadline.TimedOut)
     {
@@ -71,6 +73,8 @@ public sealed class FakeDevice : IDisposable
     private static readonly Encoding Wire = Encoding.GetEncoding(
         Encoding.Latin1.CodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     private readonly TcpClient _tcp;
+    private readonly WireDiagnostic _diagnostic;
+    private readonly bool _maskPayloads;
     private readonly TimeSpan _timeout;
     private readonly List<byte> _received = [];
     private readonly byte[] _buffer = new byte[4096];
@@ -94,11 +98,13 @@ public sealed class FakeDevice : IDisposable
       public void Dispose() => Volatile.Write(ref _link._reading, 0);
     }
 
-    public Link(TcpClient tcp) : this(tcp, DefaultTimeout) { }
+    public Link(TcpClient tcp, bool maskPayloads = false) : this(tcp, DefaultTimeout, maskPayloads) { }
 
-    internal Link(TcpClient tcp, TimeSpan timeout)
+    internal Link(TcpClient tcp, TimeSpan timeout, bool maskPayloads)
     {
       _tcp = tcp;
+      _maskPayloads = maskPayloads;
+      _diagnostic = new WireDiagnostic(maskPayloads);
       _timeout = timeout;
     }
 
@@ -107,9 +113,22 @@ public sealed class FakeDevice : IDisposable
 
     private ReadOnlySpan<byte> Pending => CollectionsMarshal.AsSpan(_received);
 
+    private byte[] Encode(string text)
+    {
+      try
+      {
+        return Wire.GetBytes(text);
+      }
+      catch (EncoderFallbackException) when (_maskPayloads)
+      {
+        // 元の例外は変換できなかった文字を含む。
+        throw new EncoderFallbackException("Cannot encode the redacted payload as Latin-1.");
+      }
+    }
+
     /// <summary>終端を含め、次のバイト列を照合する。後続分は次の受信に残す。</summary>
     public Task ExpectAsync(string expected, CancellationToken token = default)
-        => ExpectAsync(Wire.GetBytes(expected), token);
+        => ExpectAsync(Encode(expected), token);
 
     public async Task ExpectAsync(byte[] expected, CancellationToken token = default)
     {
@@ -151,7 +170,7 @@ public sealed class FakeDevice : IDisposable
 
       _received.RemoveRange(0, matched);
 
-      string Difference() => WireDiagnostic.Difference(expected, Pending, matched);
+      string Difference() => _diagnostic.Difference(expected, Pending, matched);
     }
 
     /// <summary>指定した終端まで 1 件受信する。戻り値には終端を含めない。</summary>
@@ -160,7 +179,7 @@ public sealed class FakeDevice : IDisposable
       using var read = new ReadScope(this);
       ArgumentException.ThrowIfNullOrEmpty(terminator);
       token.ThrowIfCancellationRequested();
-      var delimiter = Wire.GetBytes(terminator);
+      var delimiter = Encode(terminator);
       using var deadline = new Deadline(_timeout, token);
       var start = 0;
       while (true)
@@ -203,7 +222,7 @@ public sealed class FakeDevice : IDisposable
       }
       catch (OperationCanceledException ex) when (deadline.TimedOut)
       {
-        throw new TimeoutException($"Timed out receiving data. {WireDiagnostic.Buffered(Pending)}", ex);
+        throw new TimeoutException($"Timed out receiving data. {_diagnostic.Buffered(Pending)}", ex);
       }
 
       if (count == 0)
@@ -228,12 +247,12 @@ public sealed class FakeDevice : IDisposable
 
       if (_received.Count != 0)
       {
-        throw new InvalidDataException("Received data while expecting silence. " + WireDiagnostic.Buffered(Pending));
+        throw new InvalidDataException("Received data while expecting silence. " + _diagnostic.Buffered(Pending));
       }
     }
 
     public Task WriteAsync(string text, CancellationToken token = default)
-        => WriteBytesAsync(Wire.GetBytes(text), token);
+        => WriteBytesAsync(Encode(text), token);
 
     public async Task WriteBytesAsync(byte[] data, CancellationToken token = default)
     {
@@ -249,17 +268,48 @@ public sealed class FakeDevice : IDisposable
       }
     }
 
-    public async Task WaitForCloseAsync(CancellationToken token = default) => await ReadToEndAsync(token);
-
-    /// <summary>切断されるまでに届いた残りを返す。RST も切断として扱う。</summary>
-    public async Task<string> ReadToEndAsync(CancellationToken token = default)
+    /// <summary>未消費のデータも追加の送信もなく、相手が送信を正常に終了することを確認する。</summary>
+    public async Task ExpectCloseAsync(CancellationToken token = default)
     {
       using var read = new ReadScope(this);
+      token.ThrowIfCancellationRequested();
+      if (_received.Count == 0)
+      {
+        using var deadline = new Deadline(_timeout, token);
+        try
+        {
+          await ReceiveAsync(deadline);
+        }
+        catch (EndOfStreamException)
+        {
+          return;
+        }
+      }
+
+      throw new InvalidDataException("Unexpected data before EOF. " + _diagnostic.Buffered(Pending));
+    }
+
+    /// <summary>追加の送信を読み捨てて切断を待つ。</summary>
+    public async Task WaitForCloseAsync(CancellationToken token = default)
+        => await DrainAsync(discard: true, token);
+
+    /// <summary>切断までに届いた残りをそのまま返す。診断をマスクしていても戻り値には適用しない。</summary>
+    public Task<string> ReadToEndAsync(CancellationToken token = default) => DrainAsync(discard: false, token);
+
+    private async Task<string> DrainAsync(bool discard, CancellationToken token)
+    {
+      using var read = new ReadScope(this);
+      token.ThrowIfCancellationRequested();
       using var deadline = new Deadline(_timeout, token);
       try
       {
         while (true)
         {
+          if (discard)
+          {
+            _received.Clear();
+          }
+
           await ReceiveAsync(deadline);
         }
       }

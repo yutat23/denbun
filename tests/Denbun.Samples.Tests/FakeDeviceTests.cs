@@ -156,6 +156,72 @@ public sealed class FakeDeviceTests
     await link.ExpectAsync("X\r");
   }
 
+  [Fact]
+  public async Task 余分な送信があれば切断を待たずに失敗してデータを保持する()
+  {
+    using var device = new FakeDevice();
+    using var peer = await ConnectAsync(device);
+    using var link = await device.AcceptAsync();
+    var close = link.ExpectCloseAsync();
+    await peer.WriteAsync("X");
+    var error = await Assert.ThrowsAsync<InvalidDataException>(() => close);
+    Assert.Contains("[58]", error.Message);
+    await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectCloseAsync());
+    await link.ExpectAsync("X");
+    peer.ShutdownSend();
+    await link.ExpectCloseAsync();
+  }
+
+  [Fact]
+  public async Task 切断の検証を中止しても同じ接続で受信できる()
+  {
+    using var device = new FakeDevice();
+    using var peer = await ConnectAsync(device);
+    using var link = await device.AcceptAsync();
+    using var stop = new CancellationTokenSource();
+    var close = link.ExpectCloseAsync(stop.Token);
+    await Assert.ThrowsAsync<InvalidOperationException>(() => link.ReadAsync());
+    stop.Cancel();
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => close);
+    await peer.WriteAsync("A");
+    await link.ExpectAsync("A");
+  }
+
+  [Fact]
+  public async Task マスクした機器では再接続後も診断に期待値と受信値を含めない()
+  {
+    using var device = new FakeDevice(maskPayloads: true);
+    for (var i = 0; i < 2; i++)
+    {
+      using var peer = await ConnectAsync(device);
+      using var link = await device.AcceptAsync();
+      await peer.WriteAsync("123456\r");
+      peer.ShutdownSend();
+      Redacted(await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectAsync("123457\r")));
+      Redacted(await Assert.ThrowsAsync<InvalidDataException>(() => link.AssertSilentAsync(0)));
+      Redacted(await Assert.ThrowsAsync<InvalidDataException>(() => link.ExpectCloseAsync()));
+      Redacted(await Assert.ThrowsAsync<EndOfStreamException>(() => link.ExpectAsync("123456\r\n")));
+      await link.ExpectAsync("123456\r");
+    }
+  }
+
+  [Fact]
+  public async Task マスクは期限切れの内部例外にも適用する()
+  {
+    using var device = new FakeDevice(timeout: TimeSpan.FromSeconds(1), maskPayloads: true);
+    using var peer = await ConnectAsync(device);
+    using var link = await device.AcceptAsync();
+    await peer.WriteAsync("123456");
+    Redacted(await Assert.ThrowsAsync<TimeoutException>(() => link.ExpectAsync("123456\r")));
+  }
+
+  private static void Redacted(Exception error)
+  {
+    Assert.Contains("redacted", error.Message);
+    Assert.DoesNotContain("12345", error.ToString());
+    Assert.DoesNotContain("3132333435", error.ToString());
+  }
+
   private static async Task<FakeDevice.Link> ConnectAsync(FakeDevice device)
   {
     var tcp = new TcpClient();

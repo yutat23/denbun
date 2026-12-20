@@ -2,11 +2,16 @@ using System.Text;
 
 namespace Denbun.Testing;
 
-internal static class WireDiagnostic
+internal sealed class WireDiagnostic(bool maskPayloads)
 {
   // TCP の受信単位で表示が変わらないよう、実値は最初の相違バイトまでに限る。
-  public static string Difference(ReadOnlySpan<byte> expected, ReadOnlySpan<byte> received, int index)
+  public string Difference(ReadOnlySpan<byte> expected, ReadOnlySpan<byte> received, int index)
   {
+    if (maskPayloads)
+    {
+      return "Payloads redacted.";
+    }
+
     var start = Math.Max(0, index - 16);
     var end = index + Math.Min(17, expected.Length - index);
     var actual = received[..Math.Min(received.Length, index + 1)];
@@ -14,7 +19,8 @@ internal static class WireDiagnostic
     return $"Byte {index + 1} (1-based). Expected {Describe(expected, start, end)}, {label} {Describe(actual, start, end)}.";
   }
 
-  public static string Buffered(ReadOnlySpan<byte> data) => $"Buffered {Describe(data, 0, 32)}.";
+  public string Buffered(ReadOnlySpan<byte> data)
+      => maskPayloads ? "Payloads redacted." : $"Buffered {Describe(data, 0, 32)}.";
 
   private static string Describe(ReadOnlySpan<byte> data, int start, int end)
   {
