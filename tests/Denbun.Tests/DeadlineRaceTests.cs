@@ -172,7 +172,7 @@ public class DeadlineRaceTests
   [InlineData(null, 100, false)]
   [InlineData(100, null, false)]
   public void 要求の書き込みと応答の両方が期限内に終わった場合だけ成功する(int? written, int? answered, bool expected)
-      => Assert.Equal(expected, Connection.IsFinishedInTime(
+      => Assert.Equal(expected, OperationExchange.IsFinishedInTime(
           written is int w ? TimeSpan.FromMilliseconds(w) : null, true,
           answered is int a ? TimeSpan.FromMilliseconds(a) : null, Timeout));
 
@@ -182,7 +182,7 @@ public class DeadlineRaceTests
   [InlineData(201, false)]
   [InlineData(null, false)]
   public void 片道送信も判定時点ではなく書き込み完了時刻で期限を判定する(int? written, bool expected)
-      => Assert.Equal(expected, Connection.IsFinishedInTime(
+      => Assert.Equal(expected, OperationExchange.IsFinishedInTime(
           written is int w ? TimeSpan.FromMilliseconds(w) : null, false, null, Timeout));
 
   [Fact]
