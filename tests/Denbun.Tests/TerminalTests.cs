@@ -378,6 +378,46 @@ public class TerminalTests
   }
 
   [Fact]
+  public async Task 登録期限切れの記録中に許可が返っても成功を返信しない()
+  {
+    var expired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var release = new ManualResetEventSlim();
+    var logger = new CallbackLogger<DenbunServer>(message =>
+    {
+      if (message.Contains("timed out or was stopped"))
+      {
+        expired.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    });
+    var options = Options();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    options.RegistrationTimeout = TimeSpan.FromMilliseconds(500);
+    options.RegisterAsync = async (_, _) =>
+    {
+      entered.TrySetResult();
+      await expired.Task.WaitAsync(Wait.Limit);
+      return new TerminalRegistration("A", Reply.Text("READY"));
+    };
+    await using var server = new DenbunServer(options, logger);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await OpenAsync(server);
+    try
+    {
+      await link.WriteAsync("HELLO A\r");
+      await entered.Task.WaitAsync(Wait.Limit);
+      await expired.Task.WaitAsync(Wait.Limit);
+      Assert.Empty(await link.ReadToEndAsync());
+      Assert.Empty(server.Sessions);
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
+  [Fact]
   public async Task 未登録と拒否と時間切れの接続は通常の処理に渡さない()
   {
     var options = Options();

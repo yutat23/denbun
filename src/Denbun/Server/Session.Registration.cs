@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace Denbun;
@@ -8,6 +9,7 @@ public sealed record TerminalRegistration(string TerminalId, Reply Reply);
 public sealed partial class Session
 {
   private volatile bool _ready;
+  private Stopwatch? _registrationTime;
 
   /// <summary>アプリが最初の電文から決めた端末 ID。登録を使わない場合は null。</summary>
   public string? TerminalId { get; internal set; }
@@ -16,20 +18,29 @@ public sealed partial class Session
 
   internal bool IsReady => _ready && IsReceiving;
 
+  internal bool CanRegister => IsReceiving && _registrationTime?.Elapsed < _options.RegistrationTimeout;
+
   internal async Task<bool> RegisterAsync(Func<Session, string, bool> reserve)
   {
     // 同期的に止まる判定も期限の対象にする。返信を終えるまでは一覧や一斉送信に含めない。
+    _registrationTime = Stopwatch.StartNew();
     var task = Task.Run(() => RegisterCoreAsync(reserve));
     try
     {
-      if (!await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
+      if (await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
       {
-        task.Forget();
-        _logger.LogDebug("{Name}: Registration of session {Id} timed out or was stopped", _options.Name, Id);
-        return false;
+        var accepted = await task.ConfigureAwait(false);
+        if (accepted || CanRegister)
+        {
+          return accepted && IsReceiving;
+        }
       }
 
-      return await task.ConfigureAwait(false) && IsReceiving;
+      // 記録中に登録処理が戻っても、端末 ID の確保や成功返信を始めさせない。
+      Disconnect();
+      task.Forget();
+      _logger.LogDebug("{Name}: Registration of session {Id} timed out or was stopped", _options.Name, Id);
+      return false;
     }
     catch (Exception ex)
     {
@@ -59,7 +70,7 @@ public sealed partial class Session
     var registrationClosing = new CancellationTokenSource();
     _closing.Token.Register(() => Task.Run(() => CancelRegistration(registrationClosing)).Forget());
     // 電文の切り出しが停止や期限切れをまたいだ場合は、アプリの登録処理を開始しない。
-    if (!IsReceiving)
+    if (!CanRegister)
     {
       return false;
     }
@@ -73,10 +84,16 @@ public sealed partial class Session
     if (!registration.Reply.IsNone)
     {
       var (data, _) = registration.Reply.Encode(_options.Framing!);
+      // エンコード中に期限を過ぎることもある。タイマーの実行が遅れても返信しない。
+      if (!CanRegister)
+      {
+        return false;
+      }
+
       await _wire.WriteAsync(data).ConfigureAwait(false);
     }
 
-    return true;
+    return CanRegister;
   }
 
   private void CancelRegistration(CancellationTokenSource source)

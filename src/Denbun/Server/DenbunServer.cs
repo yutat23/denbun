@@ -180,7 +180,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   {
     lock (_gate)
     {
-      if (!session.IsReceiving || _sessions.Values.Any(entry => entry.Session.IsReceiving && entry.Session.TerminalId == id))
+      if (_sessions.Values.Any(entry => entry.Session.IsReceiving && entry.Session.TerminalId == id) || !session.CanRegister)
       {
         return false;
       }
