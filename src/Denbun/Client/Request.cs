@@ -197,6 +197,6 @@ public sealed class Response
   /// <summary>操作中に届いた電文。届いた順に並ぶ。</summary>
   public IReadOnlyList<Frame> Frames { get; }
 
-  /// <summary>最後の電文。<see cref="Request.Until"/> を使わない場合は唯一の応答。</summary>
+  /// <summary>応答の最後の電文。先行電文への応答も含めた一覧は <see cref="Frames"/>。</summary>
   public Frame Last => Frames[Frames.Count - 1];
 }

@@ -273,6 +273,57 @@ public class SendIntervalTests
     Assert.Equal(["ERR", "ok"], (await request).Frames.Select(f => f.Text));
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 最終送信前に到着した未読応答で照会を完了せず次の操作にも渡さない(bool split)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.SendInterval = TimeSpan.FromMilliseconds(400);
+      o.Classify = f => f.Text == "N" ? FrameKind.Notification : FrameKind.Response;
+    });
+    using var link = await device.AcceptAsync();
+    var recording = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var resume = new ManualResetEventSlim();
+    client.Traced += (_, e) =>
+    {
+      if (e is { Kind: TraceKind.Received, Frame.Text: "N" })
+      {
+        recording.TrySetResult();
+        resume.Wait(Wait.Limit);
+      }
+    };
+
+    var request = client.RequestAsync(Request.Create("GET").PrecededBy("SET"));
+    var next = client.RequestAsync("NEXT");
+    try
+    {
+      Assert.Equal("SET", await link.ReadAsync());
+      await link.WriteAsync("N\r");
+      await recording.Task.WaitAsync(Wait.Limit);
+      // 通知の記録が止まっている間に、別の書き込みで SET の応答が届く。
+      if (!split)
+    {
+      await link.AssertSilentAsync(500);
+    }
+    await link.WriteAsync(split ? "ER" : "ERR\r");
+      await link.AssertSilentAsync(80);
+      Assert.Equal("GET", await link.ReadAsync());
+    }
+    finally
+    {
+      resume.Set();
+    }
+
+    await link.WriteAsync(split ? "R\rok\r" : "ok\r");
+    Assert.Equal(["ERR", "ok"], (await request.WaitAsync(Wait.Limit)).Frames.Select(f => f.Text));
+    Assert.Equal("NEXT", await link.ReadAsync());
+    await link.WriteAsync("next-result\r");
+    Assert.Equal("next-result", (await next.WaitAsync(Wait.Limit)).Text);
+  }
+
   [Fact]
   public async Task 分けて送る途中で切れても_書き込めた電文は数える()
   {

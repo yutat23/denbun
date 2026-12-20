@@ -484,7 +484,7 @@ var options = new ClientOptions
 - Use 0 (no interval, the default) or at least 1 millisecond. Timeouts and polling intervals must also be at least 1 millisecond. Negative values and positive values under 1 millisecond are configuration errors. The actual wait can be longer than specified, depending on the OS timer and load.
 - It applies to every write: requests, one-way messages, the gaps between `PrecededBy` messages, replies to device requests, and sends in `InitializeAsync`. The first message on a new connection is not delayed, unless `InitializeAsync` (see [Logging in after connecting](#logging-in-after-connecting)) sent or received something.
 - Waiting before a request starts counts toward `QueueTimeout`. Waiting between `PrecededBy` messages does not count toward `ResponseTimeout`.
-- With `PrecededBy`, responses that arrive before the last message starts are kept in `response.Frames`, but they do not complete the request.
+- With `PrecededBy`, replies to earlier writes already readable on the socket just before the final write stay in `response.Frames` without completing the request. This includes replies that have only partially arrived. Timing alone cannot identify late replies. Use an `Until` condition that matches only the query response.
 - If the device also needs the interval before the first message on a new connection, wait in initialization (`InitializeAsync = (_, token) => Task.Delay(TimeSpan.FromMilliseconds(600), token)`). This also applies to the first connection. Notifications or requests the device sends during the wait may be dropped as part of [initialization](#logging-in-after-connecting).
 
 ### Replying to requests from the device

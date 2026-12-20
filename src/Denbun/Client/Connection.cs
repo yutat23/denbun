@@ -305,6 +305,12 @@ internal sealed class Connection
             throw new TimeoutException("The response deadline elapsed before the next message.");
           }
 
+          if (isLast && exchange.Operation.ExpectsResponse)
+          {
+            // 操作開始時の未読分も含む。後から読み取っても、最後の電文の応答にはしない。
+            exchange.BeforeLast = _wire.Available;
+          }
+
           exchange.Logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
           exchange.IsLastMessageStarted = isLast;
         }
@@ -627,7 +633,8 @@ internal sealed class Connection
         lock (_gate)
         {
           // 次の要求が始まり得る間は、読み取りと送信開始を同じロックで確定する。
-          peek = _beforeRequest > 0 || _current is not { Operation.ExpectsResponse: true, IsAnswered: false };
+          peek = _beforeRequest > 0 || _current is not
+              { Operation.ExpectsResponse: true, IsAnswered: false, IsLastMessageStarted: true, BeforeLast: 0 };
         }
 
         var count = await (peek ? _wire.PeekAsync(buffer) : _wire.ReadAsync(buffer)).ConfigureAwait(false);
@@ -646,14 +653,20 @@ internal sealed class Connection
         {
           // Peek 中に送信が始まった場合も、先行電文と本来の応答を別の読み取りにする。
           var early = _beforeRequest > 0;
+          var beforeLast = _current?.BeforeLast ?? 0;
           if (peek)
           {
-            count = _wire.ReadAvailable(buffer, early ? _beforeRequest : buffer.Length);
+            var limit = early ? _beforeRequest : beforeLast > 0 ? beforeLast : buffer.Length;
+            count = _wire.ReadAvailable(buffer, limit);
             _beforeRequest = Math.Max(0, _beforeRequest - count);
+            if (_current is { } current && beforeLast > 0)
+            {
+              current.BeforeLast = Math.Max(0, beforeLast - count);
+            }
           }
 
           exchange = early ? null : _current;
-          canComplete = exchange is { IsLastMessageStarted: true };
+          canComplete = beforeLast == 0 && exchange is { IsLastMessageStarted: true };
           logged = exchange?.Logged.Task ?? Task.CompletedTask;
         }
 
@@ -773,7 +786,7 @@ internal sealed class Connection
   /// <summary>届いた電文を、実行中の操作の応答か、それ以外かに振り分ける。</summary>
   /// <param name="frame">届いた電文。</param>
   /// <param name="exchange">読み取った時点で実行中だった操作。</param>
-  /// <param name="canComplete">読み取った時点で、その操作の最後の電文を書き始めていたか。</param>
+  /// <param name="canComplete">最後の電文の送信前に受信済みだった分を除き、この応答で操作を完了できるか。</param>
   /// <param name="fromPreviousOperation">前の操作中に届き始め、操作が終わってから完成したか。</param>
   private void Dispatch(Frame frame, Exchange? exchange, bool canComplete, bool fromPreviousOperation = false)
   {
@@ -1139,6 +1152,9 @@ internal sealed class Connection
 
     /// <summary>最後の電文を書き始めたか。ロックの中で読み書きする。</summary>
     public bool IsLastMessageStarted { get; set; }
+
+    /// <summary>分割送信の最後の書き込み前にソケットで読み取り可能だった分の残り。</summary>
+    public int BeforeLast { get; set; }
 
     // 経過時間、期限と比べる時間、応答がそろった時点の時間は、すべてこの時計で測る。起点がずれると、期限の境界で判定が食い違う
     private readonly Stopwatch _running = Stopwatch.StartNew();
