@@ -197,11 +197,13 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  public void Completed(Operation operation, TimeSpan elapsed)
+  public void Completed(Operation operation, TimeSpan elapsed, int responseFrameCount)
   {
     if (trace.IsEnabled)
     {
-      trace.Publish(CreateTrace(TraceKind.Completed, operation, elapsed));
+      var e = CreateTrace(TraceKind.Completed, operation, elapsed);
+      e.ResponseFrameCount = responseFrameCount;
+      trace.Publish(e);
     }
   }
 

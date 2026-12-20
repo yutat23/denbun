@@ -411,10 +411,35 @@ public class AppScriptTests
   [InlineData("""{ "type": "op", "sent": [], "received": [], "result": { "kind": "failed", "messages": ["S"] } }""", true)]
   [InlineData("""{ "type": "op", "sent": [{ "kind": "sending" }], "received": [], "result": { "kind": "completed" } }""", true)]
   [InlineData("""{ "type": "event" }""", true)]
-  public void 送信の記録が消えて結果だけが残った成功は_応答を待たない電文に見えないよう出さない(string item, bool expected)
+  public void 応答電文数のない完了記録だけが残った場合は表示しない(string item, bool expected)
   {
     var engine = Load("isFailed", "hasRecord");
     Assert.Equal(expected, engine.Evaluate($"hasRecord({item})").AsBoolean());
+  }
+
+  [Fact]
+  public void 履歴の上限で応答が消えた照会は片道送信と区別する()
+  {
+    var engine = Load("addEntry", "removeEntries", "entriesOf", "outcomeOf", "hasRecord", "isFailed", "answerOf");
+    engine.Execute("""
+        const logs = new Map();
+        const h = (tag, attributes, ...children) => children.join('');
+        const receivedLines = (entries) => entries.map(e => e.text);
+        const add = (seq, kind, other = {}) => addEntry({seq, kind, target: 'c0', at: seq, op: 1, ...other});
+        const item = () => logs.get('c0').items[0];
+        const shown = () => outcomeOf(item()).join('');
+        add(1, 'sending');
+        add(2, 'received', {text: 'A', hex:'41'});
+        add(3, 'received', {text: 'B', hex:'42'});
+        add(4, 'completed', {responseFrames:2});
+        """);
+    Assert.Equal("AB", engine.Evaluate("shown()").AsString());
+    engine.Execute("removeEntries({c0:[1,2]});");
+    Assert.True(engine.Evaluate("shown() === msg('missingResponseHistory')+'B' && answerOf(item()) === null").AsBoolean());
+    engine.Execute("removeEntries({c0:[3]});");
+    Assert.True(engine.Evaluate("hasRecord(item()) && shown() === msg('missingResponseHistory')").AsBoolean());
+    engine.Execute("logs.clear(); add(5, 'completed', {responseFrames:0});");
+    Assert.True(engine.Evaluate("hasRecord(item()) && shown() === msg('sentWithoutReply')").AsBoolean());
   }
 
   public static TheoryData<string, string[], int, string, string> Sending => new()

@@ -476,7 +476,7 @@ internal sealed class Connection
     }
 
     MarkAnswered(operation);
-    _monitor.Completed(operation, elapsed);
+    _monitor.Completed(operation, elapsed, response.Frames.Count);
     operation.Succeed(result);
   }
 

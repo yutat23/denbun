@@ -28,6 +28,8 @@ internal sealed record Entry
 
   public int? Written { get; init; }
 
+  public int? ResponseFrames { get; init; }
+
   public string[]? Messages { get; init; }
 
   /// <summary>長いため、文字列または 16 進の一部を省いたか。</summary>

@@ -102,6 +102,7 @@ internal abstract class Target(string id, History history, bool recordMessages, 
       Poll = e.IsPoll,
       Planned = e.PlannedMessages,
       Written = e.WrittenMessages,
+      ResponseFrames = e.ResponseFrameCount,
       Messages = RecordMessages && e.Messages.Count > 0 ? [.. e.Messages.Select(Shorten)] : null,
       Truncated = RecordMessages
           && (payload.Length > MaxHexBytes || e.Messages.Any(static m => m.Length > MaxTextLength) || e.Frame?.Text.Length > MaxTextLength),

@@ -420,6 +420,32 @@ public class WebUITests
     Assert.True(entries[1].GetProperty("raw").GetBoolean());
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 履歴が完了だけでも応答電文数が画面に届く(bool request)
+  {
+    await using var site = await Site.StartAsync(o =>
+    {
+      o.HistoryCapacity = 1;
+      o.RecordMessages = false;
+    });
+    if (request)
+    {
+      await site.Client.RequestAsync("TEXT");
+    }
+    else
+    {
+      await site.Client.SendAsync("SILENT");
+    }
+
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    var completed = Assert.Single((await stream.ReadAsync()).Data.GetProperty("entries").EnumerateArray());
+    Assert.Equal("completed", completed.GetProperty("kind").GetString());
+    Assert.Equal(request ? 1 : 0, completed.GetProperty("responseFrames").GetInt32());
+  }
+
   [Fact]
   public async Task 送る予定の電文数と_書き込みを終えた電文数が画面に届く()
   {

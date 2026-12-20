@@ -71,6 +71,9 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>定期照会による操作か。</summary>
   public bool IsPoll { get; internal set; }
 
+  /// <summary>成功した操作の応答電文数。片道送信は 0。<see cref="TraceKind.Completed"/> 以外では null。</summary>
+  public int? ResponseFrameCount { get; internal set; }
+
   /// <summary>
   /// クライアントまたはセッションの操作で送る予定の電文数(<see cref="Request.PrecededBy(string[])"/> などで先に送る電文を含む)。
   /// 操作の <see cref="TraceKind.Sending"/>、<see cref="TraceKind.Completed"/>、<see cref="TraceKind.Rejected"/>、<see cref="TraceKind.Failed"/> に入る。

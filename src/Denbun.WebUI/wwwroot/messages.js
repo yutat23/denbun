@@ -35,6 +35,7 @@ const messages = {
   received: { ja: '受信', en: 'Received' },
   terminalLabel: { ja: '端末 {0} · ', en: 'Terminal {0} · ' },
   waitingResponse: { ja: '応答を待っています', en: 'Waiting for a response' },
+  missingResponseHistory: { ja: '履歴に残っていない応答があります', en: 'Some or all responses are no longer in the history' },
   sentWithoutReply: { ja: '送信しました(応答を待たない電文)', en: 'Sent (no response expected)' },
   possiblySent: { ja: '機器に届いた可能性があります', en: 'The message may have reached the device' },
   notSentToDevice: { ja: '機器には送っていません', en: 'Not sent to the device' },

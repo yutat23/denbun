@@ -140,8 +140,8 @@ function searchText(item) {
   return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, errorText(e), e.correlationId && msg('operation', e.correlationId), e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
 }
 
-/** 件数の上限で、結果だけが残った操作は出さない。応答を待たない電文と見分けられない。送信前に失敗した操作は、結果だけでも出す。 */
-const hasRecord = (item) => item.type !== 'op' || item.sent.length > 0 || item.received.length > 0 || isFailed(item);
+/** 完了だけが残った場合も、応答電文数から片道送信と照会を区別できれば表示する。 */
+const hasRecord = (item) => item.type !== 'op' || item.sent.length > 0 || item.received.length > 0 || item.result?.responseFrames != null || isFailed(item);
 
 function visibleItems() {
   const lists = selected ? [logs.get(selected)?.items ?? []] : [...logs.values()].map((log) => log.items);
@@ -160,7 +160,7 @@ function visibleItems() {
  * 定期照会の応答を比べるための値。文字にできないバイトの違いや、終端の違いも見落とさないよう、バイト列と終端で比べる。
  * 内容を記録していない場合や、長くて一部を省いた場合は、比べられないので null。
  */
-const answerOf = (item) => item.received.some((e) => e.hex == null || e.truncated)
+const answerOf = (item) => item.result?.responseFrames > item.received.length || item.received.some((e) => e.hex == null || e.truncated)
   ? null
   : JSON.stringify(item.received.map((e) => [e.hex, e.terminator ?? '']));
 
@@ -295,7 +295,13 @@ function outcomeOf(item) {
   const result = item.result;
   const received = receivedLines(item.received);
   if (!result) return received.length ? received : [h('span', { class: 'line note' }, item.sent.length ? msg('waitingResponse') : '')];
-  if (result.kind === 'completed') return received.length ? received : [h('span', { class: 'line note' }, msg('sentWithoutReply'))];
+  if (result.kind === 'completed') {
+    if (result.responseFrames === 0) return [h('span', { class: 'line note' }, msg('sentWithoutReply'))];
+    if (!received.length || result.responseFrames > item.received.length) {
+      received.unshift(h('span', { class: 'line note' }, msg('missingResponseHistory')));
+    }
+    return received;
+  }
   return [
     ...received,
     h('span', { class: 'line fail' }, h('span', { class: 'arrow fail' }, '✕'), failureOf(result)),
