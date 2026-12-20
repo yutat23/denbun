@@ -18,8 +18,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   private readonly ILogger _logger;
   private readonly TraceSource _trace;
   private readonly ClientMonitor _monitor;
-  private readonly CallbackPump<Frame> _notifications;
-  private readonly NotificationMonitor _notificationMonitor = new();
+  private readonly NotificationMonitor _notifications;
   private readonly CallbackPump<ConnectionStateChangedEventArgs> _stateChanges;
   private long _nextPollId;
   private readonly List<Poller> _pollers = [];
@@ -42,9 +41,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     _logger = new SafeLogger(logger ?? NullLogger<DenbunClient>.Instance, _options.SuppressMessageContent);
     _trace = new TraceSource(this, _logger);
     _monitor = new ClientMonitor(_options, _logger, _trace);
-    _notifications = new CallbackPump<Frame>(
-        $"{Name}: Notification", _options.MaxQueuedNotifications, HandleNotificationAsync, _logger,
-        dropOldest: _options.NotificationOverflow == NotificationOverflowPolicy.DropOldest);
+    _notifications = new NotificationMonitor(_options, HandleNotificationAsync, _logger);
     _stateChanges = new CallbackPump<ConnectionStateChangedEventArgs>(
         $"{Name}: State change", StateChangeCapacity, HandleStateChangeAsync, _logger);
   }
@@ -123,7 +120,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
           _options,
           _monitor,
           _stateChanges.Post,
-          frame => _notificationMonitor.Post(_notifications, frame),
+          _notifications,
           () => _requestHandler);
       _supervisor.Start(previous);
       foreach (var poller in _pollers)
@@ -355,7 +352,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   {
     var supervisor = _supervisor;
     return _monitor.GetSnapshot(supervisor?.Queue.Count ?? 0, _notifications.Dropped,
-        _notificationMonitor.Snapshot(), supervisor?.Current);
+        _notifications.Snapshot(), supervisor?.Current);
   }
 
   /// <summary>停止して破棄する。実行中の通知などの処理は、キャンセルを伝えるだけで終了は待たない。</summary>
@@ -422,10 +419,10 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   {
     if (_notificationHandler is { } handler)
     {
-      return _notificationMonitor.InvokeAsync(handler, frame, cancellationToken);
+      return _notifications.InvokeAsync(handler, frame, cancellationToken);
     }
 
-    _notificationMonitor.Skip();
+    _notifications.Skip();
     _logger.LogWarning(
         "{Name}: Received a notification without an OnNotification handler: {Message}",
         Name, ControlText.Escape(frame.ToString()));

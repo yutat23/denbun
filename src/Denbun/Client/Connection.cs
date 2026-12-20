@@ -15,7 +15,7 @@ internal sealed partial class Connection
   private readonly ClientMonitor _monitor;
   private readonly Func<CloseReason, Action?> _onClosing;
   private Action? _afterClosing;
-  private readonly Func<Frame, bool> _onNotification;
+  private readonly NotificationMonitor? _notifications;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly OperationSignature? _suspect;
 
@@ -61,7 +61,7 @@ internal sealed partial class Connection
   /// <param name="queue">実行する操作の列。</param>
   /// <param name="monitor">記録先。</param>
   /// <param name="onClosing">切断を確定するときに、ロックの中で接続待ちの通知先を切り替え、ロックの外で行う処理を返す。</param>
-  /// <param name="onNotification">応答ではない電文の渡し先。通知が破棄されたら false。</param>
+  /// <param name="notifications">クライアントの通知処理。サーバー側はセッションで処理する。</param>
   /// <param name="getRequestHandler">機器からの要求を処理する関数を返す。設定されていなければ null。</param>
   /// <param name="suspect">前の接続を使えなくした操作。</param>
   /// <param name="initialized">接続直後の処理から引き継ぐ状態。処理がなければ null。</param>
@@ -72,7 +72,7 @@ internal sealed partial class Connection
       OperationQueue queue,
       ClientMonitor monitor,
       Func<CloseReason, Action?> onClosing,
-      Func<Frame, bool> onNotification,
+      NotificationMonitor? notifications,
       Func<Func<Frame, CancellationToken, Task<Reply>>?>? getRequestHandler = null,
       OperationSignature? suspect = null,
       Initialization.State? initialized = null,
@@ -85,7 +85,7 @@ internal sealed partial class Connection
     _queue = queue;
     _monitor = monitor;
     _onClosing = onClosing;
-    _onNotification = onNotification;
+    _notifications = notifications;
     _getRequestHandler = getRequestHandler ?? (static () => null);
     _suspect = suspect;
     _input = new ConnectionInput(session?.Decoder ?? initialized?.Decoder ?? options.Framing!.CreateDecoder(),
@@ -215,7 +215,7 @@ internal sealed partial class Connection
     var isEnded = await exchange.WaitWithinTimeoutAsync(transfer, Closed).ConfigureAwait(false);
 
     // 期限の直後に相手が切断すると、切断の方が先に見つかることがある。期限切れを見落とさないよう、経過時間でも確かめる
-    if (!isEnded || exchange.ActiveTime >= operation.ResponseTimeout)
+    if (!isEnded || exchange.DeadlineElapsed)
     {
       isExpired = Expire(exchange, new CloseReason(
           DenbunFailure.ResponseTimeout,

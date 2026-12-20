@@ -313,7 +313,7 @@ Clients reconnect automatically by default. Choose the behavior for each client.
 - To stop on a specific initialization failure such as invalid credentials, call `session.StopReconnect()` in the callback. After correcting the cause and confirming `Stopped`, call `Start()` again. See the [login example](docs/device-templates.md#3-check-a-fan-after-login).
 - Set `AutoReconnect = false` for one attempt. The client stops on failure or disconnection.
 - Set `MaxReconnectAttempts = 3` for up to three retries after the initial attempt. Successful initialization resets the count. Call `Start()` to restart a stopped client.
-- The default `ExponentialBackoff` increases the delay after repeated failures up to `ReconnectMaxDelay` (30 seconds by default). Pending requests shorten the delay to `ReconnectInitialDelay` (one second by default), except after an initialization failure.
+- The default `ExponentialBackoff` increases the delay after repeated failures up to `ReconnectMaxDelay` (30 seconds by default). Pending requests shorten the delay to `ReconnectInitialDelay` (one second by default), except after an initialization failure or a disconnect due to notification overflow.
 - For a constant delay, set `ReconnectStrategy = ReconnectStrategy.Fixed` and choose the interval with `ReconnectInitialDelay`.
 - To spread retries after a shared outage, set `ReconnectJitter = TimeSpan.FromMilliseconds(500)`. Each retry adds a random 0–500 ms. Jitter defaults to zero and never delays the initial connection.
 

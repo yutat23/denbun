@@ -111,7 +111,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 通知処理が遅れても、受信処理はキューの空きを待ちません。既定の `DropIncoming` は先に受け付けた通知を順に処理し、満杯の間は新着通知を破棄します。
 
 - 同じ機器の現在値が繰り返し届く場合は、`options.MaxQueuedNotifications = 1;` と `options.NotificationOverflow = NotificationOverflowPolicy.DropOldest;` を指定すると、処理待ちには最新の 1 件だけが残ります。通知種別が複数あってもキューは共通です。
-- 再接続後に履歴を取得できる機器では、`Disconnect` を選ぶと、新着通知を破棄して接続を閉じます。応答待ちの操作は通常の切断と同様に扱い、再接続は設定に従います。処理中と処理待ちの通知は接続をまたぐため、`Frame.ConnectionNumber` で区別してください。
+- 再接続後に履歴を取得できる機器では、`Disconnect` を選ぶと、新着通知を破棄して接続を閉じます。応答待ちの操作は通常の切断と同様に扱います。再接続する場合、処理が追いつかない間に接続を繰り返さないよう、少なくとも `ReconnectInitialDelay` を待ち、送信待ちの操作があっても短縮しません。満杯が続けば再び切断するため、履歴取得と通知処理の負荷を確認してください。処理中と処理待ちの通知は接続をまたぐため、`Frame.ConnectionNumber` で区別してください。
 
 `GetSnapshot().DroppedNotifications` は満杯で破棄した件数です。切断で未読のまま失った通知は含みません。どの方式でも欠落した警報の復元には、機器側の履歴取得や再配信が必要です。`StateChanged` の待ち行列やサーバーの受信処理には適用しません。
 
@@ -121,7 +121,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 - `InitializeAsync` 内で送受信を終えた後、再試行しても回復しないと判断した場合だけ `session.StopReconnect()` を呼び、すぐに戻るか `DeviceException` で拒否を伝えます。その後に同じセッションで送受信や `CompleteHandshake()` はできません。初期化が終了するとクライアントは自動停止します。既定では `DeviceException` だけで再試行を止めることはありません。
 - `Start()` は初回接続を開始してすぐ戻ります。DI の `DenbunBuilder.StartWithHost` は既定で `true`。コードで `false` にすると、クライアントはアプリが `Start()` を呼ぶまで接続しません。どちらの場合もホストの停止時に全クライアントの停止を開始します。ホストの停止トークンがキャンセルされると、クライアントの停止処理は継続し、ホストは終了待ちを打ち切ります。
-- 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切断された場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
+- 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切断された場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後と通知キュー満杯による切断後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
 - `Start()` 直後の初回接続はどちらの方式でもすぐに試します。`Fixed` では、安定した接続が切断された場合も、送信待ちの操作がある場合も、再接続のたびに `ReconnectInitialDelay` だけ待ちます。
 - 上の例では初回の失敗後、最大 3 回、合計最大 4 回接続を試します。接続の試行時間もかかります。初期化に失敗した場合も 1 回に数えます。初期化まで成功したら上限のカウントをリセットし、次の切断後には最大 3 回試します。`AutoReconnect = false` は回数の指定より優先します。
 - 再試行しない場合、上限に達した場合、または `StopReconnect()` を指定した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。 `GetSnapshot().StoppedByReconnectPolicy` は、この設定で自動停止したときに `true` になり、再開時に解除されます。

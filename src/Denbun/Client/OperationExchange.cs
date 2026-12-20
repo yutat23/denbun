@@ -36,9 +36,21 @@ internal sealed class OperationExchange(Operation operation, bool isSplit)
     {
       lock (_timing)
       {
-        return (_waitStarted ?? _running.Elapsed) - _waited;
+        return ActiveTimeAt(_running.Elapsed);
       }
     }
+  }
+
+  private TimeSpan ActiveTimeAt(TimeSpan now) => (_waitStarted ?? now) - _waited;
+
+  public bool DeadlineElapsed => ActiveTime >= Operation.ResponseTimeout;
+
+  /// <summary>次の電文の書き込み直前に接続のロック内で呼ぶ。</summary>
+  public void BeginNextWrite(bool isLast, int unread)
+  {
+    UnreadBytesBeforeFinalWrite = unread;
+    Logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    IsLastMessageStarted = isLast;
   }
 
   /// <summary>最後の電文を書き始めたか。ロックの中で読み書きする。</summary>
@@ -94,7 +106,7 @@ internal sealed class OperationExchange(Operation operation, bool isSplit)
     }
   }
 
-  public TaskCompletionSource<bool> Logged { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  public TaskCompletionSource<bool> Logged { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
   /// <summary>応答がそろい、一緒に届いた電文の処理も終わると完了する。</summary>
   private readonly TaskCompletionSource<bool> _answered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -122,7 +134,7 @@ internal sealed class OperationExchange(Operation operation, bool isSplit)
     {
       var now = _running.Elapsed;
       _elapsedAtAnswer = now;
-      _answeredAt = (_waitStarted ?? now) - _waited;
+      _answeredAt = ActiveTimeAt(now);
     }
   }
 

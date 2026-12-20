@@ -10,10 +10,11 @@ internal sealed class ConnectionSupervisor
   // 同じ時刻に作られたクライアントでも再試行が重ならないよう、乱数列を共有する。
   private static readonly Random JitterSource = new(Guid.NewGuid().GetHashCode());
 
+  private readonly Func<TimeSpan, TimeSpan> _nextJitter;
   private readonly ClientOptions _options;
   private readonly ClientMonitor _monitor;
   private readonly Action<ConnectionStateChangedEventArgs> _onStateChanged;
-  private readonly Func<Frame, bool> _onNotification;
+  private readonly NotificationMonitor _notifications;
   private readonly Func<Func<Frame, CancellationToken, Task<Reply>>?> _getRequestHandler;
   private readonly CancellationTokenSource _stopping = new();
   private readonly TaskCompletionSource<Task> _start = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -27,13 +28,15 @@ internal sealed class ConnectionSupervisor
       ClientOptions options,
       ClientMonitor monitor,
       Action<ConnectionStateChangedEventArgs> onStateChanged,
-      Func<Frame, bool> onNotification,
-      Func<Func<Frame, CancellationToken, Task<Reply>>?> getRequestHandler)
+      NotificationMonitor notifications,
+      Func<Func<Frame, CancellationToken, Task<Reply>>?> getRequestHandler,
+      Func<TimeSpan, TimeSpan>? nextJitter = null)
   {
+    _nextJitter = nextJitter ?? NextJitter;
     _options = options;
     _monitor = monitor;
     _onStateChanged = onStateChanged;
-    _onNotification = onNotification;
+    _notifications = notifications;
     _getRequestHandler = getRequestHandler;
     Queue = new OperationQueue(options.MaxQueuedOperations, operation => _monitor.Failed(operation, OperationQueue.Stopped()));
     Stopping = _stopping.Token;
@@ -188,6 +191,15 @@ internal sealed class ConnectionSupervisor
         // 接続直後に切断される場合は、接続を繰り返して機器に負荷をかけないよう間隔を空ける。
         // 期限切れや解釈できない応答は、再接続しても繰り返すことが多いので、すぐに再接続するのは長く使えていた場合に限る。
         // ただし、前回失敗した操作が今回はしばらく成功していたなら、繰り返しではないので数え直す
+        if (result.Reason.NotificationOverflow)
+        {
+          // 満杯のまま再接続を繰り返して機器に負荷をかけない。長い接続の後も最低 1 回分は待つ。
+          failures = connected.Elapsed >= _options.ReconnectMaxDelay ? 1 : failures + 1;
+          canShorten = false;
+          suspect = null;
+          continue;
+        }
+
         var stable = result.IsFaulty ? _options.ReconnectMaxDelay : _options.ReconnectInitialDelay;
         failures = connected.Elapsed >= stable ? 0 : result.HasRecovered ? 1 : failures + 1;
         if (result.IsFaulty)
@@ -240,7 +252,7 @@ internal sealed class ConnectionSupervisor
       return Queue.Close;
     }
 
-    var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _onNotification, _getRequestHandler, suspect, initialized);
+    var connection = new Connection(wire, _options, Queue, _monitor, OnClosing, _notifications, _getRequestHandler, suspect, initialized);
     // 接続通知を受けた側からすぐ送っても、未接続として拒否しない。
     var change = _monitor.ChangeState(ConnectionState.Connected);
     connection.Number = _monitor.ConnectionCount;
@@ -280,13 +292,17 @@ internal sealed class ConnectionSupervisor
   /// <param name="canShorten">操作が待っていれば、最初の待ち時間を超える分を打ち切るか。</param>
   private async Task DelayAsync(int failures, bool canShorten)
   {
-    // 基本待ち時間と別に待つ。安定後の切断でも分散し、操作が来てもこの部分は短縮しない。
-    var jitter = NextJitter(_options.ReconnectJitter);
+    await WaitForBaseDelayAsync(failures, canShorten).ConfigureAwait(false);
+    // 一斉操作で全台のバックオフが同時に打ち切られても、その後で再接続を分散する。
+    var jitter = _nextJitter(_options.ReconnectJitter);
     if (jitter > TimeSpan.Zero)
     {
       await Task.Delay(jitter, Stopping).ConfigureAwait(false);
     }
+  }
 
+  private async Task WaitForBaseDelayAsync(int failures, bool canShorten)
+  {
     if (_options.ReconnectStrategy == ReconnectStrategy.Fixed)
     {
       await Task.Delay(_options.ReconnectInitialDelay, Stopping).ConfigureAwait(false);

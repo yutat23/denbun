@@ -281,15 +281,16 @@ public class ClientTests
   }
 
   [Theory]
-  [InlineData(NotificationOverflowPolicy.DropIncoming, "ABC")]
-  [InlineData(NotificationOverflowPolicy.DropOldest, "ADE")]
-  [InlineData(NotificationOverflowPolicy.Disconnect, "ABC")]
-  public async Task 満杯時の設定に従って通知を破棄し_処理中の通知は維持する(NotificationOverflowPolicy policy, string expected)
+  [InlineData(NotificationOverflowPolicy.DropIncoming, "ABC", 2)]
+  [InlineData(NotificationOverflowPolicy.DropOldest, "ADE", 2)]
+  [InlineData(NotificationOverflowPolicy.DropOldest, "AE", 1)]
+  [InlineData(NotificationOverflowPolicy.Disconnect, "ABC", 2)]
+  public async Task 満杯時の設定に従って通知を破棄し_処理中の通知は維持する(NotificationOverflowPolicy policy, string expected, int capacity)
   {
     using var device = new FakeDevice();
     await using var client = Create.Started(device.Port, o =>
     {
-      o.MaxQueuedNotifications = 2;
+      o.MaxQueuedNotifications = capacity;
       o.NotificationOverflow = policy;
       o.Classify = f => f.Text == "OK" ? FrameKind.Response : FrameKind.Notification;
     });
@@ -323,19 +324,67 @@ public class ClientTests
       else
       {
         Assert.Equal("OK", (await request.WaitAsync(Wait.Limit)).Text);
-        Assert.Equal(2, client.GetSnapshot().DroppedNotifications);
+        Assert.Equal(4 - capacity, client.GetSnapshot().DroppedNotifications);
         Assert.Equal(1, client.GetSnapshot().ConnectionCount);
       }
-      Assert.Equal(2, client.GetSnapshot().Notifications.Queued);
+      Assert.Equal(capacity, client.GetSnapshot().Notifications.Queued);
     }
     finally
     {
       release.TrySetResult();
     }
 
-    await Wait.UntilAsync(() => client.GetSnapshot().Notifications.SuccessCount == 3, "通知処理の再開");
+    await Wait.UntilAsync(() => client.GetSnapshot().Notifications.SuccessCount == expected.Length, "通知処理の再開");
     Assert.Equal(expected, handled.ToString());
     Assert.Equal(0, client.GetSnapshot().Notifications.Queued);
+  }
+
+  [Fact]
+  public async Task 通知満杯時は警告の出力前に切断を確定し_満杯が続けば再接続間隔を延ばす()
+  {
+    using var device = new FakeDevice();
+    var warning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var releaseLog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var logger = new CallbackLogger<DenbunClient>(message =>
+    {
+      if (message.Contains("fell behind"))
+      {
+        warning.TrySetResult();
+        releaseLog.Task.Wait(Wait.Limit);
+      }
+    });
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.MaxQueuedNotifications = 1;
+      o.NotificationOverflow = NotificationOverflowPolicy.Disconnect;
+      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(150);
+      o.ReconnectMaxDelay = TimeSpan.FromSeconds(1);
+      o.FailIfNotConnected = true;
+    }, logger);
+    client.OnNotification((_, _) => releaseHandler.Task);
+    try
+    {
+      using var first = await device.AcceptAsync();
+      await first.WriteAsync("A\r");
+      await Wait.UntilAsync(() => client.GetSnapshot().Notifications.ProcessingStartedAt != null, "処理中");
+      await first.WriteAsync("B\rC\r");
+      await warning.Task.WaitAsync(Wait.Limit);
+      Assert.False(client.IsConnected);
+      Assert.Equal(DeliveryState.NotSent, (await Create.FailureAsync(client.SendAsync("AFTER_DROP"))).Delivery);
+      releaseLog.TrySetResult();
+      using var second = await device.AcceptAsync();
+      var watch = System.Diagnostics.Stopwatch.StartNew();
+      await second.WriteAsync("D\r");
+      using var third = await device.AcceptAsync();
+      Assert.True(watch.ElapsedMilliseconds >= 250);
+      Assert.Equal(2, client.GetSnapshot().DroppedNotifications);
+    }
+    finally
+    {
+      releaseLog.TrySetResult();
+      releaseHandler.TrySetResult();
+    }
   }
 
   [Fact]

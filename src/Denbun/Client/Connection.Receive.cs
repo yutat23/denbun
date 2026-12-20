@@ -125,9 +125,15 @@ internal sealed partial class Connection
     {
       Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex));
     }
+    catch (NotificationOverflowException)
+    {
+      // 警告ログの出力中に、破棄が発生した接続へ次の操作を送らせない。
+      Close(new CloseReason(DenbunFailure.ConnectionLost, "The notification queue is full.") { NotificationOverflow = true });
+      _notifications!.RecordDisconnectDrop();
+    }
     catch (DispatchException ex)
     {
-      Close(new CloseReason(ex.Failure, ex.Message, ex.InnerException), ex.Cause);
+      Close(new CloseReason(DenbunFailure.ProtocolViolation, ex.Message, ex.InnerException), ex.Cause);
     }
     catch (Exception ex)
     {
@@ -218,9 +224,9 @@ internal sealed partial class Connection
     }
     else if (!isResponse)
     {
-      if (!_onNotification(frame) && _options.NotificationOverflow == NotificationOverflowPolicy.Disconnect)
+      if (!_notifications!.TryPost(frame))
       {
-        throw new DispatchException("The notification queue is full.", failure: DenbunFailure.ConnectionLost);
+        throw new NotificationOverflowException();
       }
     }
     else if (!isLast && exchange!.Frames.Count >= _options.MaxResponseFrames)
@@ -243,11 +249,11 @@ internal sealed partial class Connection
     }
   }
 
+  private sealed class NotificationOverflowException : Exception;
+
   /// <summary>届いた電文の対応を決められない。操作のせいだと分かっている場合は、<see cref="Cause"/> に入れる。</summary>
-  private sealed class DispatchException(
-      string message, Exception? inner = null, OperationExchange? cause = null, DenbunFailure failure = DenbunFailure.ProtocolViolation) : Exception(message, inner)
+  private sealed class DispatchException(string message, Exception? inner = null, OperationExchange? cause = null) : Exception(message, inner)
   {
-    public DenbunFailure Failure { get; } = failure;
     public OperationExchange? Cause { get; } = cause;
   }
 }

@@ -313,7 +313,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 - 機器側が認証情報を拒否したときなどに限って停止する場合は、初期化処理で `session.StopReconnect()` を呼びます。原因を解消したら `Stopped` を確認して `Start()` で再開します。[ログインの例](docs/device-templates.ja.md#3-ログイン後にファンの運転状態を照会する)
 - 1 回だけ接続を試すには `AutoReconnect = false` にします。初回の失敗や切断で停止します。
 - 初回に加えて最大 3 回試すには `MaxReconnectAttempts = 3` を指定します。初期化まで成功すると回数を数え直します。停止後は `Start()` で再開できます。
-- 既定の `ExponentialBackoff` では、失敗が続くと再接続までの時間を `ReconnectMaxDelay`（既定 30 秒）まで延ばします。送信待ちの要求があると `ReconnectInitialDelay`（既定 1 秒）まで短縮しますが、初期化の失敗後は短縮しません。
+- 既定の `ExponentialBackoff` では、失敗が続くと再接続までの時間を `ReconnectMaxDelay`（既定 30 秒）まで延ばします。送信待ちの要求があると `ReconnectInitialDelay`（既定 1 秒）まで短縮しますが、初期化の失敗後と通知キュー満杯による切断後は短縮しません。
 - 常に同じ間隔で再接続する場合は `ReconnectStrategy = ReconnectStrategy.Fixed` にし、`ReconnectInitialDelay` に間隔を指定します。
 - 多数の機器が同時に切断される環境では、`ReconnectJitter = TimeSpan.FromMilliseconds(500)` とすると再試行ごとに 0～500 ミリ秒を加え、接続時刻を分散します。既定は無効です。初回接続には適用しません。
 

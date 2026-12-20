@@ -92,19 +92,13 @@ internal sealed partial class Connection
         if (exchange is not null)
         {
           // 期限の監視側が待ち行列のロックを待っていても、次の電文は書き始めない。
-          if (exchange.ActiveTime >= exchange.Operation.ResponseTimeout)
+          if (exchange.DeadlineElapsed)
           {
             throw new TimeoutException("The response deadline elapsed before the next message.");
           }
 
-          if (isLast && exchange.Operation.ExpectsResponse)
-          {
-            // 操作開始時の未読分も含む。後から読み取っても、最後の電文の応答にはしない。
-            exchange.UnreadBytesBeforeFinalWrite = _wire.Available;
-          }
-
-          exchange.Logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-          exchange.IsLastMessageStarted = isLast;
+          // 操作開始時の未読分も含む。後から読み取っても、最後の電文の応答にはしない。
+          exchange.BeginNextWrite(isLast, isLast && exchange.Operation.ExpectsResponse ? _wire.Available : 0);
         }
 
         return _wire.WriteAsync(data);

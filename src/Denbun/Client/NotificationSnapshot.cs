@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace Denbun;
 
@@ -36,8 +37,16 @@ public sealed record NotificationSnapshot
 }
 
 /// <summary>通信の成否と分けて通知ハンドラーの完了を記録する。利用側の処理中にはロックを保持しない。</summary>
-internal sealed class NotificationMonitor
+internal sealed class NotificationMonitor(ClientOptions options, Func<Frame, CancellationToken, Task> callback, ILogger logger)
 {
+  private readonly CallbackPump<Frame> _pump = new(
+      $"{options.Name}: Notification", options.MaxQueuedNotifications, callback, logger,
+      dropOldest: options.NotificationOverflow == NotificationOverflowPolicy.DropOldest);
+
+  public long Dropped => _pump.Dropped;
+
+  public void Stop() => _pump.Stop();
+
   private readonly NotificationSnapshot _status = new();
 
   private readonly Stopwatch _processing = new();
@@ -50,12 +59,13 @@ internal sealed class NotificationMonitor
     }
   }
 
-  public bool Post(CallbackPump<Frame> pump, Frame frame)
+  /// <summary>切断が必要な場合だけ false。切断確定後に RecordDisconnectDrop を呼ぶ。</summary>
+  public bool TryPost(Frame frame)
   {
     // 登録からハンドラー開始までを待ち件数に含める。開始時の減算も同じロックで行う。
     lock (_status)
     {
-      if (pump.TryPostWithoutLoss(frame))
+      if (_pump.TryPostWithoutLoss(frame))
       {
         _status.Queued++;
         return true;
@@ -63,9 +73,16 @@ internal sealed class NotificationMonitor
     }
 
     // 利用側のロガーを呼ぶ間はロックを保持しない。
-    pump.RecordDrop();
-    return false;
+    if (options.NotificationOverflow == NotificationOverflowPolicy.Disconnect)
+    {
+      return false;
+    }
+
+    _pump.RecordDrop();
+    return true;
   }
+
+  public void RecordDisconnectDrop() => _pump.RecordDrop();
 
   public void Skip()
   {

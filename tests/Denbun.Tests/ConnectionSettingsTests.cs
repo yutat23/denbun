@@ -61,6 +61,47 @@ public class ConnectionSettingsTests
   }
 
   [Theory]
+  [InlineData(ReconnectStrategy.Fixed)]
+  [InlineData(ReconnectStrategy.ExponentialBackoff)]
+  public async Task 初回は分散せず安定後の切断では分散し_操作で短縮せず停止で解除する(ReconnectStrategy strategy)
+  {
+    using var device = new FakeDevice();
+    var options = Create.Options(device.Port, o =>
+    {
+      o.ReconnectStrategy = strategy;
+      o.ReconnectJitter = TimeSpan.FromMinutes(1);
+    }).ValidatedCopy();
+    var logger = new ListLogger<DenbunClient>();
+    var monitor = new ClientMonitor(options, logger, new TraceSource(this, logger));
+    var notifications = new NotificationMonitor(options, (_, _) => Task.CompletedTask, logger);
+    var sampled = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var supervisor = new ConnectionSupervisor(options, monitor, _ => { }, notifications, () => null, limit =>
+    {
+      sampled.TrySetResult(limit);
+      return limit;
+    });
+    try
+    {
+      supervisor.Start(Task.CompletedTask);
+      using (await device.AcceptAsync())
+      {
+        await supervisor.WaitForConnectionAsync(default).WaitAsync(Wait.Limit);
+        await Task.Delay(options.ReconnectInitialDelay * 3);
+        Assert.False(sampled.Task.IsCompleted);
+      }
+      Assert.Equal(options.ReconnectJitter, await sampled.Task.WaitAsync(Wait.Limit));
+      supervisor.Wake();
+      await Task.Delay(100);
+      Assert.False(device.HasPendingConnection);
+    }
+    finally
+    {
+      notifications.Stop();
+      await supervisor.StopAsync().WaitAsync(Wait.Limit);
+    }
+  }
+
+  [Theory]
   [InlineData(-1)]
   [InlineData(0.5)]
   [InlineData(2147483648)]

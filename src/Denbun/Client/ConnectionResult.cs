@@ -9,6 +9,8 @@ internal sealed class CloseReason(DenbunFailure failure, string message, Excepti
 
   public Exception? Exception { get; } = exception;
 
+  public bool NotificationOverflow { get; init; }
+
   public TimeSpan? ResponseTimeout { get; init; }
 
   public DenbunException ToException(long lastReceivedSequence) => new(Failure, DeliveryState.PossiblySent, Message, Exception)

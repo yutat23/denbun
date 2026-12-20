@@ -82,7 +82,7 @@ public sealed partial class Session
             Volatile.Write(ref session._receiving, 0);
             // 受信の記録が戻らなくても、ロックを抜けたら直ちに処理中の要求へ切断を伝える。
             return session.Disconnect;
-          }, static _ => true, session: session);
+          }, notifications: null, session: session);
     }
 
     public Connection Connection { get; }
