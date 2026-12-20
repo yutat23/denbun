@@ -238,7 +238,7 @@ public class AppScriptTests
   [Fact]
   public void 再試行を終えた機器は手動停止と区別し_タブに警告を残す()
   {
-    var engine = Load("STATES", "targetNote", "needsAttention", "problemText", "renderTargets");
+    var engine = Load("STATES", "targetNote", "hasDelayedPoll", "needsAttention", "problemText", "renderTargets");
     engine.Execute("""
         const t = {id:'c0',kind:'client',state:'reconnectStopped',problem:'切断'};
         const targets = [t], selected = '', title = '監視', lastMessageAt = 1;
@@ -312,7 +312,7 @@ public class AppScriptTests
   [Fact]
   public void 結果処理の遅延は未接続と区別し処理完了後は警告を解除する()
   {
-    var engine = Load("POLL_STATES", "pollState", "delayedPoll", "needsAttention", "targetNote", "problemText", "formatSpan");
+    var engine = Load("STATES", "POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "hasDelayedPoll", "needsAttention", "targetNote", "problemText", "formatSpan");
     engine.Execute("""
         let time = 10999;
         const now = () => new Date(time);
@@ -329,6 +329,11 @@ public class AppScriptTests
     Assert.Equal("更新遅延", engine.Evaluate("pollState(p,t).label").AsString());
     engine.Execute("locale = 'en'; p.phase = 'processingError';");
     Assert.Equal("Update delayed", engine.Evaluate("pollState(p,t).label").AsString());
+    engine.Execute("const offline = {...t, state:'reconnectStopped', problem:'TCP'};");
+    Assert.Equal("Update delayed", engine.Evaluate("pollState(p,offline).label").AsString());
+    Assert.Contains("Update delayed", engine.Evaluate("targetNote(offline)").AsString());
+    Assert.Contains("Routing", engine.Evaluate("problemText(offline)").AsString());
+    Assert.Contains("TCP", engine.Evaluate("problemText(offline)").AsString());
     Assert.False(engine.Evaluate("needsAttention({...t,pollWarningMs:null})").AsBoolean());
     engine.Execute("p.phase = 'querying';");
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
@@ -340,7 +345,7 @@ public class AppScriptTests
   [Fact]
   public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
   {
-    var engine = Load("POLL_STATES", "pollState", "pollFailure", "pollInterval");
+    var engine = Load("POLL_PHASES", "POLL_STATES", "pollState", "pollFailure", "pollInterval");
     engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'};");
     Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastSuccessConnection:1}, {state:'connected', since:500, connections:2}).label").AsString());
     Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastFailureConnection:1,consecutiveFailures:1}, {state:'connected', since:500, connections:2}).label").AsString());

@@ -656,17 +656,22 @@ const POLL_STATES = {
   ok: { get label() { return msg('healthy'); }, tone: 'connected' },
 };
 
+const POLL_PHASES = {
+  querying: { label: 'pollRunning' },
+  processingResult: { label: 'pollProcessing', handler: true },
+  processingError: { label: 'pollErrorProcessing', handler: true },
+};
+
 function delayedPoll(p, target) {
-  return target.state === 'connected' && target.pollWarningMs != null
-    && (p.phase === 'processingResult' || p.phase === 'processingError')
+  return target.pollWarningMs != null && !!POLL_PHASES[p.phase]?.handler
     && now() - new Date(p.phaseStartedAt) >= target.pollWarningMs;
 }
 
 function pollState(p, target) {
   const { state, since, connections } = target;
-  if (state === 'connected' && p.phase) {
-    const phase = p.phase === 'querying' ? 'pollRunning' : p.phase === 'processingResult' ? 'pollProcessing' : 'pollErrorProcessing';
-    const parts = [msg(phase), formatSpan(new Date(p.phaseStartedAt))];
+  const phase = POLL_PHASES[p.phase];
+  if (phase && (phase.handler || state === 'connected')) {
+    const parts = [msg(phase.label), formatSpan(new Date(p.phaseStartedAt))];
     if (p.activeConnection !== connections) parts.push(msg('pollOtherConnection', p.activeConnection));
     if (p.isPaused) parts.push(msg('paused'));
     return delayedPoll(p, target)
@@ -724,36 +729,35 @@ function renderPolls(target) {
 
 function targetNote(target) {
   if (target.kind === 'server' && target.state === 'running') return target.sessions?.length ? msg('connectedCount', target.sessions.length) : msg('listeningEmpty');
-  if (target.state === 'failing') return msg('downFor', formatSpan(new Date(target.since)));
-  if (target.polls?.some((p) => delayedPoll(p, target))) return msg('connected') + ' · ' + msg('pollDelayed');
-  return STATES[target.state];
+  const state = target.state === 'failing' ? msg('downFor', formatSpan(new Date(target.since))) : STATES[target.state];
+  return hasDelayedPoll(target) ? state + ' · ' + msg('pollDelayed') : state;
 }
 
-const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped' || !!t.polls?.some((p) => delayedPoll(p, t));
+const hasDelayedPoll = (t) => !!t.polls?.some((p) => delayedPoll(p, t));
+const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped' || hasDelayedPoll(t);
 
 function problemText(t) {
-  if (t.state === 'connected') {
-    return msg('pollDelayNotice', t.polls.filter((p) => delayedPoll(p, t)).map((p) => p.name).join(', '));
-  }
-  if (t.state === 'reconnectStopped') {
-    return msg('manualRestart', errorText(t) ?? '');
-  }
-  return msg('retrying', formatSince(new Date(t.since)), errorText(t) ?? '');
+  const problems = [];
+  if (t.state === 'reconnectStopped') problems.push(msg('manualRestart', errorText(t) ?? ''));
+  if (t.state === 'failing') problems.push(msg('retrying', formatSince(new Date(t.since)), errorText(t) ?? ''));
+  const delayed = t.polls?.filter((p) => delayedPoll(p, t));
+  if (delayed?.length) problems.push(msg('pollDelayNotice', delayed.map((p) => p.name).join(', ')));
+  return problems.join(' ');
 }
 
 function renderTargets() {
-  const down = targets.filter(needsAttention);
+  const attentionTargets = targets.filter(needsAttention);
   const clients = targets.filter((t) => t.kind === 'client');
   const servers = targets.filter((t) => t.kind === 'server');
   const connected = clients.filter((t) => t.state === 'connected').length;
   const terminals = servers.reduce((n, t) => n + t.sessions.length, 0);
   ui.appTitle.textContent = title;
   ui.appSummary.textContent = !targets.length ? msg('noTargets')
-    : down.length ? msg(down.some((t) => t.state === 'connected') ? 'attentionCount' : 'offlineCount', down.length)
+    : attentionTargets.length ? msg(attentionTargets.some(hasDelayedPoll) ? 'attentionCount' : 'offlineCount', attentionTargets.length)
       : servers.length ? msg('terminalsSummary', terminals, clients.length ? msg('devicesSummary', connected, clients.length) : '')
         : connected === clients.length ? msg('allConnected') : msg('connectedFraction', connected, clients.length);
-  document.title = down.length ? `✕${down.length} ${title}` : title;
-  const color = lastMessageAt === null || isOffline() ? '%23888' : down.length ? '%23bf2d27' : '%2316834a';
+  document.title = attentionTargets.length ? `✕${attentionTargets.length} ${title}` : title;
+  const color = lastMessageAt === null || isOffline() ? '%23888' : attentionTargets.length ? '%23bf2d27' : '%2316834a';
   const icon = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='${color}'/></svg>`;
   if (ui.icon.getAttribute('href') !== icon) ui.icon.setAttribute('href', icon);
 
@@ -830,10 +834,10 @@ function renderHead() {
   const state = target ? `${targetNote(target)}${target.state === 'connected' ? ` (${formatSpan(since)})` : ''}` : '';
   setChildren(ui.state, `${target?.state} ${state}`, () => target ? [h('span', { class: `lamp ${target.state}` }), state] : []);
 
-  const failing = (target ? [target] : targets).filter(needsAttention);
-  ui.problem.hidden = !failing.length;
+  const attentionTargets = (target ? [target] : targets).filter(needsAttention);
+  ui.problem.hidden = !attentionTargets.length;
   if (!ui.problem.hidden) {
-    setChildren(ui.problem, JSON.stringify(failing.map((t) => [t.name, t.state, t.since, problemText(t)])), () => failing.map((t) =>
+    setChildren(ui.problem, JSON.stringify(attentionTargets.map((t) => [t.name, t.state, t.since, problemText(t)])), () => attentionTargets.map((t) =>
       h('span', { class: 'line' }, h('span', { class: 'arrow fail' }, '✕'),
         `${target ? '' : `${t.name}: `}${problemText(t)}`)));
   }
