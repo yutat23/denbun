@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Denbun;
 
@@ -78,6 +79,12 @@ internal static class FleetTest
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
+        }
+        catch
+        {
+          // 一方の配信が失敗したら、他方と測定を止めて元の例外を返す。
+          stop.Cancel();
+          throw;
         }
       }
     }
@@ -245,7 +252,19 @@ internal static class FleetTest
       await _server.DisposeAsync();
       _server = CreateServer(port);
       _device = CreateEmulator();
-      await _server.StartAsync(token);
+      for (var attempt = 0; ; attempt++)
+      {
+        try
+        {
+          await _server.StartAsync(token);
+          return;
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 10)
+        {
+          // 一斉に再接続する間、解放直後のポートが一時的に使われている場合がある。
+          await Task.Delay(100, token);
+        }
+      }
     }
 
     public void DisconnectOnce()

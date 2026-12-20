@@ -71,6 +71,47 @@ public class FrameAssemblyTests
   }
 
   [Fact]
+  public async Task 未完の期限は電文ごとに数え直し電文間の無通信では切断しない()
+  {
+    using var device = new FakeDevice();
+    var limit = TimeSpan.FromMilliseconds(1500);
+    using var client = Create.Started(device.Port, o =>
+    {
+      o.FrameAssemblyTimeout = limit;
+      o.AutoReconnect = false;
+    });
+    using var link = await device.AcceptAsync();
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    for (var i = 0; i < 3; i++)
+    {
+      var request = client.RequestAsync("GET");
+      await link.ExpectAsync("GET\r");
+      await link.WriteAsync("O");
+      await Wait.UntilAsync(() => client.GetSnapshot().Pending?.ByteCount == 1, "応答の一部");
+      await Task.Delay(600);
+      await link.WriteAsync("K\r");
+      Assert.Equal("OK", (await request.WaitAsync(Wait.Limit)).Text);
+    }
+    await Task.Delay(limit + TimeSpan.FromMilliseconds(100));
+    Assert.True(client.IsConnected);
+    Assert.Equal(1, client.GetSnapshot().ConnectionCount);
+  }
+
+  [Fact]
+  public async Task 期限以降に完成した電文は処理せず一度だけ切断を通知する()
+  {
+    var count = 0;
+    using var monitor = new FrameAssemblyMonitor(TimeSpan.FromMilliseconds(50), _ => Interlocked.Increment(ref count));
+    monitor.Observe(1, 1);
+    await Task.Delay(100);
+    Assert.False(monitor.Finish());
+    await Wait.UntilAsync(() => Volatile.Read(ref count) == 1, "未完電文の切断");
+    Assert.True(monitor.Expired);
+    Assert.False(monitor.Finish());
+    Assert.Equal(1, Volatile.Read(ref count));
+  }
+
+  [Fact]
   public async Task 長さ指定の電文も分割受信でき次の未完電文は独立して期限切れとなる()
   {
     using var device = new FakeDevice();

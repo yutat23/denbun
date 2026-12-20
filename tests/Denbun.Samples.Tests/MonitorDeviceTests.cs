@@ -23,6 +23,35 @@ public sealed class MonitorDeviceTests
     Assert.Equal([1, 0, 0, 1], results.Select(r => stub.Changes(r.Id)));
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task 一括操作を中止しても完了済みと送信済みと未送信の結果を区別できる(bool duringQuery)
+  {
+    using var device = new FakeDevice();
+    using var client = Started(device.Port);
+    using var stop = new CancellationTokenSource();
+    using var link = await device.AcceptAsync();
+    var batch = MonitorBatch.SetPowerAsync("ABC".Select(id => new MonitorDevice(client, id)), true, 1, stop.Token);
+    await link.ExpectAsync(MonitorProtocol.Build('A', "POWER=1"));
+    await link.WriteBytesAsync(MonitorProtocol.Build('A', "POWER:OK"));
+    await link.ExpectAsync(MonitorProtocol.Build('B', "POWER=1"));
+    if (duringQuery)
+    {
+      link.Dispose();
+      using var next = await device.AcceptAsync();
+      await next.ExpectAsync(MonitorProtocol.Build('B', "POWER?"));
+      stop.Cancel();
+    }
+    else
+    {
+      stop.Cancel();
+    }
+    var results = await batch.WaitAsync(Wait.Limit);
+    Assert.Equal([PowerOutcome.Succeeded, PowerOutcome.Unknown, PowerOutcome.NotSent], results.Select(r => r.Outcome));
+    Assert.Null(results[1].ObservedPower);
+  }
+
   [Fact]
   public async Task スタブ相手に電源を操作して照会できる_2台は機器IDで区別される()
   {

@@ -185,7 +185,7 @@ Set `"FrameAssemblyTimeout": "00:00:05"` to close a connection if a partial fram
 
 Both clients and servers use these defaults when `TcpKeepAlive` is omitted or `true`. Set `false` to disable TCP KeepAlive. An empty string is invalid. Use an object to override individual settings. Times must be at least one second and fractional seconds are truncated. The OS default applies for any detail the OS cannot set.
 
-TCP KeepAlive lets the OS check an idle connection. Use `Poll` to check whether a device can answer requests. For a device that sends periodic notifications, consider `ReceiveIdleTimeout`. Receiving even one byte resets this timer. Sending does not reset it. Leave it disabled for devices that can legitimately remain silent.
+TCP KeepAlive lets the OS check an idle connection. The configured values do not guarantee a disconnect time. Use `ResponseTimeout` to bound the wait for a reply separately. Use `Poll` to check whether a device can answer requests. For a device that sends periodic notifications, consider `ReceiveIdleTimeout`. Receiving even one byte resets this timer. Sending does not reset it. Leave it disabled for devices that can legitimately remain silent.
 
 ## Framing
 

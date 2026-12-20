@@ -388,7 +388,7 @@ Check `routing[1] == 5` to see whether output 2 now selects input 5. A matching 
 
 ### Handle a partial failure across devices
 
-Run `dotnet run --project samples/Denbun.Sample.Monitor -- --batch` to try [MonitorBatch.cs](../samples/Denbun.Sample.Monitor/MonitorBatch.cs). It operates up to two monitors at once and returns results in input order. A confirms completion, B rejects the change, and C is still initializing so its request is never sent. D disconnects after applying the change but before replying. The sample queries D after reconnection without resending the operation. Its outcome stays `Unknown` even if the power is now on, since other operators can also change it. If the query fails, `ObservedPower` stays `null`.
+Run `dotnet run --project samples/Denbun.Sample.Monitor -- --batch` to try [MonitorBatch.cs](../samples/Denbun.Sample.Monitor/MonitorBatch.cs). It operates up to two monitors at once and returns results in input order. A confirms completion, B rejects the change, and C is still initializing so its request is never sent. D disconnects after applying the change but before replying. The sample queries D after reconnection without resending the operation. The readback has a five-second limit. Cancellation preserves completed results, reports queued operations as unsent and marks potentially sent changes as unknown. D’s outcome stays `Unknown` even if the power is now on, since other operators can also change it. If the query fails, `ObservedPower` stays `null`.
 
 ### Decide whether queued work survives a reconnect
 

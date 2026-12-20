@@ -18,11 +18,22 @@ internal static class MonitorBatch
 
     async Task<PowerResult> ChangeAsync(MonitorDevice device)
     {
-      await slots.WaitAsync(token);
+      var acquired = false;
       try
       {
+        await slots.WaitAsync(token);
+        acquired = true;
         await device.SetPowerAsync(on, token);
         return new(device.Id, PowerOutcome.Succeeded, "操作完了");
+      }
+      catch (DenbunCanceledException ex)
+      {
+        var outcome = ex.Delivery == DeliveryState.NotSent ? PowerOutcome.NotSent : PowerOutcome.Unknown;
+        return new(device.Id, outcome, "電源操作の待機をキャンセルしました。");
+      }
+      catch (OperationCanceledException) when (!acquired && token.IsCancellationRequested)
+      {
+        return new(device.Id, PowerOutcome.NotSent, "順番待ちの間にキャンセルしました。");
       }
       catch (DeviceException ex)
       {
@@ -38,8 +49,14 @@ internal static class MonitorBatch
         // 他の操作者もいるため、照会結果だけではこの操作が成功したと断定できない。
         try
         {
-          var current = await device.GetPowerAsync(token);
+          using var check = CancellationTokenSource.CreateLinkedTokenSource(token);
+          check.CancelAfter(TimeSpan.FromSeconds(5));
+          var current = await device.GetPowerAsync(check.Token);
           return new(device.Id, PowerOutcome.Unknown, ex.Reason.ToString(), current);
+        }
+        catch (OperationCanceledException)
+        {
+          return new(device.Id, PowerOutcome.Unknown, $"{ex.Reason}、再照会の待機を中止しました。");
         }
         catch (Exception query) when (query is DenbunException or DeviceException)
         {
@@ -48,7 +65,10 @@ internal static class MonitorBatch
       }
       finally
       {
-        slots.Release();
+        if (acquired)
+        {
+          slots.Release();
+        }
       }
     }
   }
