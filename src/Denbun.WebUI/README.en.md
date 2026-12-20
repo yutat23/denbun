@@ -81,6 +81,15 @@ Select a target and open **Active settings** to inspect the [configured defaults
 - For a partial message, check the byte count, elapsed time and terminator. For example, sending `ROUTES` followed by CR to the [sample switcher](../../samples/Denbun.Sample.Emulator/README.en.md) leaves `ROUTES<CR>` pending because the device expects LF. Set your TCP client to LF and reconnect to clear the partial message.
 - Previews contain up to 64 bytes and disappear on completion or disconnect. Brief waits may fall between updates, which occur about every half second. See also `client.GetSnapshot().Pending` and `session.Pending`.
 
+## Check notification handling
+
+Select a client to see notification statistics once processing starts. The queue excludes the active handler. The monitor shows its start time and elapsed time, success and failure totals, and the most recent success and failure times. Notifications dropped because the queue was full appear separately.
+
+- **Notification handler delayed** appears when `OnNotification` runs for at least `NotificationProcessingWarningAfter` (10 seconds by default). The warning clears when processing ends. Set the option to `null` to disable delay warnings.
+- **Notification handler failed** appears when the handler throws. Check the application log. A failed alarm write can leave TCP connected. The monitor clears the warning on the next success. The library does not retry failed notifications. If the handler catches an exception and returns normally, it counts as a success.
+
+Totals survive reconnection. Statistics and warnings remain available with `RecordMessages = false`. They contain no payloads or exception messages.
+
 ## Check polling
 
 Select `映像切替器` in the sample. The routing and temperature polls have delays of three and ten seconds respectively. Each delay starts after the previous result handler finishes. Send `PATCH 3 TO 1` and watch the next `ROUTES` response change. The switch reply contains only the terminator `:OK\n`. Expand the row to see it.

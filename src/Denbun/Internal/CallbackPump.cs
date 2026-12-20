@@ -30,6 +30,8 @@ internal sealed class CallbackPump<T>
     _ = Task.Run(RunAsync);
   }
 
+  public int Queued => _channel.Reader.Count;
+
   public long Dropped => Interlocked.Read(ref _dropped);
 
   public void Post(T item)

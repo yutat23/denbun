@@ -238,7 +238,7 @@ public class AppScriptTests
   [Fact]
   public void 再試行を終えた機器は手動停止と区別し_タブに警告を残す()
   {
-    var engine = Load("STATES", "targetNote", "hasDelayedPoll", "needsAttention", "problemText", "renderTargets");
+    var engine = Load("STATES", "targetNote", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention", "problemText", "renderTargets");
     engine.Execute("""
         const t = {id:'c0',kind:'client',state:'reconnectStopped',problem:'切断'};
         const targets = [t], selected = '', title = '監視', lastMessageAt = 1;
@@ -310,9 +310,36 @@ public class AppScriptTests
   }
 
   [Fact]
+  public void 通知の滞留と処理失敗の警告を区別し復旧後も累計は残す()
+  {
+    var engine = Load("STATES", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention",
+        "notificationStats", "targetNote", "problemText", "formatSpan");
+    engine.Execute("""
+        let time = 10999;
+        const now = () => new Date(time), formatSince = d => '10:30';
+        const n = {processingStartedAt:1000, queued:2};
+        const t = {state:'connected', notifications:n, notificationWarningMs:10000};
+        """);
+    Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    engine.Execute("time++;");
+    Assert.True(engine.Evaluate("needsAttention(t)").AsBoolean());
+    Assert.Contains("通知処理遅延", engine.Evaluate("targetNote(t)").AsString());
+    Assert.Contains("処理待ち 2 件", engine.Evaluate("problemText(t)").AsString());
+    Assert.Contains("10:30", engine.Evaluate("notificationStats(t,String).flat().join()").AsString());
+    engine.Execute("t.notificationWarningMs = null;");
+    Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    engine.Execute("locale = 'en'; delete n.processingStartedAt; n.consecutiveFailures = n.failureCount = 1;");
+    Assert.True(engine.Evaluate("needsAttention(t)").AsBoolean());
+    Assert.Contains("Notification handler failed", engine.Evaluate("targetNote(t)").AsString());
+    engine.Execute("delete n.consecutiveFailures; n.successCount = 1;");
+    Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
+    Assert.Contains("Notification failures,1", engine.Evaluate("notificationStats(t,String).flat().join()").AsString());
+  }
+
+  [Fact]
   public void 結果処理の遅延は未接続と区別し処理完了後は警告を解除する()
   {
-    var engine = Load("STATES", "POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "hasDelayedPoll", "needsAttention", "targetNote", "problemText", "formatSpan");
+    var engine = Load("STATES", "POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention", "targetNote", "problemText", "formatSpan");
     engine.Execute("""
         let time = 10999;
         const now = () => new Date(time);

@@ -733,16 +733,26 @@ function renderPolls(target) {
 function targetNote(target) {
   if (target.kind === 'server' && target.state === 'running') return target.sessions?.length ? msg('connectedCount', target.sessions.length) : msg('listeningEmpty');
   const state = target.state === 'failing' ? msg('downFor', formatSpan(new Date(target.since))) : STATES[target.state];
-  return hasDelayedPoll(target) ? state + ' · ' + msg('pollDelayed') : state;
+  return [state, hasDelayedPoll(target) && msg('pollDelayed'),
+    delayedNotification(target) && msg('notificationDelayed'),
+    target.notifications?.consecutiveFailures && msg('notificationFailed')].filter(Boolean).join(' · ');
 }
 
 const hasDelayedPoll = (t) => !!t.polls?.some((p) => delayedPoll(p, t));
-const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped' || hasDelayedPoll(t);
+function delayedNotification(t) {
+  return t.notificationWarningMs != null && t.notifications?.processingStartedAt != null
+    && now() - new Date(t.notifications.processingStartedAt) >= t.notificationWarningMs;
+}
+
+const handlerProblem = (t) => hasDelayedPoll(t) || delayedNotification(t) || !!t.notifications?.consecutiveFailures;
+const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped' || handlerProblem(t);
 
 function problemText(t) {
   const problems = [];
   if (t.state === 'reconnectStopped') problems.push(msg('manualRestart', errorText(t) ?? ''));
   if (t.state === 'failing') problems.push(msg('retrying', formatSince(new Date(t.since)), errorText(t) ?? ''));
+  if (delayedNotification(t)) problems.push(msg('notificationDelayNotice', t.notifications.queued ?? 0));
+  if (t.notifications?.consecutiveFailures) problems.push(msg('notificationFailureNotice', t.notifications.consecutiveFailures));
   const delayed = t.polls?.filter((p) => delayedPoll(p, t));
   if (delayed?.length) problems.push(msg('pollDelayNotice', delayed.map((p) => p.name).join(', ')));
   return problems.join(' ');
@@ -756,7 +766,7 @@ function renderTargets() {
   const terminals = servers.reduce((n, t) => n + t.sessions.length, 0);
   ui.appTitle.textContent = title;
   ui.appSummary.textContent = !targets.length ? msg('noTargets')
-    : attentionTargets.length ? msg(attentionTargets.some(hasDelayedPoll) ? 'attentionCount' : 'offlineCount', attentionTargets.length)
+    : attentionTargets.length ? msg(attentionTargets.some(handlerProblem) ? 'attentionCount' : 'offlineCount', attentionTargets.length)
       : servers.length ? msg('terminalsSummary', terminals, clients.length ? msg('devicesSummary', connected, clients.length) : '')
         : connected === clients.length ? msg('allConnected') : msg('connectedFraction', connected, clients.length);
   document.title = attentionTargets.length ? `✕${attentionTargets.length} ${title}` : title;
@@ -828,6 +838,20 @@ function renderPending(target) {
   }));
 }
 
+function notificationStats(target, count) {
+  const n = target.notifications;
+  if (!n || !(n.queued || n.processingStartedAt || n.successCount || n.failureCount)) return [];
+  const started = n.processingStartedAt && new Date(n.processingStartedAt);
+  return [
+    [msg('notificationQueue'), count(n.queued)],
+    started && [msg('notificationStart'), `${formatSince(started)} (${formatSpan(started)})`, delayedNotification(target) && 'bad'],
+    [msg('notificationSuccess'), count(n.successCount)],
+    [msg('notificationFailures'), count(n.failureCount), n.consecutiveFailures && 'bad'],
+    n.lastSuccessAt && [msg('notificationLastSuccess'), formatSince(new Date(n.lastSuccessAt))],
+    n.lastFailureAt && [msg('notificationLastFailure'), formatSince(new Date(n.lastFailureAt))],
+  ].filter(Boolean);
+}
+
 function renderHead() {
   const target = targets.find((t) => t.id === selected);
   ui.showSettings.hidden = !target || !settings[selected];
@@ -864,6 +888,7 @@ function renderHead() {
     times.length && [msg('median'), formatElapsed(times[Math.floor((times.length - 1) / 2)])],
     [selectedPeer ? msg('selectedCount') : target.kind === 'client' ? msg('connections') : msg('connectionsTotal'), count(totals.connections)],
     target.queued && [msg('queued'), count(target.queued)],
+    ...notificationStats(target, count),
     target.dropped && [msg('dropped'), count(target.dropped), 'bad'],
   ].filter(Boolean);
   setChildren(ui.stats, JSON.stringify(stats), () => stats.map(([label, value, kind]) => h('div', { class: kind }, h('dt', null, label), h('dd', null, value))));

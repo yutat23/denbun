@@ -19,6 +19,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   private readonly TraceSource _trace;
   private readonly ClientMonitor _monitor;
   private readonly CallbackPump<Frame> _notifications;
+  private readonly NotificationMonitor _notificationMonitor = new();
   private readonly CallbackPump<ConnectionStateChangedEventArgs> _stateChanges;
   private long _nextPollId;
   private readonly List<Poller> _pollers = [];
@@ -350,7 +351,8 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   public ConnectionSnapshot GetSnapshot()
   {
     var supervisor = _supervisor;
-    return _monitor.GetSnapshot(supervisor?.Queue.Count ?? 0, _notifications.Dropped, supervisor?.Current);
+    return _monitor.GetSnapshot(supervisor?.Queue.Count ?? 0, _notifications.Dropped,
+        _notificationMonitor.Snapshot(_notifications.Queued), supervisor?.Current);
   }
 
   /// <summary>停止して破棄する。実行中の通知などの処理は、キャンセルを伝えるだけで終了は待たない。</summary>
@@ -417,7 +419,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   {
     if (_notificationHandler is { } handler)
     {
-      return handler(frame, cancellationToken);
+      return _notificationMonitor.InvokeAsync(handler, frame, cancellationToken);
     }
 
     _logger.LogWarning(

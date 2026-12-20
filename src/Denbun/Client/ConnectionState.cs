@@ -45,9 +45,7 @@ public enum ConnectFailureKind
 /// <summary>ある時点の接続状態と統計。</summary>
 public sealed class ConnectionSnapshot
 {
-  internal ConnectionSnapshot()
-  {
-  }
+  internal ConnectionSnapshot(NotificationSnapshot notifications) => Notifications = notifications;
 
   /// <summary>接続の状態。</summary>
   public ConnectionState State { get; internal set; }
@@ -77,6 +75,9 @@ public sealed class ConnectionSnapshot
   /// 処理が追いつかずに捨てた通知の数。0 でなければ、<see cref="DenbunClient.OnNotification"/> の処理を速くすること。
   /// </summary>
   public long DroppedNotifications { get; internal set; }
+
+  /// <summary><see cref="DenbunClient.OnNotification"/> の処理状況。キュー満杯による破棄は <see cref="DroppedNotifications"/> で確認する。</summary>
+  public NotificationSnapshot Notifications { get; }
 
   /// <summary>受信した電文の数。</summary>
   public long MessagesReceived { get; internal set; }

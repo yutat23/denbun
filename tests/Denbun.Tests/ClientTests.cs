@@ -321,6 +321,10 @@ public class ClientTests
       await entered.Task.WaitAsync(Wait.Limit);
       await link.WriteAsync(string.Concat(Enumerable.Repeat("N\r", 11_000)));
       await Wait.UntilAsync(() => client.GetSnapshot().DroppedNotifications == 10_000, "破棄");
+      var active = client.GetSnapshot().Notifications;
+      Assert.Equal(1000, active.Queued);
+      Assert.NotNull(active.ProcessingStartedAt);
+      Assert.Equal(0, active.FailureCount);
       var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Dropped", StringComparison.Ordinal));
       Assert.Contains("since the last warning: 1 (1 total)", warning.Message);
     }
@@ -450,7 +454,7 @@ public class ClientTests
     client.Start();
     using var link = await device.AcceptAsync();
     await link.WriteAsync("n1\rn2\r");
-    await Wait.UntilAsync(() => client.GetSnapshot().MessagesReceived == 2, "通知の受信");
+    await Wait.UntilAsync(() => client.GetSnapshot().Notifications is { Queued: 1, ProcessingStartedAt: not null }, "通知の滞留");
 
     var request = client.RequestAsync("A");
     await link.ReadAsync();
@@ -458,6 +462,41 @@ public class ClientTests
     await link.WriteAsync("a\r");
 
     Assert.Equal("a", (await request.WaitAsync(Wait.Limit)).Text);
+    await client.DisposeAsync();
+    await Wait.UntilAsync(() => client.GetSnapshot().Notifications is { Queued: 0, ProcessingStartedAt: null }, "破棄時の中断");
+    Assert.Equal(0, client.GetSnapshot().Notifications.FailureCount);
+  }
+
+  [Fact]
+  public async Task 通知処理の失敗を破棄と分けて数え_成功すると連続失敗を解除する()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    client.OnNotification((frame, _) => frame.Text switch
+    {
+      "throw" => throw new InvalidOperationException(),
+      "fault" => Task.FromException(new FormatException()),
+      _ => Task.CompletedTask,
+    });
+    await link.WriteAsync("throw\rfault\r");
+    await Wait.UntilAsync(() => client.GetSnapshot().Notifications.FailureCount == 2, "通知処理の例外");
+    var failed = client.GetSnapshot();
+    Assert.Equal(0, failed.DroppedNotifications);
+    Assert.Equal(2, failed.Notifications.ConsecutiveFailures);
+    Assert.NotNull(failed.Notifications.LastFailureAt);
+    Assert.Null(failed.Notifications.LastSuccessAt);
+    Assert.Null(failed.Notifications.ProcessingStartedAt);
+    await link.WriteAsync("ok\r");
+    await Wait.UntilAsync(() => client.GetSnapshot().Notifications.SuccessCount == 1, "通知処理の復旧");
+    var recovered = client.GetSnapshot().Notifications;
+    Assert.Equal(0, recovered.Queued);
+    Assert.Equal(0, recovered.ConsecutiveFailures);
+    Assert.Equal(2, recovered.FailureCount);
+    Assert.Equal(failed.Notifications.LastFailureAt, recovered.LastFailureAt);
+    Assert.NotNull(recovered.LastSuccessAt);
+    Assert.Equal(2, failed.Notifications.ConsecutiveFailures);
+    Assert.True(client.IsConnected);
   }
 
   [Fact]

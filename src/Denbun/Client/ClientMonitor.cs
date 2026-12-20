@@ -322,11 +322,11 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  public ConnectionSnapshot GetSnapshot(int queuedOperations, long droppedNotifications, Connection? current)
+  public ConnectionSnapshot GetSnapshot(int queuedOperations, long droppedNotifications, NotificationSnapshot notifications, Connection? current)
   {
     lock (_gate)
     {
-      return new ConnectionSnapshot
+      return new ConnectionSnapshot(notifications)
       {
         State = _state,
         StoppedByReconnectPolicy = _stoppedByReconnectPolicy,

@@ -42,6 +42,10 @@ internal sealed record TargetStatus
 
   public PendingStatus? Pending { get; init; }
 
+  public NotificationSnapshot? Notifications { get; init; }
+
+  public double? NotificationWarningMs { get; init; }
+
   public double? PollWarningMs { get; init; }
 
   public PollStatus[]? Polls { get; init; }
@@ -167,6 +171,7 @@ internal sealed class ClientTarget : Target
 {
   private readonly DenbunClient _client;
   private readonly double? _pollWarningMs;
+  private readonly double? _notificationWarningMs;
   private readonly object _gate = new();
   private DateTimeOffset _since = DateTimeOffset.UtcNow;
   private ProblemDetails? _problem;
@@ -176,6 +181,7 @@ internal sealed class ClientTarget : Target
   public ClientTarget(string id, DenbunClient client, History history, WebUIOptions options)
       : base(id, history, options.RecordMessages, client.GetOptions().SuppressMessageContent)
   {
+    _notificationWarningMs = options.NotificationProcessingWarningAfter?.TotalMilliseconds;
     _pollWarningMs = options.PollProcessingWarningAfter?.TotalMilliseconds;
     _client = client;
     client.Traced += OnTraced;
@@ -232,6 +238,8 @@ internal sealed class ClientTarget : Target
       Received = snapshot.MessagesReceived,
       Queued = snapshot.QueuedOperations,
       Dropped = snapshot.DroppedNotifications,
+      Notifications = snapshot.Notifications,
+      NotificationWarningMs = _notificationWarningMs,
       Connections = snapshot.ConnectionCount,
       PollWarningMs = _pollWarningMs,
       Polls = [.. _client.GetPolls().Select(static p => new PollStatus(

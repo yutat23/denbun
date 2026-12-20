@@ -211,6 +211,56 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 通知処理の滞留と復旧を配信し内容や例外は含めない()
+  {
+    await using var site = await Site.StartAsync(o =>
+    {
+      o.NotificationProcessingWarningAfter = TimeSpan.FromSeconds(3);
+      o.RecordMessages = false;
+    });
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    site.Client.OnNotification(async (frame, token) =>
+    {
+      if (frame.Text == "PRIVATE")
+      {
+        await release.Task.WaitAsync(token);
+        throw new InvalidOperationException("SECRET");
+      }
+    });
+    await site.Client.RequestAsync("GET");
+    using var http = site.CreateHttp();
+    using var stream = await Updates.OpenAsync(http);
+    await site.NotifyAsync("PRIVATE");
+    await site.NotifyAsync("next");
+    async Task<JsonElement> ReadUntilAsync(string field)
+    {
+      while (true)
+      {
+        var data = (await stream.ReadAsync()).Data;
+        Assert.DoesNotContain("PRIVATE", data.GetRawText());
+        Assert.DoesNotContain("SECRET", data.GetRawText());
+        if (!data.TryGetProperty("targets", out var targets)) continue;
+        var client = targets[0];
+        Assert.Equal(3000, client.GetProperty("notificationWarningMs").GetInt32());
+        var status = client.GetProperty("notifications");
+        if (status.TryGetProperty(field, out _)) return status;
+      }
+    }
+
+    var busy = await ReadUntilAsync("processingStartedAt");
+    if (!busy.TryGetProperty("queued", out _)) busy = await ReadUntilAsync("queued");
+    Assert.Equal(1, busy.GetProperty("queued").GetInt32());
+    release.SetResult();
+    var done = await ReadUntilAsync("lastSuccessAt");
+    Assert.Equal(1, done.GetProperty("failureCount").GetInt32());
+    Assert.Equal(1, done.GetProperty("successCount").GetInt32());
+    Assert.True(done.TryGetProperty("lastFailureAt", out _));
+    Assert.False(done.TryGetProperty("consecutiveFailures", out _));
+    Assert.False(done.TryGetProperty("processingStartedAt", out _));
+    Assert.False(done.TryGetProperty("queued", out _));
+  }
+
+  [Fact]
   public async Task 結果処理中の開始時刻と警告の設定を配信し完了時に解除する()
   {
     await using var site = await Site.StartAsync(o => o.PollProcessingWarningAfter = TimeSpan.FromSeconds(3));
@@ -1551,6 +1601,8 @@ public class WebUITests
     public LogCollector Logs { get; } = new();
 
     public int DevicePort => _device.Port;
+
+    public Task NotifyAsync(string message) => _device.Sessions.Single().SendAsync(message);
 
     public DenbunClient Client { get; private set; } = null!;
 
