@@ -32,7 +32,11 @@ public static class DenbunWebUIExtensions
     options = options.ValidatedCopy();
     var slots = options.Enabled ? RegisterServerSlots(services) : [];
     var registrations = services.Where(IsServer).ToArray();
-    services.Replace(ServiceDescriptor.Singleton<DenbunWebUI>(provider =>
+    // 直接 BuildServiceProvider する場合は登録時の対象だけを使う。
+    // 標準ホストは Build でサービス一覧を確定するので、その時点までの追加も扱える。
+    var hostServices = services.Any(static d => d.ServiceType == typeof(IHost)) ? services : null;
+    ServiceDescriptor? monitor = null;
+    monitor = ServiceDescriptor.Singleton<DenbunWebUI>(provider =>
     {
       var ui = new DenbunWebUI(options, provider.GetService<ILoggerFactory>());
       if (!options.Enabled)
@@ -42,7 +46,8 @@ public static class DenbunWebUIExtensions
 
       // 後続のサービスが生成に失敗した場合に、購読だけが残らないよう、先に全件を解決する。
       var clients = provider.GetService<IDenbunClientRegistry>()?.Clients ?? [];
-      var servers = ResolveServers(provider, services, slots, registrations).ToArray();
+      var host = hostServices is { IsReadOnly: true } && hostServices.Contains(monitor!) ? hostServices : null;
+      var servers = ResolveServers(provider, host, slots, registrations).ToArray();
       foreach (var client in clients)
       {
         ui.Add(client);
@@ -54,7 +59,8 @@ public static class DenbunWebUIExtensions
       }
 
       return ui;
-    }));
+    });
+    services.Replace(monitor);
     services.AddHostedService<DenbunWebUIHostedService>();
     return services;
   }
@@ -95,21 +101,19 @@ public static class DenbunWebUIExtensions
       => descriptor.ServiceType == typeof(DenbunServer) && !descriptor.IsKeyedService;
 
   private static IEnumerable<DenbunServer> ResolveServers(
-      IServiceProvider provider, IServiceCollection services, Dictionary<ServiceDescriptor, object> slots,
+      IServiceProvider provider, IServiceCollection? host, Dictionary<ServiceDescriptor, object> slots,
       ServiceDescriptor[] registrations)
   {
-    // シングルトンだけの構成で差し替えがあった場合は、各プロバイダーが保持する一覧を使う。
-    // 現在の一覧から直接インスタンスを渡すと、以前に構築したプロバイダーに新しいサーバーが混入する。
-    if (registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
+    if (host is not null && registrations.All(static d => d.Lifetime == ServiceLifetime.Singleton))
     {
-      var current = services.Where(IsServer).ToArray();
+      var current = host.Where(IsServer).ToArray();
       if (!registrations.SequenceEqual(current) && current.All(static d => d.Lifetime == ServiceLifetime.Singleton))
       {
         return provider.GetServices<DenbunServer>();
       }
     }
 
-    // 同じ登録のままか、有効期間が混在する場合は既知のシングルトンだけを個別に解決する。
+    // 登録時に確定したシングルトンだけを個別に解決する。
     var servers = new List<DenbunServer>();
     foreach (var registration in registrations)
     {

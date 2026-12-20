@@ -1015,16 +1015,19 @@ public class WebUITests
     }
     services.AddDenbunWebUI();
     await using var first = services.BuildServiceProvider();
-    services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
+    var saved = services.Single(d => d.ServiceType == typeof(DenbunServer));
+    services.Remove(saved);
     services.AddSingleton(other);
+    services.AddDenbunWebUI();
     await using var second = services.BuildServiceProvider();
     Assert.Equal("Original", Assert.Single(first.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
     Assert.Same(original, first.GetRequiredService<DenbunServer>());
-    Assert.Equal("Other", Assert.Single(second.GetRequiredService<DenbunWebUI>().GetStatuses()).Name);
-    services.AddDenbunWebUI();
-    await using var third = services.BuildServiceProvider();
-    var ui = Assert.Single(third.GetServices<DenbunWebUI>());
-    Assert.Equal("Other", Assert.Single(ui.GetStatuses()).Name);
+
+    services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
+    ((IServiceCollection)services).Add(saved);
+    services.MakeReadOnly();
+    Assert.Same(other, second.GetRequiredService<DenbunServer>());
+    Assert.Equal("Other", Assert.Single(Assert.Single(second.GetServices<DenbunWebUI>()).GetStatuses()).Name);
   }
 
   [Theory]
@@ -1038,6 +1041,7 @@ public class WebUITests
     services.AddScoped<DenbunServer>(_ => throw new InvalidOperationException("不要なサーバー生成"));
     await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate });
     services.Remove(services.Single(d => d.ServiceType == typeof(DenbunServer)));
+    services.AddSingleton(_ => CreateDevice([]));
     services.AddDenbunWebUI();
     using var host = builder.Build();
     Assert.Empty(provider.GetRequiredService<DenbunWebUI>().GetStatuses());
