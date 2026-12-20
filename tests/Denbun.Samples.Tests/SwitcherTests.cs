@@ -77,6 +77,35 @@ public sealed class SwitcherTests
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
   }
 
+  [Fact]
+  public async Task 二つの端末が切り替えても_失われる返信は一つだけ()
+  {
+    using var stub = CreateStub();
+    await stub.StartAsync(CancellationToken.None);
+    try
+    {
+      using var first = Started(stub.Port);
+      using var second = Started(stub.Port);
+      await Task.WhenAll(first.WaitForConnectionAsync(), second.WaitForConnectionAsync()).WaitAsync(Wait.Limit);
+      stub.LoseNextSwitchResponse = true;
+      var results = await Task.WhenAll(SwitchAsync(first, "PATCH 7 TO 1"), SwitchAsync(second, "PATCH 8 TO 2"));
+      Assert.Single(results, received => received);
+      Assert.False(stub.LoseNextSwitchResponse);
+      Assert.Equal("7,8,3,4", (await first.RequestAsync("ROUTES")).Text);
+    }
+    finally
+    {
+      await stub.StopAsync(CancellationToken.None);
+    }
+
+    // 切替の返信が失われても、照会の応答まで受信すればタイムアウトを待たずに確認できる。
+    static async Task<bool> SwitchAsync(DenbunClient client, string command)
+    {
+      var response = await client.RequestAsync(Request.Create("ROUTES").PrecededBy(command).Until(f => f.Text.Length > 0));
+      return response.Frames.Count == 2;
+    }
+  }
+
   private static SwitcherStub CreateStub()
   {
     var configuration = new ConfigurationBuilder()

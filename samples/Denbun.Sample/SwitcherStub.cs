@@ -9,7 +9,8 @@ namespace Sample;
 internal sealed class SwitcherStub : IHostedService, IDisposable
 {
   private readonly DenbunServer _server;
-  private volatile bool _loseNextSwitchResponse;
+  private readonly object _gate = new();
+  private bool _loseNextSwitchResponse;
 
   public SwitcherStub(IConfiguration configuration, ILogger<DenbunServer> logger)
       : this(ServerOptions.FromConfiguration(configuration.GetSection("Denbun:Servers:switcher-stub")), logger)
@@ -23,15 +24,34 @@ internal sealed class SwitcherStub : IHostedService, IDisposable
   /// <summary>次の切替を実行した後、その応答だけが失われる故障を再現する。</summary>
   public bool LoseNextSwitchResponse
   {
-    get => _loseNextSwitchResponse;
-    set => _loseNextSwitchResponse = value;
+    get
+    {
+      lock (_gate)
+      {
+        return _loseNextSwitchResponse;
+      }
+    }
+    set
+    {
+      lock (_gate)
+      {
+        _loseNextSwitchResponse = value;
+      }
+    }
   }
 
   public int Port => _server.Port;
 
   public Task StartAsync(CancellationToken cancellationToken)
   {
-    _server.Handle((_, frame, _) => Task.FromResult(Respond(frame.Text)));
+    _server.Handle((_, frame, _) =>
+    {
+      // 複数の端末からの切替、照会、故障の適用を同じ順序で処理する。
+      lock (_gate)
+      {
+        return Task.FromResult(Respond(frame.Text));
+      }
+    });
     return _server.StartAsync(cancellationToken);
   }
 
@@ -52,9 +72,9 @@ internal sealed class SwitcherStub : IHostedService, IDisposable
     }
 
     _routing[patch.Output - 1] = patch.Input;
-    if (LoseNextSwitchResponse)
+    if (_loseNextSwitchResponse)
     {
-      LoseNextSwitchResponse = false;
+      _loseNextSwitchResponse = false;
       return Reply.None;
     }
 
