@@ -11,7 +11,7 @@ public sealed class MixerTests
   [Fact]
   public async Task ログインしてから操作する_パスワードは接続のたびに読み直し_ログに残らない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     var logger = new ListLogger<DenbunClient>();
     var count = 0;
     using var client = Started(device.Port, out var mixer, _ => Task.FromResult("secret-" + ++count), logger);
@@ -32,7 +32,7 @@ public sealed class MixerTests
   [Fact]
   public async Task パスワードを拒否されたら_操作を送らずにつなぎ直す()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer, _ => Task.FromResult("secret"));
 
     var volume = mixer.GetVolumeAsync();
@@ -41,19 +41,21 @@ public sealed class MixerTests
       await refused.WriteAsync("PASSWORD:");
       await refused.ExpectAsync("secret\r");
       await refused.WriteAsync("LOGIN NG\r");
-      Assert.Equal("", await refused.ReadToEndAsync().WaitAsync(Wait.Limit));
+      await refused.ExpectCloseAsync();
     }
 
     using var link = await LoginAsync(device, "secret");
     await link.ExpectAsync("VOL?\r");
     await link.WriteAsync("VOL=30\r");
     Assert.Equal(30, await volume.WaitAsync(Wait.Limit));
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
   }
 
   [Fact]
   public async Task 通知と照会の結果を受信した順に覚え_古い結果では上書きしない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
     using var link = await LoginAsync(device, "secret", client);
 
@@ -77,7 +79,7 @@ public sealed class MixerTests
   [Fact]
   public async Task 不正な通知では音量を変えない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     var handled = new ConcurrentQueue<string>();
     using var client = Started(device.Port, out var mixer, handled: handled);
     using var link = await LoginAsync(device, "secret", client);
@@ -91,7 +93,7 @@ public sealed class MixerTests
   [Fact]
   public async Task 応答を待っている間でも_ミキサーの要求に返信する()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
     using var link = await LoginAsync(device, "secret", client);
 
@@ -104,12 +106,14 @@ public sealed class MixerTests
     Assert.StartsWith("TIME=", reply, StringComparison.Ordinal);
     Assert.True(DateTime.TryParseExact(reply.Substring(5), "yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _));
     Assert.Equal(5, await volume.WaitAsync(Wait.Limit));
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
   }
 
   [Fact]
   public async Task 接続が切れたら_最後の音量は残るが_今の音量としては使わない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
     using (var link = await LoginAsync(device, "secret"))
     {
@@ -160,8 +164,8 @@ public sealed class MixerTests
   [Fact]
   public async Task 同じ機種を2台登録しても_通知や照会の結果は混ざらない()
   {
-    using var deviceA = new FakeDevice();
-    using var deviceB = new FakeDevice();
+    using var deviceA = new FakeDevice(maskPayloads: true);
+    using var deviceB = new FakeDevice(maskPayloads: true);
     var services = new ServiceCollection();
     services.AddSingleton(new PasswordStore { ["a"] = "secret-a", ["b"] = "secret-b" });
     services.AddDenbun(denbun =>
@@ -196,7 +200,7 @@ public sealed class MixerTests
   [Fact]
   public async Task つなぎ直した後は_音量を確かめるまで今の音量を返さない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
     VolumeReading early;
     using (var link = await LoginAsync(device, "secret", client))
@@ -227,7 +231,7 @@ public sealed class MixerTests
   [Fact]
   public async Task ログインの結果に続けて届いた通知は捨てられることがあるが_照会すれば今の音量が分かる()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
     using var link = await LoginAsync(device, "secret", client, "LOGIN OK\r!VOL=80\r");
 
@@ -243,7 +247,7 @@ public sealed class MixerTests
   [Fact]
   public async Task 音量の設定を受け付けたら覚え_拒否されても不明な応答でも変えない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
     var link = await LoginAsync(device, "secret", client);
     try
@@ -268,6 +272,7 @@ public sealed class MixerTests
       var ex = await Create.FailureAsync(unknown);
       Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
       Assert.Equal(40, mixer.LastVolume!.Value);
+      await link.ExpectCloseAsync();
     }
     finally
     {
@@ -280,7 +285,7 @@ public sealed class MixerTests
   [InlineData("!VOL=60\rOK\r", 40)]
   public async Task 設定の応答と通知は_受信した順に覚える(string received, int expected)
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     var handled = new ConcurrentQueue<string>();
     using var client = Started(device.Port, out var mixer, handled: handled);
     using var link = await LoginAsync(device, "secret", client);
@@ -292,12 +297,14 @@ public sealed class MixerTests
     await Wait.UntilAsync(() => handled.Count == 1, "通知を処理する");
 
     Assert.Equal(expected, mixer.LastVolume!.Value);
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
   }
 
   [Fact]
   public async Task ガイドの書き方なら_アプリが照会しなくても_接続直後の定期照会で今の音量が分かる()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     var (client, mixer) = Examples.CreateMixer(Create.Options(device.Port), _ => Task.FromResult("secret"));
     await using (client)
     {
@@ -315,7 +322,7 @@ public sealed class MixerTests
   [Fact]
   public async Task ログインの結果が分からなければ_つなぎ直す()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Started(device.Port, out var mixer);
 
     using (var first = await device.AcceptAsync())
@@ -323,7 +330,7 @@ public sealed class MixerTests
       await first.WriteAsync("PASSWORD:");
       await first.ExpectAsync("secret\r");
       await first.WriteAsync("WELCOME\r");
-      Assert.Equal("", await first.ReadToEndAsync().WaitAsync(Wait.Limit));
+      await first.ExpectCloseAsync();
     }
 
     using var link = await LoginAsync(device, "secret", client);
@@ -333,7 +340,7 @@ public sealed class MixerTests
   [Fact]
   public async Task 前の接続のログインが遅れて終わっても_接続の境目を戻さない()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     using var client = Create.Started(device.Port);
     using var link = await device.AcceptAsync();
     var frames = new List<Frame>();
@@ -403,14 +410,22 @@ public sealed class MixerTests
       FakeDevice device, string expectedPassword, DenbunClient? client = null, string loginResult = "LOGIN OK\r")
   {
     var link = await device.AcceptAsync();
-    await link.WriteAsync("PASSWORD:");
-    await link.ExpectAsync(expectedPassword + "\r");
-    await link.WriteAsync(loginResult);
-    if (client is not null)
+    try
     {
-      await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
-    }
+      await link.WriteAsync("PASSWORD:");
+      await link.ExpectAsync(expectedPassword + "\r");
+      await link.WriteAsync(loginResult);
+      if (client is not null)
+      {
+        await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+      }
 
-    return link;
+      return link;
+    }
+    catch
+    {
+      link.Dispose();
+      throw;
+    }
   }
 }

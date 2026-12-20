@@ -426,24 +426,35 @@ The local server returns a zone 3 reading for the zone 2 query. A different requ
 
 ### Check the actual bytes
 
-[ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Testing/FakeDevice.cs), a loopback TCP listener. This .NET 10 test helper lives in the repository and is excluded from the NuGet packages. To run the example in another xUnit project, reference [Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj) and [Denbun.Guide](../samples/Denbun.Guide/Denbun.Guide.csproj) and import `Denbun.Testing`, `Guide` and `Xunit`. Start the operation, check the request and send the reply before awaiting the result. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.
+Test your own copy of [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) directly. From a .NET 10 xUnit test project, reference your device project and [Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj). This test helper lives in the repository and is excluded from the NuGet packages. Enable implicit usings and import `Xunit`, `Denbun`, `Denbun.Testing` and your device namespace.
+
+Place this method in a test class. Start the query, check the request and send the reply before awaiting the result. Waiting for the query first would prevent the simulated device from replying.
 
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
+  [Fact]
+  public async Task CheckLevelRequest()
+  {
     using var device = new FakeDevice();
-    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", device.Port));
+    var dimmer = new ZoneDimmer(client);
+    client.Start();
+
+    var reading = dimmer.GetLevelAsync(2);
     using var link = await device.AcceptAsync();
-    await link.ExpectAsync("GLOW/2=065\r\n");
-    await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
-    Assert.Empty(await link.ReadToEndAsync());
+    Assert.Equal(65, await reading.WaitAsync(TimeSpan.FromSeconds(30)));
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
+  }
 ```
 
 - `ExpectAsync` compares exactly the expected bytes, including terminators. A mismatch reports the first differing byte (starting at 1) and nearby text and hex. The received bytes are shown only up to the first mismatch. Use fictional credentials in tests.
 - Strings use Latin-1. Use `ExpectAsync(byte[])` and `WriteBytesAsync` for binary data or other encodings. TCP reads can split or combine writes.
-- Extra bytes remain for the next check. Here the client closes after the operation, so the test can check for extra bytes through closure. For a persistent connection, use `await link.AssertSilentAsync();` as in the [monitor tests](../tests/Denbun.Samples.Tests/MonitorDeviceTests.cs) to check for extra data over a chosen interval (150 ms by default).
+- `ExpectAsync` leaves subsequent bytes for the next check. After stopping the client, use `ExpectCloseAsync` to require EOF without extra data. Unconsumed bytes and resets fail this check. `WaitForCloseAsync` discards data and accepts resets.
+- Use `AssertSilentAsync` to check a limited interval (150 ms by default). It cannot establish that a connection stays open or that no future data will arrive. The [login test](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs) sends an invalid prompt and checks that the client neither retrieves nor sends a PIN.
+- `new FakeDevice(maskPayloads: true)` suppresses payloads in helper diagnostics across all connections (default `false`). It does not alter read results or application logs. See the [test record](../tests/Denbun.Testing/README.md).
 - Perform one read at a time per connection. Starting another read or waiting for closure while a comparison is in progress throws `InvalidOperationException` for the second operation.
 - Each accept, read or write has a 30-second deadline by default, configurable via `new FakeDevice(timeout: TimeSpan.FromSeconds(5))`. Peer closure, timeout and caller cancellation are distinct. If both timeout and cancellation have occurred when the interruption is handled, caller cancellation takes precedence. Call `AcceptAsync` again on the same listener for a reconnect.
 

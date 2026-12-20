@@ -1301,26 +1301,35 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 
 ### 送信した電文をバイト単位で照合する
 
-[FakeDevice](../tests/Denbun.Testing/FakeDevice.cs) は、このリポジトリの .NET 10 用テスト支援クラスです。NuGet パッケージには含まれません。下の例を別の xUnit プロジェクトで試す場合は、[Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj) と [Denbun.Guide](../samples/Denbun.Guide/Denbun.Guide.csproj) をプロジェクト参照に追加し、`using Denbun.Testing;`、`using Guide;`、`using Xunit;` を指定します。
+自分のプロジェクトにコピーした [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) を直接テストします。.NET 10 の xUnit テストプロジェクトから、機器クラスのプロジェクトと [Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj) を参照します。`Denbun.Testing` はリポジトリ内の試験用で、NuGet パッケージには含まれません。暗黙の using を有効にし、`using Xunit;`、`using Denbun;`、`using Denbun.Testing;` と自分の機器クラスの名前空間を追加します。
 
-操作を開始してから模擬機器で要求を確認し、応答を送った後で操作の完了を待ちます。先に操作の完了を待つと、模擬機器が返信できません。
+次のメソッドをテストクラスに置きます。照会を開始し、模擬機器で要求を確認して応答を返してから、照会の結果を待ちます。先に照会の完了を待つと、模擬機器が返信できません。
 
 <!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
+  [Fact]
+  public async Task CheckLevelRequest()
+  {
     using var device = new FakeDevice();
-    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", device.Port));
+    var dimmer = new ZoneDimmer(client);
+    client.Start();
+
+    var reading = dimmer.GetLevelAsync(2);
     using var link = await device.AcceptAsync();
-    await link.ExpectAsync("GLOW/2=065\r\n");
-    await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
-    Assert.Empty(await link.ReadToEndAsync());
+    Assert.Equal(65, await reading.WaitAsync(TimeSpan.FromSeconds(30)));
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
+  }
 ```
 
 - `ExpectAsync` は終端を含む期待値の長さだけ照合します。異なるバイトを受信すると、先頭を 1 とした位置と相違箇所付近の文字列・16 進数を例外に含めます。受信値の表示は最初に異なるバイトまでです。テストには架空の認証情報を使ってください。
 - 文字列は Latin-1 で送受信します。バイナリや別の文字コードには `byte[]` の `ExpectAsync` と `WriteBytesAsync` を使います。TCP の書き込み単位と読み取り単位は一致するとは限りません。
-- 余分なバイトは次の照合に残ります。この例では操作後にクライアントが接続を閉じるので、最後に残りが空か確認できます。接続を維持する場合は [モニターのテスト](../tests/Denbun.Samples.Tests/MonitorDeviceTests.cs) のように `await link.AssertSilentAsync();` で指定時間内の余分な送信を確認できます（既定 150 ミリ秒）。
+- `ExpectAsync` は後続のデータを次の照合に残します。最後はクライアントを停止し、`ExpectCloseAsync` で余分な送信がなく EOF が届くことを確認します。未消費のバイトや接続リセットがあれば失敗します。`WaitForCloseAsync` は残りを読み捨て、リセットも切断として扱います。
+- 接続を維持したまま調べるときは `AssertSilentAsync` で指定期間の無送信を確認できます（既定 150 ミリ秒）。期間後の送信や接続の維持は保証しません。[認証の試験](../tests/Denbun.Samples.Tests/DeviceTemplateTests.cs)では、不正な要求を返して暗証番号を取得も送信もしないことを確認します。
+- `new FakeDevice(maskPayloads: true)` で全接続の診断から電文を除外できます（既定 `false`）。読み取りメソッドの戻り値やテスト側のログは対象外です。[検証記録](../tests/Denbun.Testing/README.ja.md)
 - 同じ接続の受信操作は 1 件ずつ行います。照合中に別の受信や切断待ちを始めると、後から開始した操作は `InvalidOperationException` で失敗します。
 - 接続の受け付けと各送受信の待ち時間は既定で 30 秒です。`new FakeDevice(timeout: TimeSpan.FromSeconds(5))` で変更できます。切断、期限切れ、呼び出し側のキャンセルを区別します。中断を処理する時点で期限切れとキャンセルが重なっていれば、キャンセルを優先します。再接続は同じ模擬機器で再度 `AcceptAsync` を呼んで受け付けます。
 

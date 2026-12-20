@@ -62,6 +62,8 @@ public sealed class SwitchControllerTests
     await Wait.UntilAsync(() => notices.Contains("!INPUT 5"), "切替の通知");
     Assert.Equal(["!INPUT 4", "!INPUT 5"], notices.TakeLast(2));
     await controller.StopAsync(default);
+    await device.StopAsync();
+    await second.ExpectCloseAsync();
   }
 
   [Fact]
@@ -92,6 +94,8 @@ public sealed class SwitchControllerTests
     await second.WriteAsync("6,2,3,4:OK\n");
     Assert.Equal("INPUT 6", (await query.WaitAsync(Wait.Limit)).Text);
     await controller.StopAsync(default);
+    await device.StopAsync();
+    await second.ExpectCloseAsync();
   }
 
   [Fact]

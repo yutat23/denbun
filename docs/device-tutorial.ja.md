@@ -153,11 +153,12 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~ZoneDimmerTes
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     await link.ExpectAsync("GLOW/2=065\r\n");
+    await link.AssertSilentAsync();
     await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
     Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
 ```
 
 試しに最後の応答を `GLOW/3=065\r\n` に変えて再実行すると、系統番号の不一致でこのテストが失敗します。変更を戻し、拒否後の照会や不正応答による切断を含む全ケースが合格することを確認してください。

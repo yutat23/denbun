@@ -27,17 +27,35 @@ public sealed class ZoneDimmerTests
   }
 
   [Fact]
+  public async Task CheckLevelRequest()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", device.Port));
+    var dimmer = new ZoneDimmer(client);
+    client.Start();
+
+    var reading = dimmer.GetLevelAsync(2);
+    using var link = await device.AcceptAsync();
+    await link.ExpectAsync("GLOW/2?\r\n");
+    await link.WriteAsync("GLOW/2=065\r\n");
+    Assert.Equal(65, await reading.WaitAsync(TimeSpan.FromSeconds(30)));
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
+  }
+
+  [Fact]
   public async Task 設定完了後に同じ系統の明るさを読み戻す()
   {
     using var device = new FakeDevice();
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     await link.ExpectAsync("GLOW/2=065\r\n");
+    await link.AssertSilentAsync();
     await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
     Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
   }
 
   [Fact]
@@ -58,7 +76,8 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/4?\r\n");
     await link.WriteAsync("GLOW/4=000\r\n");
     Assert.Equal(0, await reading.WaitAsync(Wait.Limit));
-    await link.AssertSilentAsync();
+    await client.StopAsync();
+    await link.ExpectCloseAsync();
   }
 
   [Theory]
@@ -80,7 +99,7 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(reading)).Reason);
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
   }
 
   [Theory]
@@ -95,7 +114,7 @@ public sealed class ZoneDimmerTests
     await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(operation)).Reason);
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
   }
 
   [Fact]

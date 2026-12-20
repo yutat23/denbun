@@ -153,11 +153,12 @@ For setup and byte comparisons, see the [device guide](device-guide.md#check-the
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
     await link.ExpectAsync("GLOW/2=065\r\n");
+    await link.AssertSilentAsync();
     await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
     Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
 ```
 
 Try changing the last reply to `GLOW/3=065\r\n`. This test should fail because the zone differs. Restore the reply and verify that all cases pass, including a read after refusal and disconnection after an invalid response.

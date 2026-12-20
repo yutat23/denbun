@@ -16,7 +16,7 @@ public sealed class DeviceTemplateTests
     await link.WriteBytesAsync([0xB1]);
     await link.WriteBytesAsync([0x02, 0x01, 0x0D]);
     Assert.Equal(269, await count.WaitAsync(Wait.Limit));
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
   }
 
   [Theory]
@@ -30,7 +30,7 @@ public sealed class DeviceTemplateTests
     await link.ExpectAsync([0x31, 0x00]);
     await link.WriteBytesAsync(Convert.FromHexString(hex));
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(count)).Reason);
-    Assert.Empty(await link.ReadToEndAsync());
+    await link.ExpectCloseAsync();
   }
 
   private static async Task RequestPinAsync(FakeDevice.Link link, string expected)
@@ -40,9 +40,30 @@ public sealed class DeviceTemplateTests
   }
 
   [Fact]
+  public async Task 暗証番号の要求が不正なら番号を取得も送信もせず切断する()
+  {
+    using var device = new FakeDevice(maskPayloads: true);
+    var requests = 0;
+    var options = FanPanel.CreateOptions("127.0.0.1", device.Port, _ =>
+    {
+      Interlocked.Increment(ref requests);
+      return Task.FromResult("000000");
+    });
+    options.AutoReconnect = false;
+    await using var client = new DenbunClient(options);
+    client.Start();
+
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("WRONG\r");
+    await link.ExpectCloseAsync();
+    await client.StopAsync();
+    Assert.Equal(0, Volatile.Read(ref requests));
+  }
+
+  [Fact]
   public async Task 拒否時の停止を選ぶと暗証番号修正後に手動で再開できる()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     var pin = "123456";
     await using var client = new DenbunClient(FanPanel.CreateOptions(
         "127.0.0.1", device.Port, _ => Task.FromResult(pin), stopOnDenied: true));
@@ -52,7 +73,7 @@ public sealed class DeviceTemplateTests
     using var first = await device.AcceptAsync();
     await RequestPinAsync(first, pin);
     await first.WriteAsync("DENIED\r");
-    Assert.Empty(await first.ReadToEndAsync());
+    await first.ExpectCloseAsync();
     var failure = await Create.FailureAsync(pending);
     Assert.Equal((DenbunFailure.Stopped, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
     await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "明示停止");
@@ -74,19 +95,21 @@ public sealed class DeviceTemplateTests
     await next.WriteAsync("RUN\r");
     Assert.True(await running.WaitAsync(Wait.Limit));
     Assert.False(client.GetSnapshot().StoppedByReconnectPolicy);
+    await client.StopAsync();
+    await next.ExpectCloseAsync();
   }
 
   [Fact]
   public async Task ログイン拒否後は再接続先で暗証番号を再取得してから照会する()
   {
-    using var device = new FakeDevice();
+    using var device = new FakeDevice(maskPayloads: true);
     var pins = new Queue<string>(["123456", "045678"]);
     var running = Examples.CheckFanAsync("127.0.0.1", device.Port, _ => Task.FromResult(pins.Dequeue()));
     using (var first = await device.AcceptAsync())
     {
       await RequestPinAsync(first, "123456");
       await first.WriteAsync("DENIED\r");
-      Assert.Empty(await first.ReadToEndAsync());
+      await first.ExpectCloseAsync();
     }
 
     using var next = await device.AcceptAsync();
@@ -96,7 +119,7 @@ public sealed class DeviceTemplateTests
     await next.ExpectAsync("FAN?\r");
     await next.WriteAsync("RUN\r");
     Assert.True(await running.WaitAsync(Wait.Limit));
-    Assert.Empty(await next.ReadToEndAsync());
+    await next.ExpectCloseAsync();
   }
 
   [Fact]
@@ -108,9 +131,9 @@ public sealed class DeviceTemplateTests
     var closed = new TaskCompletionSource<Frame>(TaskCreationOptions.RunContinuationsAsynchronously);
     var watch = Examples.WatchDoorAsync("127.0.0.1", device.Port,
         (isOpen, frame) => (isOpen ? opened : closed).TrySetResult(frame), cancellation.Token);
+    using var link = await device.AcceptAsync();
     try
     {
-      using var link = await device.AcceptAsync();
       await link.ExpectAsync("DOOR?\n");
       await link.WriteAsync("!OPEN\nCLOSED\n");
       var notification = await opened.Task.WaitAsync(Wait.Limit);
@@ -124,5 +147,7 @@ public sealed class DeviceTemplateTests
       cancellation.Cancel();
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => watch.WaitAsync(Wait.Limit));
     }
+
+    await link.ExpectCloseAsync();
   }
 }
