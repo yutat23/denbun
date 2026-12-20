@@ -69,6 +69,22 @@
 
 `DENIED` で初期化が失敗すると接続を閉じます。既定では再接続し、送信待ちの照会は `QueueTimeout` まで待ちます。認証失敗回数に制限がある機器では、自動再接続の設定を[確認](settings.ja.md)してください。例は平文 TCP です。試験用の値を使い、ログや例外に暗証番号を含めないでください。
 
+認証拒否で停止するには `FanPanel.CreateOptions(host, port, readPinAsync, stopOnDenied: true)` を使います。既定は `false` です。機器クラスが `DENIED` を確認したときだけ、次の処理で再接続を止めます。通信断には通常の再接続設定を適用します。
+
+<!-- 出典: samples/Denbun.Guide/Templates/FanPanel.cs -->
+```csharp
+      if (reply.Text == "DENIED")
+      {
+        if (stopOnDenied)
+        {
+          session.StopReconnect();
+        }
+        throw new DeviceException("Panel login refused.");
+      }
+```
+
+停止時は送信待ちの要求が `Stopped` / `NotSent` で終了します。常駐アプリでは `GetSnapshot().StoppedByReconnectPolicy` を確認し、暗証番号を修正したら同じクライアントで `Start()` を呼びます。照会は改めて実行します。
+
 ## 4. ドアの開閉通知と照会応答を受信する
 
 <!-- 出典: samples/Denbun.Guide/Examples.cs -->

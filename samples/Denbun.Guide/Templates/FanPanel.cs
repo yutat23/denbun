@@ -10,7 +10,8 @@ namespace Guide.Templates;
 public sealed class FanPanel(DenbunClient client)
 {
   public static ClientOptions CreateOptions(
-      string host, int port, Func<CancellationToken, Task<string>> readPinAsync) => new()
+      string host, int port, Func<CancellationToken, Task<string>> readPinAsync,
+      bool stopOnDenied = false) => new()
   {
     Host = host,
     Port = port,
@@ -32,6 +33,10 @@ public sealed class FanPanel(DenbunClient client)
       var reply = await session.ReceiveAsync(token).ConfigureAwait(false);
       if (reply.Text == "DENIED")
       {
+        if (stopOnDenied)
+        {
+          session.StopReconnect();
+        }
         throw new DeviceException("Panel login refused.");
       }
       if (reply.Text != "READY")

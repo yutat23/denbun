@@ -1,5 +1,6 @@
 using Denbun.Tests;
 using Guide;
+using Guide.Templates;
 
 namespace Denbun.Samples.Tests;
 
@@ -28,6 +29,46 @@ public sealed class DeviceTemplateTests
     await link.ReadBytesAsync(2);
     await link.WriteBytesAsync(Convert.FromHexString(hex));
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(count)).Reason);
+  }
+
+  [Fact]
+  public async Task 拒否時の停止を選ぶと暗証番号修正後に手動で再開できる()
+  {
+    using var device = new FakeDevice();
+    var pin = "123456";
+    await using var client = new DenbunClient(FanPanel.CreateOptions(
+        "127.0.0.1", device.Port, _ => Task.FromResult(pin), stopOnDenied: true));
+    var fan = new FanPanel(client);
+    client.Start();
+    var pending = fan.IsRunningAsync();
+    using var first = await device.AcceptAsync();
+    await first.WriteAsync("PIN?\r");
+    Assert.Equal(pin, await first.ReadAsync());
+    await first.WriteAsync("DENIED\r");
+    Assert.Empty(await first.ReadToEndAsync());
+    var failure = await Create.FailureAsync(pending);
+    Assert.Equal((DenbunFailure.Stopped, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "明示停止");
+    Assert.Equal(ConnectFailureKind.InitializationRejected, client.GetSnapshot().LastConnectFailure);
+    Assert.True(client.GetSnapshot().StoppedByReconnectPolicy);
+    Assert.False(device.HasPendingConnection);
+
+    pin = "045678";
+    client.Start();
+    using (var broken = await device.AcceptAsync())
+    {
+      await broken.WriteAsync("PIN?\r");
+      Assert.Equal(pin, await broken.ReadAsync());
+    }
+    using var next = await device.AcceptAsync();
+    await next.WriteAsync("PIN?\r");
+    Assert.Equal(pin, await next.ReadAsync());
+    await next.WriteAsync("READY\r");
+    var running = fan.IsRunningAsync();
+    Assert.Equal("FAN?", await next.ReadAsync());
+    await next.WriteAsync("RUN\r");
+    Assert.True(await running.WaitAsync(Wait.Limit));
+    Assert.False(client.GetSnapshot().StoppedByReconnectPolicy);
   }
 
   [Fact]

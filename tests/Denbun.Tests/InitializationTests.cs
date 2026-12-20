@@ -10,6 +10,73 @@ public class InitializationTests
   private const string Secret = "s3cr3t-pass";
 
   [Theory]
+  [InlineData(ConnectFailureKind.Initialization)]
+  [InlineData(ConnectFailureKind.InitializationTimeout)]
+  [InlineData(ConnectFailureKind.InitializationRejected)]
+  public async Task 初期化失敗の分類を接続後の切断理由と分けて取得できる(ConnectFailureKind expected)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, async (session, token) =>
+    {
+      if (expected == ConnectFailureKind.InitializationTimeout)
+      {
+        await Task.Delay(Timeout.Infinite, token);
+        return;
+      }
+      if (expected == ConnectFailureKind.InitializationRejected)
+      {
+        throw new DeviceException("Rejected.");
+      }
+      throw new FormatException(Secret);
+    }, o =>
+    {
+      o.AutoReconnect = false;
+      if (expected == ConnectFailureKind.InitializationTimeout)
+      {
+        o.InitializationTimeout = TimeSpan.FromMilliseconds(250);
+      }
+    });
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    client.Traced += (_, e) => traces.Enqueue(e);
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "自動停止");
+    var trace = Assert.Single(traces, e => e.Kind == TraceKind.ConnectFailed);
+    Assert.Equal(expected, trace.ConnectFailure);
+    Assert.Null(trace.Reason);
+    Assert.DoesNotContain(Secret, trace.Error);
+    var snapshot = client.GetSnapshot();
+    Assert.Equal(expected, snapshot.LastConnectFailure);
+    Assert.Null(snapshot.LastErrorReason);
+  }
+
+  [Fact]
+  public async Task 初期化で再接続を停止して戻った場合は未送信のまま終了する()
+  {
+    using var device = new FakeDevice();
+    InitializationSession? saved = null;
+    await using var client = Create(device, async (session, token) =>
+    {
+      saved = session;
+      await session.ReceiveAsync(token);
+      session.StopReconnect();
+    });
+    client.Start();
+    var send = client.SendAsync("NEVER");
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("UNKNOWN\r");
+    Assert.Empty(await link.ReadToEndAsync());
+    var error = await Tests.Create.FailureAsync(send);
+    Assert.Equal((DenbunFailure.Stopped, DeliveryState.NotSent), (error.Reason, error.Delivery));
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "停止");
+    Assert.True(client.GetSnapshot().StoppedByReconnectPolicy);
+    Assert.Equal(ConnectFailureKind.Initialization, client.GetSnapshot().LastConnectFailure);
+    Assert.NotNull(saved);
+    Assert.Throws<InvalidOperationException>(saved.StopReconnect);
+    Assert.Throws<InvalidOperationException>(saved.CompleteHandshake);
+  }
+
+  [Theory]
   [InlineData("OK\r\nlogin:", "")]
   [InlineData("OK\r", "\nlogin:")]
   [InlineData("OK\r", "login:")]

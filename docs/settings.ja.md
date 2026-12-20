@@ -104,11 +104,12 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 ### 再接続と停止
 
+- `InitializeAsync` 内で送受信を終えた後、再試行しても回復しないと判断した場合だけ `session.StopReconnect()` を呼び、すぐに戻るか `DeviceException` で拒否を伝えます。その後に同じセッションで送受信や `CompleteHandshake()` はできません。初期化が終了するとクライアントは自動停止します。既定では `DeviceException` だけで再試行を止めることはありません。
 - `Start()` は初回接続を開始してすぐ戻ります。DI の `DenbunBuilder.StartWithHost` は既定で `true`。コードで `false` にすると、クライアントはアプリが `Start()` を呼ぶまで接続しません。どちらの場合もホストの停止時に全クライアントの停止を開始します。ホストの停止トークンがキャンセルされると、クライアントの停止処理は継続し、ホストは終了待ちを打ち切ります。
 - 既定では接続失敗が続くと 1、2、4、8、16、30 秒と待ち時間を延ばします。安定した接続が切断された場合はすぐに試します。送信待ちの操作があれば初期間隔まで短縮しますが、初期化の失敗後は短縮しません。[詳しい判定条件](design.md#失敗時の契約)も参照してください。
 - `Start()` 直後の初回接続はどちらの方式でもすぐに試します。`Fixed` では、安定した接続が切断された場合も、送信待ちの操作がある場合も、再接続のたびに `ReconnectInitialDelay` だけ待ちます。
 - 上の例では初回の失敗後、最大 3 回、合計最大 4 回接続を試します。接続の試行時間もかかります。初期化に失敗した場合も 1 回に数えます。初期化まで成功したら上限のカウントをリセットし、次の切断後には最大 3 回試します。`AutoReconnect = false` は回数の指定より優先します。
-- 再試行しない場合や上限に達した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。 `GetSnapshot().StoppedByReconnectPolicy` は、この設定で自動停止したときに `true` になり、再開時に解除されます。
+- 再試行しない場合、上限に達した場合、または `StopReconnect()` を指定した場合は `Stopped` になります。接続待ちの `WaitForConnectionAsync` と残った送信待ちは `Stopped` / `NotSent` で終了します。`GetSnapshot().LastError` で理由を確認し、復旧したら同じクライアントで `Start()` を呼べます。登録済みの Poll も再び動きます。停止中に送信しても起動しません。 `GetSnapshot().StoppedByReconnectPolicy` は、この設定で自動停止したときに `true` になり、再開時に解除されます。
 
 ### 指示をいつ受け付けるか
 

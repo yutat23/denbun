@@ -13,6 +13,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   private DateTimeOffset? _lastErrorAt;
   private string? _lastError;
   private DenbunFailure? _lastErrorReason;
+  private ConnectFailureKind? _lastConnectFailure;
   private TimeSpan? _lastErrorResponseTimeout;
   private string? _lastDeviceMessage;
   private long _connections;
@@ -77,7 +78,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   public void ConnectFailed(Exception exception, int failures)
   {
-    RecordError(exception.Message);
+    RecordError(exception.Message, connectFailure: ConnectFailureKind.Tcp);
 
     // 機器が長時間止まっていても、同じ警告でログを埋めない
     logger.Log(
@@ -87,26 +88,26 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         options.Name, options.Host, options.Port, failures);
     if (trace.IsEnabled)
     {
-      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = exception.Message });
+      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = exception.Message, ConnectFailure = ConnectFailureKind.Tcp });
     }
   }
 
   /// <summary>接続直後の処理の失敗。待ち時間が延びていくので、毎回警告に残す。</summary>
-  /// <param name="message">何番目の処理で何が起きたか。秘密を含まない。</param>
-  /// <param name="deviceMessage">機器の拒否として利用側が書いた説明。なければ null。</param>
+  /// <param name="failure">初期化失敗の分類と説明。機器による拒否の詳細は分けて扱う。</param>
   /// <param name="failures">続けて失敗した回数。</param>
-  /// <returns>呼び出し側に返す説明。<paramref name="deviceMessage"/> も含む。</returns>
-  public string InitializationFailed(string message, string? deviceMessage, int failures)
+  /// <returns>呼び出し側に返す説明。機器による拒否の詳細も含む。</returns>
+  public string InitializationFailed(Initialization.Failure failure, int failures)
   {
-    var error = $"Connection initialization failed. {message}";
+    var deviceMessage = failure.DeviceMessage;
+    var error = $"Connection initialization failed. {failure.Message}";
     var detailed = deviceMessage is null ? error : $"{error} Device message: {deviceMessage}";
 
     // 説明は利用側が書くので、受信内容が入っていることがある。監視画面などが別に扱えるよう、分けて残す
-    RecordError(error, deviceMessage);
+    RecordError(error, deviceMessage, connectFailure: failure.Kind);
     logger.LogWarning("{Name}: {Error} (attempt {Failures})", options.Name, detailed, failures);
     if (trace.IsEnabled)
     {
-      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error, DeviceMessage = deviceMessage });
+      trace.Publish(new TraceEventArgs(TraceKind.ConnectFailed) { Error = error, DeviceMessage = deviceMessage, ConnectFailure = failure.Kind });
     }
 
     return detailed;
@@ -334,6 +335,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         DroppedNotifications = droppedNotifications,
         LastError = _lastError,
         LastErrorReason = _lastErrorReason,
+        LastConnectFailure = _lastConnectFailure,
         LastErrorResponseTimeout = _lastErrorResponseTimeout,
         LastDeviceMessage = _lastDeviceMessage,
         LastErrorAt = _lastErrorAt,
@@ -356,12 +358,14 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         Elapsed = elapsed,
       };
 
-  private void RecordError(string message, string? deviceMessage = null, CloseReason? disconnect = null)
+  private void RecordError(string message, string? deviceMessage = null, CloseReason? disconnect = null,
+      ConnectFailureKind? connectFailure = null)
   {
     lock (_gate)
     {
       _lastError = message;
       _lastErrorReason = disconnect?.Failure;
+      _lastConnectFailure = connectFailure;
       _lastErrorResponseTimeout = disconnect?.ResponseTimeout;
       _lastDeviceMessage = deviceMessage;
       _lastErrorAt = DateTimeOffset.UtcNow;

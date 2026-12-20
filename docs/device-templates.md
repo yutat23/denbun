@@ -69,6 +69,22 @@ Each message ends with CR. After receiving `PIN?` on each connection, the client
 
 `DENIED` fails initialization and closes the connection. By default the client reconnects and the queued query can wait up to `QueueTimeout`. Review the [reconnection settings](settings.md) for devices that limit login attempts. This example uses plaintext TCP. Use a test PIN and keep it out of logs and exceptions.
 
+For devices that limit login attempts, use `FanPanel.CreateOptions(host, port, readPinAsync, stopOnDenied: true)`. The default is `false`. The device class requests a stop only for `DENIED`. Transport failures still follow the normal retry settings.
+
+<!-- Source: samples/Denbun.Guide/Templates/FanPanel.cs -->
+```csharp
+      if (reply.Text == "DENIED")
+      {
+        if (stopOnDenied)
+        {
+          session.StopReconnect();
+        }
+        throw new DeviceException("Panel login refused.");
+      }
+```
+
+Queued operations fail with `Stopped` / `NotSent`. In a long-running application, check `GetSnapshot().StoppedByReconnectPolicy`, correct the PIN, call `Start()` on the same client and submit the query again.
+
 ## 4. Receive door changes and query replies
 
 <!-- Source: samples/Denbun.Guide/Examples.cs -->

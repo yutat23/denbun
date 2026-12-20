@@ -310,6 +310,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 
 既定ではクライアントは接続を失うと自動で再接続します。設定は接続先ごとに選べます。
 
+- 機器側が認証情報を拒否したときなどに限って停止する場合は、初期化処理で `session.StopReconnect()` を呼びます。原因を解消したら `Stopped` を確認して `Start()` で再開します。[ログインの例](docs/device-templates.ja.md#3-ログイン後にファンの運転状態を照会する)
 - 1 回だけ接続を試すには `AutoReconnect = false` にします。初回の失敗や切断で停止します。
 - 初回に加えて最大 3 回試すには `MaxReconnectAttempts = 3` を指定します。初期化まで成功すると回数を数え直します。停止後は `Start()` で再開できます。
 - 既定の `ExponentialBackoff` では、失敗が続くと再接続までの時間を `ReconnectMaxDelay`（既定 30 秒）まで延ばします。送信待ちの要求があると `ReconnectInitialDelay`（既定 1 秒）まで短縮しますが、初期化の失敗後は短縮しません。
@@ -863,6 +864,8 @@ foreach (var device in devices)
 ### 接続状態
 
 `IsConnected`、`State`、`Host`、`Port` で現在の接続状態と接続先を確認できます。`GetSnapshot()` で送受信件数や直近のエラー（`LastError`、文字列）を取得できます。接続状態の変化は `StateChanged` で通知されます。
+
+接続までの失敗は `GetSnapshot().LastConnectFailure` と `ConnectFailed` の `TraceEventArgs.ConnectFailure` で分類できます。`Tcp` は TCP 接続失敗、`InitializationTimeout` は初期化の期限切れ、`InitializationRejected` は初期化中の `DeviceException`、`Initialization` はその他の初期化失敗です。直近のエラーは接続成功後も残ります。現在の状態は `State` を確認してください。
 
 直近のエラーが接続成立後の切断であれば、`LastErrorReason` に切断理由（`DenbunFailure`）が入ります。接続や初期化の失敗では `null` です。応答の期限切れで切断した場合は、`LastErrorResponseTimeout` でその操作の制限時間も確認できます。
 

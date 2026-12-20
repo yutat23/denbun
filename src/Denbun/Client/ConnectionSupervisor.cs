@@ -159,8 +159,14 @@ internal sealed class ConnectionSupervisor
               break;
             }
 
-            var error = _monitor.InitializationFailed(failure.Message, failure.DeviceMessage, ++failures);
+            var error = _monitor.InitializationFailed(failure, ++failures);
             _lastConnectError = new DenbunException(DenbunFailure.NotConnected, DeliveryState.NotSent, error);
+            if (failure.StopReconnect)
+            {
+              _autoStopping = true;
+              _monitor.ReconnectStopped(attempts);
+              break;
+            }
             canShorten = false;
             continue;
           }

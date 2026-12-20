@@ -109,11 +109,13 @@ public class ConnectionSettingsTests
       o.AutoReconnect = enabled;
       o.MaxReconnectAttempts = limit;
     }));
+    ConnectFailureKind? kind = null;
     var failures = 0;
     client.Traced += (_, e) =>
     {
       if (e.Kind == TraceKind.ConnectFailed)
       {
+        kind = e.ConnectFailure;
         Interlocked.Increment(ref failures);
       }
     };
@@ -124,6 +126,9 @@ public class ConnectionSettingsTests
     var failed = await Create.FailureAsync(queued);
     Assert.Equal((DenbunFailure.Stopped, DeliveryState.NotSent), (failed.Reason, failed.Delivery));
     Assert.Equal(expected, failures);
+    Assert.Equal(ConnectFailureKind.Tcp, kind);
+    Assert.Equal(kind, client.GetSnapshot().LastConnectFailure);
+    Assert.Null(client.GetSnapshot().LastErrorReason);
     Assert.Equal(ConnectionState.Stopped, client.State);
     Assert.NotNull(client.GetSnapshot().LastError);
     Assert.True(client.GetSnapshot().StoppedByReconnectPolicy);

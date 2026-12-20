@@ -104,11 +104,12 @@ To apply file changes, reload the options and create a new instance. `client.Get
 
 ### Reconnection and stopping
 
+- Inside `InitializeAsync`, finish all I/O first. If retrying cannot help, call `session.StopReconnect()` and immediately return or throw `DeviceException` to report a refusal. No further I/O or `CompleteHandshake()` is allowed on that session. The client stops when initialization ends. A `DeviceException` alone leaves the retry policy unchanged.
 - `Start()` begins connecting and returns immediately. With DI, `DenbunBuilder.StartWithHost` defaults to `true`. Set it to `false` in code to call `Start()` yourself. In both cases shutdown starts stopping all clients. If the host cancels its shutdown token, the clients continue stopping and the hosted service stops waiting for them.
 - The default delay after consecutive failures is 1, 2, 4, 8, 16, then 30 seconds. A stable connection can reconnect immediately after a disconnect. Pending operations shorten a backoff to the initial delay, except after initialization failures. See the [detailed rules in Japanese](design.md#失敗時の契約).
 - Both strategies try the initial connection immediately after `Start()`. With `Fixed`, every reconnect waits `ReconnectInitialDelay`, even after a stable connection or when operations are queued.
 - The example allows three retries after the first attempt, up to four attempts in total. Each attempt takes additional time. Initialization failure counts as an unsuccessful attempt. Successful initialization resets the retry count, so the next disconnect allows three retries again. `AutoReconnect = false` takes precedence over the limit.
-- When retries are disabled or exhausted, the client enters `Stopped`. Pending `WaitForConnectionAsync` calls and remaining queued operations fail with `Stopped` / `NotSent`. Check `GetSnapshot().LastError` and call `Start()` again on the same client when ready. Registered polls resume. Sending while stopped does not start the client. `GetSnapshot().StoppedByReconnectPolicy` is true after this automatic stop and clears on restart.
+- When retries are disabled, exhausted or stopped with `StopReconnect()`, the client enters `Stopped`. Pending `WaitForConnectionAsync` calls and remaining queued operations fail with `Stopped` / `NotSent`. Check `GetSnapshot().LastError` and call `Start()` again on the same client when ready. Registered polls resume. Sending while stopped does not start the client. `GetSnapshot().StoppedByReconnectPolicy` is true after this automatic stop and clears on restart.
 
 ### When does a request enter the queue?
 

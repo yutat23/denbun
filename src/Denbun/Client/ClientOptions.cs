@@ -104,6 +104,7 @@ public sealed class ClientOptions
   /// <para>
   /// 例外や <see cref="InitializationTimeout"/> の期限切れで接続を閉じる。再試行する場合、
   /// 既定では失敗が続くと上限まで間隔を延ばし、固定間隔では毎回 <see cref="ReconnectInitialDelay"/> を待つ。
+  /// 再試行できないと機器クラスが判断したら、<see cref="InitializationSession.StopReconnect"/> を呼んで停止できる。
   /// 誤った認証情報を送り続けて機器に締め出されないよう、操作が待っていても、この待ち時間は短縮しない。
   /// </para>
   /// <para>

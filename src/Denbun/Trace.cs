@@ -122,6 +122,9 @@ public sealed class TraceEventArgs : EventArgs
   /// <summary>失敗または切断の理由。</summary>
   public DenbunFailure? Reason { get; internal set; }
 
+  /// <summary><see cref="TraceKind.ConnectFailed"/> での接続や初期化の失敗の分類。それ以外は null。</summary>
+  public ConnectFailureKind? ConnectFailure { get; internal set; }
+
   /// <summary>応答待ちで期限を過ぎた場合に、その要求に適用した期限。それ以外は null。</summary>
   public TimeSpan? ResponseTimeout { get; internal set; }
 

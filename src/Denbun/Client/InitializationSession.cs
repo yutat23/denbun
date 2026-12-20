@@ -20,6 +20,7 @@ public sealed class InitializationSession
   private const int Busy = 1;
   private const int Ended = 2;
   private const int HandshakeComplete = 3;
+  private const int ReconnectStopped = 4;
 
   private readonly Wire _wire;
   private readonly Framing _framing;
@@ -139,19 +140,37 @@ public sealed class InitializationSession
     }
   }
 
+  /// <summary>今回の初期化を失敗とし、自動再接続を停止する。設定を修正したらクライアントの Start で再開できる。</summary>
+  /// <remarks>
+  /// 送受信をすべて待った後に呼び、直ちに戻るか DeviceException で拒否を伝える。
+  /// この後は初期化の送受信や CompleteHandshake はできない。初期化処理の終了時に停止する。
+  /// </remarks>
+  public void StopReconnect()
+  {
+    if (Interlocked.CompareExchange(ref _state, ReconnectStopped, Idle) != Idle)
+    {
+      throw new InvalidOperationException("Call this once after completing all I/O and before ending initialization.");
+    }
+  }
+
   /// <summary>期限切れなどで、処理を待たずに見捨てる。以後の送受信は例外になる。</summary>
   /// <remarks>利用側の送受信がまだ動いているかもしれないので、受け取ったデータには触れない。</remarks>
-  internal void Abandon() => Volatile.Write(ref _state, Ended);
+  internal bool Abandon() => Interlocked.Exchange(ref _state, Ended) == ReconnectStopped;
 
   /// <summary>処理が戻った時点で届いている分を回収する上限。送り続ける機器で、いつまでも終わらないのを防ぐ。</summary>
   private const int MaxCollectedBytes = 1024 * 1024;
 
   /// <summary>戻った処理を終える。以後の送受信は例外になる。</summary>
   /// <returns>送受信の途中だったか。</returns>
-  internal bool End(out bool preserveRemaining)
+  internal bool End(out bool preserveRemaining, out bool stopReconnect)
   {
     var previous = Interlocked.Exchange(ref _state, Ended);
     preserveRemaining = previous == HandshakeComplete;
+    stopReconnect = previous == ReconnectStopped;
+    if (stopReconnect)
+    {
+      return false;
+    }
     if (previous == Busy)
     {
       // 送受信がまだ動いているので、受け取ったデータには触れない。この接続は使わずに閉じる
@@ -227,6 +246,7 @@ public sealed class InitializationSession
   {
     switch (Interlocked.CompareExchange(ref _state, Busy, Idle))
     {
+      case ReconnectStopped:
       case HandshakeComplete:
       case Ended:
         throw new InvalidOperationException("Initialization has finished. This session is no longer available.");
@@ -479,7 +499,10 @@ internal static class Initialization
   /// <summary>失敗した理由。元の例外は、内部の例外に受信内容を含み得るので残さない。</summary>
   /// <param name="Message">何番目の処理で、何が起きたか。秘密も、利用側が書いた文も含まない。</param>
   /// <param name="DeviceMessage">機器の拒否として利用側が書いた説明(<see cref="DeviceException"/> のメッセージ)。秘密や受信内容を含み得る。なければ null。</param>
-  internal sealed record Failure(string Message, string? DeviceMessage = null);
+  /// <param name="Kind">接続失敗の分類。</param>
+  /// <param name="StopReconnect">初期化処理が自動再接続の停止を明示したか。</param>
+  internal sealed record Failure(string Message, string? DeviceMessage = null,
+      ConnectFailureKind Kind = ConnectFailureKind.Initialization, bool StopReconnect = false);
 
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
   public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor, CancellationToken stopping)
@@ -511,7 +534,7 @@ internal static class Initialization
       // 利用側の処理が戻らなくても、接続を閉じて先へ進む。
       // キャンセルを受けた処理が止まっても待たないよう、接続を閉じた後に、別のスレッドで知らせる
       var stoppedAt = session.DescribePosition();
-      session.Abandon();
+      var stopOnAbandon = session.Abandon();
       wire.Dispose();
       // 遅れて投げられた例外は、受信内容を含み得るので、未観測のまま残さない
       task.Forget();
@@ -528,13 +551,14 @@ internal static class Initialization
 
       // この分岐で期限内に完了したのは切断通知だけ。期限後に自分で閉じた結果は切断理由に使わない。
       return ended
-          ? new Failure(await session.ConnectionLost.ConfigureAwait(false))
-          : new Failure($"Initialization timed out after {Timeouts.Format(options.InitializationTimeout)} {stoppedAt}.");
+          ? new Failure(await session.ConnectionLost.ConfigureAwait(false), StopReconnect: stopOnAbandon)
+          : new Failure($"Initialization timed out after {Timeouts.Format(options.InitializationTimeout)} {stoppedAt}.",
+              Kind: ConnectFailureKind.InitializationTimeout, StopReconnect: stopOnAbandon);
     }
 
     cancel.Dispose();
     var position = session.DescribePosition(isFailure: true);
-    var wasBusy = session.End(out var preserveRemaining);
+    var wasBusy = session.End(out var preserveRemaining, out var stopReconnect);
     if (stopping.IsCancellationRequested)
     {
       return null;
@@ -543,8 +567,14 @@ internal static class Initialization
     if (task.Exception?.InnerException is { } exception)
     {
       return exception is DeviceException device
-          ? new Failure($"The device rejected the request {position}.", device.Message)
-          : new Failure($"Failure {position}: {Describe(exception)}");
+          ? new Failure($"The device rejected the request {position}.", device.Message,
+              ConnectFailureKind.InitializationRejected, stopReconnect)
+          : new Failure($"Failure {position}: {Describe(exception)}", StopReconnect: stopReconnect);
+    }
+
+    if (stopReconnect)
+    {
+      return new Failure($"Initialization requested a stop {position}.", StopReconnect: true);
     }
 
     if (task.IsCanceled)

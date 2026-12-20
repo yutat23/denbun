@@ -29,6 +29,19 @@ public sealed class ConnectionStateChangedEventArgs : EventArgs
   public ConnectionState Current { get; }
 }
 
+/// <summary>通常の送受信を開始できなかった原因。</summary>
+public enum ConnectFailureKind
+{
+  /// <summary>TCP 接続の確立に失敗した。</summary>
+  Tcp,
+  /// <summary>初期化中の通信、応答の解析、利用側の処理などで失敗した。</summary>
+  Initialization,
+  /// <summary>初期化の期限を過ぎた。</summary>
+  InitializationTimeout,
+  /// <summary>初期化中に機器が要求を拒否し、DeviceException が発生した。</summary>
+  InitializationRejected,
+}
+
 /// <summary>ある時点の接続状態と統計。</summary>
 public sealed class ConnectionSnapshot
 {
@@ -39,7 +52,7 @@ public sealed class ConnectionSnapshot
   /// <summary>接続の状態。</summary>
   public ConnectionState State { get; internal set; }
 
-  /// <summary>接続失敗や切断後、再接続の無効化または再試行上限により停止したか。再開時に解除する。</summary>
+  /// <summary>接続失敗や切断後、再接続の無効化、再試行上限または初期化時の明示的な停止指定により停止したか。再開時に解除する。</summary>
   public bool StoppedByReconnectPolicy { get; internal set; }
 
   /// <summary>現在の接続が確立した時刻。接続していなければ null。</summary>
@@ -73,6 +86,9 @@ public sealed class ConnectionSnapshot
 
   /// <summary><see cref="LastError"/> が接続成立後の切断なら、その理由。接続や初期化の失敗では null。</summary>
   public DenbunFailure? LastErrorReason { get; internal set; }
+
+  /// <summary>直近のエラーが接続や初期化の失敗ならその分類。接続成立後の切断では null。</summary>
+  public ConnectFailureKind? LastConnectFailure { get; internal set; }
 
   /// <summary>応答の期限切れで切断した場合に、その操作に適用した制限時間。それ以外は null。</summary>
   public TimeSpan? LastErrorResponseTimeout { get; internal set; }
