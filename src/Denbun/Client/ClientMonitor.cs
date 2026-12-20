@@ -172,6 +172,9 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   public void Crashed(Exception exception)
       => logger.LogCritical(exception, "{Name}: Stopped due to an unexpected exception", options.Name);
 
+  public void ReconnectStoppedByInitialization()
+      => logger.LogWarning("{Name}: Initialization requested that automatic reconnection stop", options.Name);
+
   public void ReconnectStopped(int attempts)
       => logger.LogWarning("{Name}: Reconnect policy stopped the client after {Attempts} retries", options.Name, attempts);
 

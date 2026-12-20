@@ -164,7 +164,7 @@ internal sealed class ConnectionSupervisor
             if (failure.StopReconnect)
             {
               _autoStopping = true;
-              _monitor.ReconnectStopped(attempts);
+              _monitor.ReconnectStoppedByInitialization();
               break;
             }
             canShorten = false;

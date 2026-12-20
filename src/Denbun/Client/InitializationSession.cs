@@ -160,21 +160,20 @@ public sealed class InitializationSession
   /// <summary>処理が戻った時点で届いている分を回収する上限。送り続ける機器で、いつまでも終わらないのを防ぐ。</summary>
   private const int MaxCollectedBytes = 1024 * 1024;
 
+  internal enum EndState { Completed, PreserveRemaining, StopReconnect, UnfinishedIo }
+
   /// <summary>戻った処理を終える。以後の送受信は例外になる。</summary>
-  /// <returns>送受信の途中だったか。</returns>
-  internal bool End(out bool preserveRemaining, out bool stopReconnect)
+  internal EndState End()
   {
     var previous = Interlocked.Exchange(ref _state, Ended);
-    preserveRemaining = previous == HandshakeComplete;
-    stopReconnect = previous == ReconnectStopped;
-    if (stopReconnect)
+    if (previous == ReconnectStopped)
     {
-      return false;
+      return EndState.StopReconnect;
     }
     if (previous == Busy)
     {
       // 送受信がまだ動いているので、受け取ったデータには触れない。この接続は使わずに閉じる
-      return true;
+      return EndState.UnfinishedIo;
     }
 
     // 読み進めた分は、通常の受信に回す
@@ -220,7 +219,7 @@ public sealed class InitializationSession
       MarkBroken("Could not read data that had arrived when the callback returned.");
     }
 
-    return false;
+    return previous == HandshakeComplete ? EndState.PreserveRemaining : EndState.Completed;
   }
 
   /// <summary>止まった場所。秘密を含まないよう、何番目のどの処理かだけを返す。</summary>
@@ -369,7 +368,10 @@ public sealed class InitializationSession
       var now = elapsed();
       if (GetWriteDelay(lastActivity, interval, now, timeout) is not { } wait)
       {
-        throw new DenbunException(DenbunFailure.QueueTimeout, DeliveryState.NotSent, now >= timeout ? DeadlinePassed : IntervalTooLong);
+        throw new DenbunException(DenbunFailure.QueueTimeout, DeliveryState.NotSent, now >= timeout ? DeadlinePassed : IntervalTooLong)
+        {
+          InitializationDeadlineExpired = now >= timeout,
+        };
       }
 
       if (wait <= TimeSpan.Zero)
@@ -558,7 +560,8 @@ internal static class Initialization
 
     cancel.Dispose();
     var position = session.DescribePosition(isFailure: true);
-    var wasBusy = session.End(out var preserveRemaining, out var stopReconnect);
+    var endState = session.End();
+    var stopReconnect = endState == InitializationSession.EndState.StopReconnect;
     if (stopping.IsCancellationRequested)
     {
       return null;
@@ -569,7 +572,10 @@ internal static class Initialization
       return exception is DeviceException device
           ? new Failure($"The device rejected the request {position}.", device.Message,
               ConnectFailureKind.InitializationRejected, stopReconnect)
-          : new Failure($"Failure {position}: {Describe(exception)}", StopReconnect: stopReconnect);
+          : new Failure($"Failure {position}: {Describe(exception)}",
+              Kind: exception is DenbunException { InitializationDeadlineExpired: true }
+                  ? ConnectFailureKind.InitializationTimeout : ConnectFailureKind.Initialization,
+              StopReconnect: stopReconnect);
     }
 
     if (stopReconnect)
@@ -588,7 +594,7 @@ internal static class Initialization
       return new Failure("InitializeAsync returned null. Return Task.CompletedTask if there is no work to do.");
     }
 
-    if (wasBusy)
+    if (endState == InitializationSession.EndState.UnfinishedIo)
     {
       return new Failure($"The callback returned {position} before I/O finished. Check for a missing await.");
     }
@@ -598,7 +604,7 @@ internal static class Initialization
       return new Failure(reason);
     }
 
-    return new State(session.Decoder, preserveRemaining, session.HasExchanged);
+    return new State(session.Decoder, endState == InitializationSession.EndState.PreserveRemaining, session.HasExchanged);
   }
 
   /// <summary>例外の説明。待っていた文字列などを含み得るため、例外のメッセージは使わない。<see cref="DeviceException"/> は呼び出し元で別に扱う。</summary>

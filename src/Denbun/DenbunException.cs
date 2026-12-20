@@ -63,6 +63,9 @@ public sealed class DenbunException : Exception
   /// <summary>失敗した理由。</summary>
   public DenbunFailure Reason { get; }
 
+  // 送信間隔が長すぎて事前に中止した場合と、実際に初期化の期限を過ぎた場合を区別する。
+  internal bool InitializationDeadlineExpired { get; init; }
+
   /// <summary>応答待ちで期限を過ぎた場合に、その要求に適用した期限。それ以外は null。</summary>
   public TimeSpan? ResponseTimeout { get; internal init; }
 

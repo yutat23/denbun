@@ -874,7 +874,7 @@ foreach (var device in devices)
 
 `IsConnected`, `State`, `Host` and `Port` report the current state and the endpoint. `GetSnapshot()` gives counters and the last error (`LastError`, a string). `StateChanged` reports changes.
 
-Use `GetSnapshot().LastConnectFailure` or `TraceEventArgs.ConnectFailure` on `ConnectFailed` to distinguish TCP connection failures (`Tcp`), initialization timeouts (`InitializationTimeout`), a `DeviceException` during initialization (`InitializationRejected`) and other initialization failures (`Initialization`). The last error survives a successful connection. Check `State` for the current status.
+Use `GetSnapshot().LastConnectFailure` or `TraceEventArgs.ConnectFailure` on `ConnectFailed` to distinguish TCP connection failures (`Tcp`, including name resolution failures and connection timeouts), initialization timeouts (`InitializationTimeout`), a `DeviceException` during initialization (`InitializationRejected`) and other initialization failures (`Initialization`). The last error survives a successful connection. Check `State` for the current status.
 
 If the last error was a disconnect after the connection was established, `LastErrorReason` gives the reason as a `DenbunFailure`. It is `null` for connection and initialization failures. If a response timeout caused the disconnect, `LastErrorResponseTimeout` gives the time limit for that operation.
 

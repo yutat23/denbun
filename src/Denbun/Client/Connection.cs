@@ -308,7 +308,7 @@ internal sealed class Connection
           if (isLast && exchange.Operation.ExpectsResponse)
           {
             // 操作開始時の未読分も含む。後から読み取っても、最後の電文の応答にはしない。
-            exchange.BeforeLast = _wire.Available;
+            exchange.UnreadBytesBeforeFinalWrite = _wire.Available;
           }
 
           exchange.Logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -634,7 +634,7 @@ internal sealed class Connection
         {
           // 次の要求が始まり得る間は、読み取りと送信開始を同じロックで確定する。
           peek = _beforeRequest > 0 || _current is not
-              { Operation.ExpectsResponse: true, IsAnswered: false, IsLastMessageStarted: true, BeforeLast: 0 };
+              { Operation.ExpectsResponse: true, IsAnswered: false, IsLastMessageStarted: true, UnreadBytesBeforeFinalWrite: 0 };
         }
 
         var count = await (peek ? _wire.PeekAsync(buffer) : _wire.ReadAsync(buffer)).ConfigureAwait(false);
@@ -653,20 +653,20 @@ internal sealed class Connection
         {
           // Peek 中に送信が始まった場合も、先行電文と本来の応答を別の読み取りにする。
           var early = _beforeRequest > 0;
-          var beforeLast = _current?.BeforeLast ?? 0;
+          var unreadBeforeFinalWrite = _current?.UnreadBytesBeforeFinalWrite ?? 0;
           if (peek)
           {
-            var limit = early ? _beforeRequest : beforeLast > 0 ? beforeLast : buffer.Length;
+            var limit = early ? _beforeRequest : unreadBeforeFinalWrite > 0 ? unreadBeforeFinalWrite : buffer.Length;
             count = _wire.ReadAvailable(buffer, limit);
             _beforeRequest = Math.Max(0, _beforeRequest - count);
-            if (_current is { } current && beforeLast > 0)
+            if (_current is { } current && unreadBeforeFinalWrite > 0)
             {
-              current.BeforeLast = Math.Max(0, beforeLast - count);
+              current.UnreadBytesBeforeFinalWrite = Math.Max(0, unreadBeforeFinalWrite - count);
             }
           }
 
           exchange = early ? null : _current;
-          canComplete = beforeLast == 0 && exchange is { IsLastMessageStarted: true };
+          canComplete = unreadBeforeFinalWrite == 0 && exchange is { IsLastMessageStarted: true };
           logged = exchange?.Logged.Task ?? Task.CompletedTask;
         }
 
@@ -1154,7 +1154,7 @@ internal sealed class Connection
     public bool IsLastMessageStarted { get; set; }
 
     /// <summary>分割送信の最後の書き込み前にソケットで読み取り可能だった分の残り。</summary>
-    public int BeforeLast { get; set; }
+    public int UnreadBytesBeforeFinalWrite { get; set; }
 
     // 経過時間、期限と比べる時間、応答がそろった時点の時間は、すべてこの時計で測る。起点がずれると、期限の境界で判定が食い違う
     private readonly Stopwatch _running = Stopwatch.StartNew();

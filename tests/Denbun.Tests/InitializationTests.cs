@@ -51,6 +51,24 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 初期化の停止指定は処理が期限切れになっても維持し再試行上限と区別する()
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    await using var client = Create(device, (session, token) =>
+    {
+      session.StopReconnect();
+      return Task.Delay(Timeout.InfiniteTimeSpan, token);
+    }, o => o.InitializationTimeout = TimeSpan.FromMilliseconds(500), logger);
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "初期化で停止");
+    Assert.Equal(ConnectFailureKind.InitializationTimeout, client.GetSnapshot().LastConnectFailure);
+    Assert.Contains(logger.Entries, e => e.Message.Contains("Initialization requested"));
+    Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("after 0 retries"));
+  }
+
+  [Fact]
   public async Task 初期化で再接続を停止して戻った場合は未送信のまま終了する()
   {
     using var device = new FakeDevice();
@@ -1026,6 +1044,18 @@ public class InitializationTests
   }
 
   [Fact]
+  public async Task 送信待ちが先に期限切れを検出しても初期化タイムアウトに分類する()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create(device, (_, _) => WaitToWriteAsync(new Queue<int>([100, 1000]), []),
+        o => o.AutoReconnect = false);
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "初期化期限切れ");
+    Assert.Equal(ConnectFailureKind.InitializationTimeout, client.GetSnapshot().LastConnectFailure);
+  }
+
+  [Fact]
   public async Task 間隔を待つ処理が早く戻ったら_残りを待ってから書き始める()
   {
     var clock = new Queue<int>([100, 499, 500]);
@@ -1071,6 +1101,7 @@ public class InitializationTests
     var error = await WaitForErrorAsync(client, "send interval");
     Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(900));
     Assert.Contains("in step 2 (SendAsync): Nothing was sent because the send interval", error);
+    Assert.Equal(ConnectFailureKind.Initialization, client.GetSnapshot().LastConnectFailure);
     Assert.Equal("", await link.ReadToEndAsync());
   }
 

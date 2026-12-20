@@ -875,7 +875,7 @@ foreach (var device in devices)
 
 `IsConnected`、`State`、`Host`、`Port` で現在の接続状態と接続先を確認できます。`GetSnapshot()` で送受信件数や直近のエラー（`LastError`、文字列）を取得できます。接続状態の変化は `StateChanged` で通知されます。
 
-接続までの失敗は `GetSnapshot().LastConnectFailure` と `ConnectFailed` の `TraceEventArgs.ConnectFailure` で分類できます。`Tcp` は TCP 接続失敗、`InitializationTimeout` は初期化の期限切れ、`InitializationRejected` は初期化中の `DeviceException`、`Initialization` はその他の初期化失敗です。直近のエラーは接続成功後も残ります。現在の状態は `State` を確認してください。
+接続までの失敗は `GetSnapshot().LastConnectFailure` と `ConnectFailed` の `TraceEventArgs.ConnectFailure` で分類できます。`Tcp` は名前解決の失敗や接続期限切れを含む TCP 接続失敗、`InitializationTimeout` は初期化の期限切れ、`InitializationRejected` は初期化中の `DeviceException`、`Initialization` はその他の初期化失敗です。直近のエラーは接続成功後も残ります。現在の状態は `State` を確認してください。
 
 直近のエラーが接続成立後の切断であれば、`LastErrorReason` に切断理由（`DenbunFailure`）が入ります。接続や初期化の失敗では `null` です。応答の期限切れで切断した場合は、`LastErrorResponseTimeout` でその操作の制限時間も確認できます。
 
