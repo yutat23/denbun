@@ -118,7 +118,15 @@ public sealed class DeviceEmulator
 
     if (rule.Fault == EmulatorFault.Delay)
     {
-      await Task.Delay(rule.DelayMilliseconds, token).ConfigureAwait(false);
+      try
+      {
+        await Task.Delay(rule.DelayMilliseconds, token).ConfigureAwait(false);
+      }
+      catch (OperationCanceledException) when (!session.IsConnected)
+      {
+        // 機器の処理は完了済み。元の返信を渡し、サーバーで処理結果と返信失敗を別々に記録する。
+      }
+
       return reply;
     }
 

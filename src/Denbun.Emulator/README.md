@@ -49,7 +49,7 @@ CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照�
 
 - `DeviceEmulator` は開始前のサーバーに `Handle` を登録します。後から `Handle` を呼ぶと上書きされます。サーバーの起動と破棄はアプリが行います。
 - 不正応答の内容は `invalidReply` で指定します。終端を付けるなら `Reply.Text`、終端のない文字列やバイナリをそのまま返すなら `Reply.Raw` を使います。未指定の機能は選べません。
-- `Reply.None` と例外には異常を適用しません。複数接続では先に返信を用意できた対象が「次の 1 回」を使います。処理中に設定が変わると、その要求は元の返信を返します。既に開始した遅延は解除後も続き、同じ接続の後続要求は待たされます。
+- `Reply.None` と例外には異常を適用しません。複数接続では先に返信を用意できた対象が「次の 1 回」を使います。処理中に設定が変わると、その要求は元の返信を返します。既に開始した遅延は解除後も続き、同じ接続の後続要求は待たされます。遅延中に切断して返信できなかった場合も、`RequestFinished` に機器の処理結果（`Outcome`）と返信失敗（`Error`）が残ります。
 - `device.Status` で設定、累計発生回数、最後の異常を確認できます。`device.Disconnect(sessionId)` は指定した接続をすぐ切ります。この手動切断は異常の累計に含みません。
 - `device.StateSummary` には監視画面に表示してよい短い説明だけを入れます。通信が並行するため、アプリ側で状態の変更、保存、表示の更新を同期してください。
 
@@ -90,7 +90,7 @@ Call `device.Configure(new EmulatorRule(...))` to replace the rule shared by all
 
 Create the emulator before starting its server. It registers a `Handle` callback, which a later call to `Handle` would replace. Your application starts and disposes the server.
 
-Use `Reply.Text` for an invalid reply with a terminator or `Reply.Raw` for exact bytes. Provide `invalidReply` to enable this fault. No fault is applied to `Reply.None` or exceptions. A rule change while a command is being processed leaves that command's original reply intact. A delay already in progress continues and holds up later requests on the same session.
+Use `Reply.Text` for an invalid reply with a terminator or `Reply.Raw` for exact bytes. Provide `invalidReply` to enable this fault. No fault is applied to `Reply.None` or exceptions. A rule change while a command is being processed leaves that command's original reply intact. A delay already in progress continues and holds up later requests on the same session. If a disconnect interrupts the delay, `RequestFinished` retains the device outcome and records the reply failure in `Error`.
 
 `device.Status` exposes the current rule, total faults and most recent fault. `device.Disconnect(sessionId)` immediately closes one session without incrementing that count. Synchronize state changes, persistence and display updates across concurrent handlers. Put only safe information in `StateSummary`.
 

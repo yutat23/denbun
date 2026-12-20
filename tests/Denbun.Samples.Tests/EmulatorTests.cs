@@ -139,6 +139,33 @@ public class EmulatorTests : IDisposable
     Assert.Equal(1, device.Status.AppliedCount);
   }
 
+  [Theory]
+  [InlineData(RequestOutcome.Succeeded)]
+  [InlineData(RequestOutcome.Rejected)]
+  public async Task 返信遅延中の切断でも_機器の処理結果と返信失敗が残る(RequestOutcome outcome)
+  {
+    await using var server = CreateServer();
+    var device = new DeviceEmulator(server, (_, _, _) => Task.FromResult(Reply.Text("RESULT").WithOutcome(outcome)));
+    device.Configure(new(EmulatorFault.Delay, DelayMilliseconds: 60000));
+    var finished = new TaskCompletionSource<TraceEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.RequestFinished)
+      {
+        finished.TrySetResult(e);
+      }
+    };
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await link.WriteAsync("PATCH 7 TO 1\n");
+    await Wait.UntilAsync(() => device.Status.AppliedCount == 1, "返信の遅延開始");
+    Assert.True(device.Disconnect(Assert.Single(server.Sessions).Id));
+    var result = await finished.Task.WaitAsync(Wait.Limit);
+    Assert.Equal(outcome, result.Outcome);
+    Assert.NotNull(result.Error);
+    Assert.Empty(await link.ReadToEndAsync());
+  }
+
   [Fact]
   public async Task 遅延を解除でき_即時切断と返信前の切断は指定した端末だけに効く()
   {
