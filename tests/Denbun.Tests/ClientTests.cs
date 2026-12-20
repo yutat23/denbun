@@ -75,6 +75,58 @@ public class ClientTests
   }
 
   [Fact]
+  public async Task 送信待ちでバックオフを短縮した後に分散時間を決める()
+  {
+    var options = Create.Options(GetUnusedPort(), o =>
+    {
+      o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(100);
+      o.ReconnectMaxDelay = TimeSpan.FromSeconds(30);
+      o.ReconnectJitter = TimeSpan.FromMinutes(1);
+    }).ValidatedCopy();
+    var logger = new ListLogger<DenbunClient>();
+    var trace = new TraceSource(this, logger);
+    var failures = 0;
+    var backoff = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    trace.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.ConnectFailed && ++failures == 5)
+      {
+        backoff.TrySetResult();
+      }
+    };
+    var monitor = new ClientMonitor(options, logger, trace);
+    var notifications = new NotificationMonitor(options, (_, _) => Task.CompletedTask, logger);
+    var sampled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var supervisor = new ConnectionSupervisor(options, monitor, _ => { }, notifications, () => null, limit =>
+    {
+      if (failures < 5)
+      {
+        return TimeSpan.Zero;
+      }
+      sampled.TrySetResult();
+      return limit;
+    });
+    try
+    {
+      supervisor.Start(Task.CompletedTask);
+      await backoff.Task.WaitAsync(Wait.Limit);
+      // 5 回目の基本待ち 1600 ms のうち、先頭の 100 ms が過ぎた時点で操作を追加する。
+      await Task.Delay(200);
+      Assert.False(sampled.Task.IsCompleted);
+      var send = DenbunClient.ExecuteAsync(supervisor, Operation.FromRequest(options, Request.Create("Q"), default));
+      await sampled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+      Assert.False(send.IsCompleted);
+      await supervisor.StopAsync().WaitAsync(Wait.Limit);
+      Assert.Equal(DeliveryState.NotSent, (await Create.FailureAsync(send)).Delivery);
+    }
+    finally
+    {
+      notifications.Stop();
+      await supervisor.StopAsync().WaitAsync(Wait.Limit);
+    }
+  }
+
+  [Fact]
   public async Task 操作が次々に来ても_最初の待ち時間より短い間隔で接続しない()
   {
     var logger = new ListLogger<DenbunClient>();
@@ -360,7 +412,6 @@ public class ClientTests
       o.NotificationOverflow = NotificationOverflowPolicy.Disconnect;
       o.ReconnectInitialDelay = TimeSpan.FromMilliseconds(150);
       o.ReconnectMaxDelay = TimeSpan.FromSeconds(1);
-      o.FailIfNotConnected = true;
     }, logger);
     client.OnNotification((_, _) => releaseHandler.Task);
     try
@@ -371,14 +422,18 @@ public class ClientTests
       await first.WriteAsync("B\rC\r");
       await warning.Task.WaitAsync(Wait.Limit);
       Assert.False(client.IsConnected);
-      Assert.Equal(DeliveryState.NotSent, (await Create.FailureAsync(client.SendAsync("AFTER_DROP"))).Delivery);
+      var rejected = client.SendAsync("AFTER_DROP", ConnectionPolicy.CurrentOnly, CancellationToken.None);
+      Assert.Equal(DeliveryState.NotSent, (await Create.FailureAsync(rejected)).Delivery);
       releaseLog.TrySetResult();
       using var second = await device.AcceptAsync();
       var watch = System.Diagnostics.Stopwatch.StartNew();
       await second.WriteAsync("D\r");
+      await Wait.UntilAsync(() => client.GetSnapshot().DroppedNotifications == 2, "再接続後の満杯による切断");
+      var pending = client.SendAsync("RECOVER");
       using var third = await device.AcceptAsync();
       Assert.True(watch.ElapsedMilliseconds >= 250);
-      Assert.Equal(2, client.GetSnapshot().DroppedNotifications);
+      Assert.Equal("RECOVER", await third.ReadAsync());
+      await pending.WaitAsync(Wait.Limit);
     }
     finally
     {
