@@ -737,7 +737,7 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
-設定の読み込み時に、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
+各クライアントの設定を読み込むとき、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。`Clients` と同じ階層では、コードで指定する `StartWithHost` だけを誤設定として検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
 
 `Framing` をファイルに書かずに `Framing.Custom` を使う場合は、`ClientOptions.FromConfiguration` の戻り値を `options` に格納し、`options.Framing` を設定してから `new DenbunClient(options)` に渡します。DI を使う場合は、[設定一覧の手順](./docs/settings.ja.md#framing)に従って `AddClient` で登録します。
 

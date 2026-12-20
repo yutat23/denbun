@@ -736,7 +736,7 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
-Reading the configuration checks unknown keys, unreadable values and delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.md) shows how to keep framing in the device class.
+Each client configuration is checked for unknown keys, unreadable values and invalid delimiter settings (`Framing`). Among siblings of `Clients`, only `StartWithHost` is rejected. Set it in code. Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.md) shows how to keep framing in the device class.
 
 If the file omits `Framing` and you use `Framing.Custom`, save the result of `ClientOptions.FromConfiguration` in `options`, set `options.Framing`, then call `new DenbunClient(options)`. With DI, register the configured options using `AddClient` as shown in the [settings reference](./docs/settings.md#framing).
 
