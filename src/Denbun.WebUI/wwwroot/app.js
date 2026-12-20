@@ -156,11 +156,13 @@ function visibleItems() {
   return items;
 }
 
+const missingResponses = (item, result = item?.result) => result?.responseFrames > (item?.received.length ?? 0);
+
 /**
  * 定期照会の応答を比べるための値。文字にできないバイトの違いや、終端の違いも見落とさないよう、バイト列と終端で比べる。
  * 内容を記録していない場合や、長くて一部を省いた場合は、比べられないので null。
  */
-const answerOf = (item) => item.result?.responseFrames > item.received.length || item.received.some((e) => e.hex == null || e.truncated)
+const answerOf = (item) => missingResponses(item) || item.received.some((e) => e.hex == null || e.truncated)
   ? null
   : JSON.stringify(item.received.map((e) => [e.hex, e.terminator ?? '']));
 
@@ -297,7 +299,7 @@ function outcomeOf(item) {
   if (!result) return received.length ? received : [h('span', { class: 'line note' }, item.sent.length ? msg('waitingResponse') : '')];
   if (result.kind === 'completed') {
     if (result.responseFrames === 0) return [h('span', { class: 'line note' }, msg('sentWithoutReply'))];
-    if (!received.length || result.responseFrames > item.received.length) {
+    if (!received.length || missingResponses(item)) {
       received.unshift(h('span', { class: 'line note' }, msg('missingResponseHistory')));
     }
     return received;
@@ -1190,7 +1192,7 @@ function traceHistoryNote(entries) {
   for (const e of entries) {
     if (e.kind !== 'completed' || !e.op) continue;
     const item = logs.get(e.target)?.ops.get(e.op);
-    if (e.responseFrames > (item?.received.length ?? 0)) return msg('missingResponseHistory');
+    if (missingResponses(item, e)) return msg('missingResponseHistory');
     if (!item?.sent.length) partial = true;
   }
   return partial ? msg('partialHistory') : '';

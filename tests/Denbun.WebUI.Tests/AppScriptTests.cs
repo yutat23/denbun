@@ -387,7 +387,7 @@ public class AppScriptTests
   [MemberData(nameof(Polls))]
   public void 定期照会は_確実に同じと分かるものだけを1行にまとめる(string name, object[] items, int[] counts)
   {
-    var engine = Load("isFailed", "answerOf", "pollQuestion", "groupPolls");
+    var engine = Load("isFailed", "missingResponses", "answerOf", "pollQuestion", "groupPolls");
     engine.Execute("var runs = new WeakMap();");
     var rows = engine.Evaluate($"JSON.stringify(groupPolls({JsonSerializer.Serialize(items)}).map((r) => r.type === 'group' ? r.count : 0))").AsString();
 
@@ -398,7 +398,7 @@ public class AppScriptTests
   [Fact]
   public void 応答の終端が変わったら_定期照会を分ける()
   {
-    var engine = Load("isFailed", "answerOf", "pollQuestion", "groupPolls");
+    var engine = Load("isFailed", "missingResponses", "answerOf", "pollQuestion", "groupPolls");
     engine.Execute("var runs = new WeakMap();");
     var items = JsonSerializer.Serialize(new[] { Poll(1, "4F4B", ("5354", 1, 1, false)), Poll(2, "4F4B", ("5354", 1, 1, false)) });
     engine.Execute($"var items = {items}; items[1].received[0].terminator = '!';");
@@ -420,7 +420,7 @@ public class AppScriptTests
   [Fact]
   public void 履歴の上限で応答が消えた照会は片道送信と区別する()
   {
-    var engine = Load("addEntry", "removeEntries", "entriesOf", "outcomeOf", "hasRecord", "isFailed", "answerOf");
+    var engine = Load("addEntry", "removeEntries", "entriesOf", "outcomeOf", "hasRecord", "isFailed", "missingResponses", "answerOf");
     engine.Execute("""
         const logs = new Map();
         const h = (tag, attributes, ...children) => children.join('');
@@ -576,7 +576,7 @@ public class AppScriptTests
   [InlineData("en")]
   public void 操作追跡と保存で機器別に応答の欠落を判定し結果を変えない(string language)
   {
-    var engine = Load("entryOf", "entriesOf", "addEntry", "removeEntries", "traceEntries", "traceHistoryNote",
+    var engine = Load("entryOf", "entriesOf", "addEntry", "removeEntries", "traceEntries", "missingResponses", "traceHistoryNote",
         "requestResult", "saveEntries", "exportLines", "deliveryText", "formatElapsed");
     engine.SetValue("language", language);
     engine.Execute("""
