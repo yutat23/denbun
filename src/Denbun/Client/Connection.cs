@@ -56,6 +56,10 @@ internal sealed class Connection
   // 通常の操作を始める前に届いていたバイト数。途中まで届いた電文も最初の操作の応答にしない。
   private readonly bool _hideInitialFrames;
   private int _initialBytes;
+
+  // 最初の送信開始と受信の境界を _gate 内で決める。初期化の非公開データとは別に扱う。
+  private bool _started;
+  private int _beforeFirstSend;
   private readonly Stopwatch _age = Stopwatch.StartNew();
   private readonly FrameDecoder _decoder;
 
@@ -177,7 +181,19 @@ internal sealed class Connection
       }
 
       // 始めた場合、書き込みの権利は、操作の電文を書き終えたときに返す
-      switch (_queue.TryStartNext(TryStart))
+      StartResult result;
+      try
+      {
+        result = _queue.TryStartNext(TryStart);
+      }
+      catch (Exception ex) when (ex is System.Net.Sockets.SocketException or ObjectDisposedException)
+      {
+        _writing.Release();
+        Close(new CloseReason(DenbunFailure.ConnectionLost, "The connection was lost before sending.", ex));
+        return;
+      }
+
+      switch (result)
       {
         case StartResult.Started:
           await ExecuteAsync(_current!).ConfigureAwait(false);
@@ -371,6 +387,13 @@ internal sealed class Connection
         return StartResult.Obsolete;
       }
 
+      if (!_started)
+      {
+        // 到着済みの分だけを区切る。機器が送り続けても、読み終えるまで送信を待つ必要はない。
+        _beforeFirstSend = _wire.Available;
+        _started = true;
+      }
+
       _current = new Exchange(operation, isSplit: _options.SendInterval > TimeSpan.Zero && operation.Parts.Count > 1);
       _current.Write = WriteOperationAsync(_current);
       return StartResult.Started;
@@ -546,6 +569,17 @@ internal sealed class Connection
     }
   }
 
+  private void ReadInitialFrames(int appended)
+  {
+    while (TryReadFrame(appended, out var frame, out _))
+    {
+      if (frame is not null)
+      {
+        Dispatch(frame, null, false);
+      }
+    }
+  }
+
   private async Task ReceiveAsync()
   {
     var buffer = new byte[4096];
@@ -554,16 +588,23 @@ internal sealed class Connection
     {
       // サーバーでは Connection を作った後に端末登録を読むので、ここで未読分を数える。
       _initialBytes = _decoder.Buffered;
-      while (TryReadFrame(0, out var buffered, out _))
+      ReadInitialFrames(0);
+
+      // 接続通知中に届いた分も 1 バッファまで先に検査する。残りは送信直前にバイト数で区切る。
+      var ready = _wire.ReadIfReady(buffer);
+      if (ready == 0)
       {
-        if (buffered is not null)
-        {
-          Dispatch(buffered, null, false);
-        }
+        Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
+        return;
       }
 
-      UpdatePending(0);
-      // ここまでに不正と分かれば接続を閉じ、通常の送信を始めない。分割電文の続きは送信と並行して待つ。
+      if (ready is { } initial)
+      {
+        _decoder.Append(buffer, initial);
+        ReadInitialFrames(initial);
+      }
+
+      UpdatePending(ready ?? 0);
       // ソケットが常に読み取り可能でも送信側に処理を渡す。
       await Task.Yield();
       // 前の読み取りで始まった未完の電文について、先頭を読んだ時点の操作と完了条件を保つ。
@@ -571,7 +612,13 @@ internal sealed class Connection
       (long? OperationId, bool CanComplete) pending = default;
       while (true)
       {
-        var count = await ReadAsync(buffer).ConfigureAwait(false);
+        bool peek;
+        lock (_gate)
+        {
+          peek = !_started || _beforeFirstSend > 0;
+        }
+
+        var count = await ReadAsync(buffer, peek).ConfigureAwait(false);
         if (count == 0)
         {
           Close(new CloseReason(DenbunFailure.ConnectionLost, "The peer closed the connection."));
@@ -585,7 +632,15 @@ internal sealed class Connection
         Task logged;
         lock (_gate)
         {
-          exchange = _current;
+          // Peek 中に送信が始まった場合も、先行電文と本来の応答を別の読み取りにする。
+          var early = !_started || _beforeFirstSend > 0;
+          if (peek)
+          {
+            count = _wire.ReadAvailable(buffer, _beforeFirstSend > 0 ? _beforeFirstSend : buffer.Length);
+            _beforeFirstSend = Math.Max(0, _beforeFirstSend - count);
+          }
+
+          exchange = early ? null : _current;
           canComplete = exchange is { IsLastMessageStarted: true };
           logged = exchange?.Logged.Task ?? Task.CompletedTask;
         }
@@ -642,9 +697,9 @@ internal sealed class Connection
   /// 受信する。<see cref="ClientOptions.ReceiveIdleTimeout"/> を過ぎても何も届かなければ、接続を閉じて 0 を返す。
   /// 先に別の理由で閉じていれば、その理由が残る。
   /// </summary>
-  private async Task<int> ReadAsync(byte[] buffer)
+  private async Task<int> ReadAsync(byte[] buffer, bool peek)
   {
-    var read = _wire.ReadAsync(buffer);
+    var read = peek ? _wire.PeekAsync(buffer) : _wire.ReadAsync(buffer);
     if (_options.ReceiveIdleTimeout is { } idle && !await read.CompletesWithinAsync(idle, _closing.Token).ConfigureAwait(false))
     {
       read.Forget();

@@ -28,6 +28,17 @@ internal sealed class Wire : IDisposable
   public async Task<int> ReadAsync(byte[] buffer)
       => await _stream.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None).ConfigureAwait(false);
 
+  /// <summary>受信済みで、まだ読み取っていないバイト数。</summary>
+  public int Available => _socket.Available;
+
+  /// <summary>最初の送信が始まるまでは、読み取りを確定せずに到着だけを待つ。</summary>
+  public Task<int> PeekAsync(byte[] buffer)
+      => _socket.ReceiveAsync(new ArraySegment<byte>(buffer, 0, 1), SocketFlags.Peek);
+
+  /// <summary>到着を確認済みのデータを、指定したバイト数まで読み取る。読み手は接続ごとに 1 つ。</summary>
+  public int ReadAvailable(byte[] buffer, int limit)
+      => _socket.Receive(buffer, 0, Math.Min(buffer.Length, limit), SocketFlags.None);
+
   /// <summary>読み取れる状態なら読む。待たない。</summary>
   /// <returns>読み取れる状態でなければ null。相手が閉じていれば 0。</returns>
   public int? ReadIfReady(byte[] buffer)

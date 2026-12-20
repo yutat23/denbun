@@ -116,6 +116,8 @@ Create one client per device and reuse it. The connection stays open; it is not 
 All members can be called from multiple threads at once. Requests are sent one at a time, in order.
 By default, the client treats the first message it receives while waiting for a response as that response. If the device sends [notifications](#notifications-from-the-device) on its own, distinguish them with `Classify`. If the device echoes a request ID, check it in `Parse`, introduced in the next section.
 
+Messages already readable on the socket when the first send starts, including partial messages, cannot complete that operation. A greeting that arrives later may look identical to a response. If the device always sends a greeting, receive and verify it in `InitializeAsync` before starting normal communication.
+
 In the examples below, `client` is the client created here.
 `192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Running the sample](#running-the-sample).
 

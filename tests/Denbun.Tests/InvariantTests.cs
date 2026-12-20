@@ -329,6 +329,46 @@ public class InvariantTests
     }
   }
 
+  [Theory]
+  [InlineData("OK\r", "NG\r")]
+  [InlineData("O", "K\rNG\r")]
+  public async Task 不変条件9_接続通知中に届き始めた電文は最初の操作の応答にならない(string early, string later)
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    await using var client = new DenbunClient(Create.Options(device.Port));
+    var notification = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    client.OnNotification((frame, _) =>
+    {
+      notification.TrySetResult(frame.Text);
+      return Task.CompletedTask;
+    });
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Connected)
+      {
+        release.Wait(Wait.Limit);
+      }
+    };
+    client.Start();
+    using var peer = await device.AcceptAsync();
+    try
+    {
+      await peer.WriteAsync(early);
+      await peer.AssertSilentAsync();
+      var pending = client.RequestAsync("SET");
+      release.Set();
+      Assert.Equal("SET", await peer.ReadAsync());
+      await peer.WriteAsync(later);
+      Assert.Equal("NG", (await pending.WaitAsync(Wait.Limit)).Text);
+      Assert.Equal("OK", await notification.Task.WaitAsync(Wait.Limit));
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
   [Fact]
   public async Task 不変条件9_応答と一緒に届いた余分な電文は_次の操作の応答にならない()
   {

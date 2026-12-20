@@ -90,6 +90,30 @@ public class SessionRequestTests
   }
 
   [Fact]
+  public async Task 接続通知中に届いた応答は最初の要求に割り当てず切断する()
+  {
+    using var release = new ManualResetEventSlim();
+    await using var server = Server();
+    server.SessionConnected += (_, _) => release.Wait(Wait.Limit);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    try
+    {
+      await link.WriteAsync("OK\r");
+      await link.AssertSilentAsync();
+      var request = Assert.Single(server.Sessions).RequestAsync("?SET");
+      release.Set();
+      Assert.Equal(DeliveryState.NotSent, (await Create.FailureAsync(request)).Delivery);
+      Assert.Empty(await link.ReadToEndAsync());
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
+  [Fact]
   public async Task 直前の要求中に届き始めた余分な応答を次の要求に使わず本来の応答まで読む()
   {
     await using var server = Server();
