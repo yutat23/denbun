@@ -184,7 +184,7 @@ TCP KeepAlive は無通信時に OS が接続を確認します。機器が要�
 |---|---|---|
 | `Encoding` | `UTF-8` | 文字コード。C# の `Framing.Delimited` では明示する。 |
 | `Send` | 必須 | 送信終端。例は `"\r"`。 |
-| `Receive` | `Send` と同じ | 受信終端。文字列 1 個または配列。 |
+| `Receive` | `Send` と同じ | 受信終端。文字列 1 個または文字列の配列。構成キーで配列を指定するときは `Receive:0`、`Receive:1` のように数値の添字を使う。 |
 | `MaxFrameBytes` | `65536` | 1 以上。終端を除いた本文の最大バイト数。 |
 
 バイナリや長さフィールドには C# で `Framing.Custom` を使います。文字コードは既定で ASCII、最大サイズはヘッダーなどを含む電文全体です。`Classify` や `InitializeAsync` もコードで指定します。

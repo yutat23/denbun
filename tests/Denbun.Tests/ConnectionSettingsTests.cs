@@ -39,6 +39,38 @@ public class ConnectionSettingsTests
     Assert.Equal(4, options.TcpKeepAlive!.RetryCount);
   }
 
+  [Theory]
+  [InlineData("Typo")]
+  [InlineData("-1")]
+  [InlineData("0:Extra")]
+  public void 受信終端の配列に不正な項目があれば接続先とキーを示す(string key)
+  {
+    var path = $"Device:Framing:Receive:{key}";
+    var section = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+      ["Device:Framing:Send"] = "\r",
+      [path] = "\n",
+    }).Build().GetSection("Device");
+
+    Assert.Contains("Device:Framing:Receive:" + key.Split(':')[0], Assert.Throws<FormatException>(() => ClientOptions.FromConfiguration(section)).Message);
+    Assert.Contains("Device:Framing:Receive:" + key.Split(':')[0], Assert.Throws<FormatException>(() => ServerOptions.FromConfiguration(section)).Message);
+  }
+
+  [Fact]
+  public void 別の設定から受信終端を配列の要素ごとに上書きできる()
+  {
+    var builder = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+      ["Device:Framing:Send"] = "\r",
+      ["Device:Framing:Receive:0"] = "\r",
+      ["Device:Framing:Receive:1"] = "\n",
+    });
+    builder.AddInMemoryCollection(new Dictionary<string, string?> { ["Device:Framing:Receive:1"] = "!" });
+    Assert.Equal(["\r", "!"], ClientOptions.FromConfiguration(builder.Build().GetSection("Device")).Framing!.ReceiveTerminators);
+    builder.AddInMemoryCollection(new Dictionary<string, string?> { ["Device:Framing:Receive"] = "\n" });
+    Assert.Equal(["\n"], ServerOptions.FromConfiguration(builder.Build().GetSection("Device")).Framing!.ReceiveTerminators);
+  }
+
   [Fact]
   public void TcpKeepAliveの空文字は既定の有効設定と区別して拒否する()
   {

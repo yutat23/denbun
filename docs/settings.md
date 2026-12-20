@@ -184,7 +184,7 @@ TCP KeepAlive lets the OS check an idle connection. Use `Poll` to check whether 
 |---|---|---|
 | `Encoding` | `UTF-8` | Character encoding. Pass it explicitly to `Framing.Delimited` in C#. |
 | `Send` | Required | Outgoing terminator, for example `"\r"`. |
-| `Receive` | Same as `Send` | Incoming terminators, a string or an array. |
+| `Receive` | Same as `Send` | Incoming terminators, a string or an array of strings. Use numeric indices such as `Receive:0` and `Receive:1` for array entries in configuration keys. |
 | `MaxFrameBytes` | `65536` | Maximum payload bytes excluding the terminator, at least 1. |
 
 For binary or length-prefixed messages, use `Framing.Custom` in C#. It defaults to ASCII and counts the entire frame including headers. Supply `Classify` and `InitializeAsync` in code as well.

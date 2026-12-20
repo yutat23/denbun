@@ -99,9 +99,7 @@ internal static class ConfigurationReader
         case "ENCODING": encoding = item.Value ?? ""; break;
         case "SEND": send = item.Value; break;
         case "RECEIVE":
-          receive = item.Value is { Length: > 0 } single
-              ? [single]
-              : item.GetChildren().Select(static child => child.Value ?? "").ToArray();
+          receive = ReadTerminators(item);
           break;
         case "MAXFRAMEBYTES": maxFrameBytes = ReadInt(item); break;
         default: throw Unknown(item);
@@ -121,6 +119,24 @@ internal static class ConfigurationReader
     {
       throw new FormatException($"Invalid setting {section.Path}: {ex.Message}", ex);
     }
+  }
+
+  private static string[] ReadTerminators(IConfigurationSection section)
+  {
+    var values = new List<string>();
+    foreach (var child in section.GetChildren())
+    {
+      if (!int.TryParse(child.Key, NumberStyles.None, CultureInfo.InvariantCulture, out _)
+          || string.IsNullOrEmpty(child.Value) || child.GetChildren().Any())
+      {
+        throw Invalid(child, "a numeric array index with a non-empty terminator");
+      }
+
+      values.Add(child.Value!);
+    }
+
+    // 別の設定プロバイダーから単一の終端を指定した場合は、従来どおり配列より優先する。
+    return section.Value is { Length: > 0 } single ? [single] : values.ToArray();
   }
 
   private static TcpKeepAliveOptions? ReadKeepAlive(IConfigurationSection section)
