@@ -670,6 +670,7 @@ foreach (var failure in result.Failures)
 }
 ```
 
+- `server.GetAdmissionSnapshot()` で登録待ちの接続数（`PendingRegistrations`）と、接続上限や登録失敗の理由別の累計（`Count`）・最終発生時刻（`LastAt`）を取得できます。例えば `server.GetAdmissionSnapshot().DuplicateId?.Count ?? 0` は ID 重複の累計です。同じサーバーインスタンスで待ち受けを再開しても累計は残ります。
 - 登録失敗のログでは、登録拒否、ID 重複、期限切れ、相手の切断、その他の処理失敗を区別します。同じ原因の警告は 30 秒間に 1 回にまとめます。登録後の電文の切り出しに失敗すると、`Classify` の有無にかかわらず切断の `Reason` が `ProtocolViolation` になります。
 - `RegisterAsync` は任意です。登録中の接続は `MaxConnections` に数えますが、登録が完了するまで接続イベント、一覧、一斉送信の対象から外します。`null`、時間切れ(既定 10 秒)、接続中の端末と同じ ID の場合は新しい接続を閉じます。登録電文と返信の内容はログやトレースに残しません。
 - 端末では `InitializeAsync` で `READY` を確認したら `session.CompleteHandshake()` を呼びます。サーバーは `SessionConnected` で照会を開始できます。送受信ループはイベントから戻った後に始まるので、イベント内で `RequestAsync` の完了を `.Result` や `.Wait()` などで待つと、送信前に期限が切れます。

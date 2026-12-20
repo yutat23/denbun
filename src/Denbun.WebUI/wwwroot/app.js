@@ -20,7 +20,7 @@ const ui = Object.fromEntries(
     'fault-form', 'fault-kind', 'fault-scope', 'fault-scope-field', 'fault-delay-field', 'fault-delay', 'fault-repeat', 'fault-rate',
     'fault-session', 'fault-auth', 'fault-token', 'fault-apply', 'fault-reset', 'fault-disconnect', 'fault-result',
     'show-settings', 'settings', 'settings-target', 'settings-groups',
-    'polls', 'poll-rows', 'terminals', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
+    'polls', 'poll-rows', 'terminals', 'admissions', 'peer-rows', 'peer-empty', 'peer-title', 'peer-hint', 'session', 'all-peers',
     'chart-max', 'bars', 'search', 'only-problems', 'hide-polls', 'save', 'log', 'older', 'rows', 'empty', 'latest', 'send',
     'send-text', 'restore-draft', 'send-token', 'send-wait', 'send-warning', 'send-button', 'send-result', 'tip', 'icon']
     .map((id) => [id.replace(/-(.)/g, (_, c) => c.toUpperCase()), $(id)]));
@@ -581,9 +581,23 @@ function choosePeer(key, session = null) {
   refresh();
 }
 
+function admissionSummary(admission) {
+  if (!admission) return '';
+  const parts = [];
+  if (admission.pendingRegistrations != null) parts.push(msg('registrationPending', admission.pendingRegistrations));
+  for (const key of ['connectionLimit', 'duplicateId', 'rejected', 'timedOut', 'peerClosed', 'failed']) {
+    const failure = admission[key];
+    if (failure) parts.push(msg('admissionTotal', msg('admission_' + key), failure.count, formatSince(new Date(failure.lastAt))));
+  }
+  return parts.length ? msg('serverAdmissions', parts.join(' · ')) : '';
+}
+
 function renderTerminals(target, items) {
   ui.terminals.hidden = target?.kind !== 'server';
   if (ui.terminals.hidden) return;
+  const summary = admissionSummary(target.admission);
+  ui.admissions.hidden = !summary;
+  ui.admissions.textContent = summary;
   const peers = terminalRows(target.sessions, items);
   const current = peers.find((peer) => peer.key === selectedPeer);
   ui.peerTitle.textContent = selectedPeer ? msg('terminalHistory', peerLabel(selectedPeer)) : msg('allHistory');

@@ -8,6 +8,23 @@ namespace Denbun.Tests;
 public class AppScriptTests
 {
   [Fact]
+  public void サーバー全体の登録待ちと発生した理由だけを日英で表示する()
+  {
+    var engine = Load("admissionSummary");
+    engine.Execute("""
+        const formatSince = d => d.toISOString().slice(11, 16);
+        const issue = {count: 2, lastAt: '2026-01-01T12:34:00Z'};
+        const summary = () => admissionSummary({pendingRegistrations:0, duplicateId:issue, connectionLimit:issue});
+        """);
+    Assert.Equal("", engine.Evaluate("admissionSummary({})").AsString());
+    Assert.Contains("登録待ち 0 件", engine.Evaluate("summary()").AsString());
+    Assert.Contains("ID 重複 累計 2 件（最終 12:34）", engine.Evaluate("summary()").AsString());
+    engine.Execute("locale = 'en';");
+    Assert.Contains("Connection limit: 2 total (last 12:34)", engine.Evaluate("summary()").AsString());
+    Assert.DoesNotContain("Registration rejected", engine.Evaluate("summary()").AsString());
+  }
+
+  [Fact]
   public void 下書きは接続先番号で分け_再起動前後で一意に決まるものだけ復元する()
   {
     var engine = Load("matchTargets", "prepareDrafts", "dropAmbiguousDrafts", "fillDraft", "select", "setTarget");

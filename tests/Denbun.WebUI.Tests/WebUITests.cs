@@ -175,6 +175,42 @@ public class WebUITests
   }
 
   [Fact]
+  public async Task 登録待ちと拒否の集計には登録電文や端末を含めない()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+      RegisterAsync = (_, _) => Task.FromResult<TerminalRegistration?>(null),
+    });
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0, RecordMessages = false });
+    ui.Add(server);
+    await server.StartAsync();
+    await ui.StartAsync();
+    using var http = new HttpClient { BaseAddress = ui.Url! };
+    using var stream = await Updates.OpenAsync(http);
+    using var pending = new TcpClient();
+    using var rejected = new TcpClient();
+    await pending.ConnectAsync(IPAddress.Loopback, server.Port);
+    await rejected.ConnectAsync(IPAddress.Loopback, server.Port);
+    await rejected.GetStream().WriteAsync("SECRET\r"u8.ToArray());
+    JsonElement admission;
+    do
+    {
+      var data = (await stream.ReadAsync()).Data;
+      Assert.DoesNotContain("SECRET", data.GetRawText());
+      var target = data.GetProperty("targets")[0];
+      Assert.Equal(0, target.GetProperty("sessions").GetArrayLength());
+      admission = target.GetProperty("admission");
+    }
+    while (!admission.TryGetProperty("rejected", out _) || admission.GetProperty("pendingRegistrations").GetInt32() != 1);
+    var failure = admission.GetProperty("rejected");
+    Assert.Equal(1, failure.GetProperty("count").GetInt64());
+    Assert.True(failure.GetProperty("lastAt").GetDateTimeOffset() <= DateTimeOffset.UtcNow);
+  }
+
+  [Fact]
   public async Task 結果処理中の開始時刻と警告の設定を配信し完了時に解除する()
   {
     await using var site = await Site.StartAsync(o => o.PollProcessingWarningAfter = TimeSpan.FromSeconds(3));

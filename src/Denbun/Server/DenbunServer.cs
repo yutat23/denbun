@@ -45,6 +45,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private Socket? _listener;
   private Task _accepting = Task.CompletedTask;
   private long _lastSessionId;
+  private ServerAdmissionSnapshot _admission = new();
 
   /// <summary>上限で拒否した接続の警告を、この間隔に 1 回にまとめる。再接続を繰り返す端末で、ログをあふれさせない。</summary>
   internal static readonly TimeSpan RefusalWarningInterval = TimeSpan.FromSeconds(30);
@@ -106,6 +107,19 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       {
         return _listener is not null;
       }
+    }
+  }
+
+  /// <summary>登録待ちの接続数と、接続上限や登録失敗の理由別集計を取得する。</summary>
+  /// <remarks>累計はこのインスタンスの作成から数え、待ち受けを再開しても維持する。サーバーの停止による中断は含めない。</remarks>
+  public ServerAdmissionSnapshot GetAdmissionSnapshot()
+  {
+    lock (_gate)
+    {
+      return _options.RegisterAsync is null ? _admission : _admission with
+      {
+        PendingRegistrations = _sessions.Values.Count(static s => !s.Session.IsReady && s.Session.IsReceiving),
+      };
     }
   }
 
@@ -367,6 +381,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
           _sessions.Add(session.Id, (session, Task.Run(() => RunSessionAsync(session, handler))));
           return;
         }
+        _admission = _admission with { ConnectionLimit = AdmissionFailureCount.Next(_admission.ConnectionLimit) };
       }
     }
 
@@ -410,6 +425,10 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
           session.Disconnect();
           if (result != RegistrationResult.Stopped)
           {
+            lock (_gate)
+            {
+              _admission = _admission.Record(result);
+            }
             var count = _registrationWarnings[result].Record();
             if (count == 0)
             {

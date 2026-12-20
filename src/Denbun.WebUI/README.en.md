@@ -93,6 +93,8 @@ Select `映像切替器` in the sample. The routing and temperature polls have d
 
 ## Inspect terminals
 
+Above the list, the server shows pending registrations when `RegisterAsync` is configured. For each reason seen so far (connection limit, duplicate ID, rejection, timeout, peer closure before registration or registration error), it shows the total and latest occurrence. Totals cover the entire `DenbunServer` instance, even after a restart of that instance or when filtering by terminal. The summary omits registration messages and rejected IDs.
+
 A terminal is an application or device connected to a server. Select the server for the latest status, address, connection or disconnection time, last activity and message counts per terminal. Select a row to filter the history. Combine this with search or **Failures and disconnects only**.
 
 ![Terminal B reconnects from session 2 to session 3](../../docs/images/webui-terminals-en.png)

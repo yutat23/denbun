@@ -340,6 +340,33 @@ public class TerminalTests
   }
 
   [Fact]
+  public async Task 登録待ちは上限に含めて端末一覧には含めず停止後も拒否の累計は残る()
+  {
+    var options = Options();
+    options.MaxConnections = 2;
+    await using var server = new DenbunServer(options);
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var original = await OpenAsync(server);
+    var registered = await RegisterAsync(server, original, "A");
+    using var pending = await OpenAsync(server);
+    await Wait.UntilAsync(() => server.GetAdmissionSnapshot().PendingRegistrations == 1, "登録待ち");
+    Assert.Same(registered, Assert.Single(server.Sessions));
+    var before = DateTimeOffset.UtcNow;
+    for (var i = 0; i < 2; i++)
+    {
+      using var refused = await OpenAsync(server);
+      await refused.WaitForCloseAsync();
+    }
+    var snapshot = server.GetAdmissionSnapshot();
+    Assert.Equal(2, snapshot.ConnectionLimit!.Count);
+    Assert.InRange(snapshot.ConnectionLimit.LastAt, before, DateTimeOffset.UtcNow);
+    await server.StopAsync();
+    await server.StartAsync();
+    Assert.Equal(snapshot with { PendingRegistrations = 0 }, server.GetAdmissionSnapshot());
+  }
+
+  [Fact]
   public async Task 登録拒否と重複を区別し電文や端末IDを記録しない()
   {
     var logger = new ListLogger<DenbunServer>();
@@ -355,6 +382,10 @@ public class TerminalTests
     await refused.WriteAsync("SECRET\r");
     await refused.WaitForCloseAsync();
     await server.StopAsync();
+    var snapshot = server.GetAdmissionSnapshot();
+    Assert.Equal(1, snapshot.Rejected!.Count);
+    Assert.Equal(1, snapshot.DuplicateId!.Count);
+    Assert.DoesNotContain("SECRET", snapshot.ToString());
     Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: Rejected"));
     Assert.Contains(logger.Entries, e => e.Message.Contains("registration failed: DuplicateId"));
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("SECRET"));
@@ -506,6 +537,8 @@ public class TerminalTests
     Assert.Empty(await late.ReadToEndAsync());
     await canceled.Task.WaitAsync(Wait.Limit);
     await server.StopAsync().WaitAsync(Wait.Limit);
+    Assert.Equal(2, server.GetAdmissionSnapshot().TimedOut!.Count);
+    Assert.Equal(1, server.GetAdmissionSnapshot().Rejected!.Count);
     Assert.Equal(0, connected);
     Assert.Equal(0, handled);
   }

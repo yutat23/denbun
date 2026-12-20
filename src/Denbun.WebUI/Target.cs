@@ -46,6 +46,8 @@ internal sealed record TargetStatus
 
   public PollStatus[]? Polls { get; init; }
 
+  public ServerAdmissionSnapshot? Admission { get; init; }
+
   public SessionStatus[]? Sessions { get; init; }
 
   public EmulatorView? Emulator { get; init; }
@@ -305,6 +307,7 @@ internal sealed class ServerTarget : Target
     Sent = Interlocked.Read(ref _sent),
     Received = Interlocked.Read(ref _received),
     Connections = Interlocked.Read(ref _connections),
+    Admission = Server.GetAdmissionSnapshot(),
     Sessions = [.. Server.Sessions.Select(Snapshot)],
     Emulator = Emulator is { } device
         ? new(device.Status, device.CanSendInvalidReply, device.CanFilterOperations, RecordMessages ? device.StateSummary : null)
