@@ -37,7 +37,7 @@ public sealed class SwitchControllerTests
     Task<Frame> change;
     using (var first = await stub.AcceptAsync())
     {
-      Assert.Equal("ROUTES", await first.ReadAsync("\n"));
+      await first.ExpectAsync("ROUTES\n");
       await first.WriteAsync("1,2,3,4:OK\n");
       await Wait.UntilAsync(() => notices.Contains("!INPUT 1"), "初回の照会");
       change = a.RequestAsync("?SET 7");
@@ -45,7 +45,7 @@ public sealed class SwitchControllerTests
     }
 
     using var second = await stub.AcceptAsync();
-    Assert.Equal("ROUTES", await second.ReadAsync("\n"));
+    await second.ExpectAsync("ROUTES\n");
     device.PausePoll(Assert.Single(device.GetPolls()).Id);
     await second.WriteAsync("4,2,3,4:OK\n");
     await Wait.UntilAsync(() => notices.Contains("!INPUT 4"), "再接続後の照会");
@@ -56,7 +56,7 @@ public sealed class SwitchControllerTests
 
     // 復旧後に受け付けた操作だけが届く。古い操作の失敗を切断として配信しない。
     var fresh = a.RequestAsync("?SET 5");
-    Assert.Equal("PATCH 5 TO 1", await second.ReadAsync("\n"));
+    await second.ExpectAsync("PATCH 5 TO 1\n");
     await second.WriteAsync(":OK\n");
     Assert.Equal("OK", (await fresh.WaitAsync(Wait.Limit)).Text);
     await Wait.UntilAsync(() => notices.Contains("!INPUT 5"), "切替の通知");
@@ -81,14 +81,14 @@ public sealed class SwitchControllerTests
     Task<Frame> query;
     using (var first = await stub.AcceptAsync())
     {
-      Assert.Equal("ROUTES", await first.ReadAsync("\n"));
+      await first.ExpectAsync("ROUTES\n");
       device.PausePoll(Assert.Single(device.GetPolls()).Id);
       query = a.RequestAsync("?GET");
       await Wait.UntilAsync(() => device.GetSnapshot().QueuedOperations == 1, "定期照会の後ろで待つ端末の照会");
     }
 
     using var second = await stub.AcceptAsync();
-    Assert.Equal("ROUTES", await second.ReadAsync("\n"));
+    await second.ExpectAsync("ROUTES\n");
     await second.WriteAsync("6,2,3,4:OK\n");
     Assert.Equal("INPUT 6", (await query.WaitAsync(Wait.Limit)).Text);
     await controller.StopAsync(default);
@@ -111,11 +111,11 @@ public sealed class SwitchControllerTests
     await terminal.WaitForConnectionAsync().WaitAsync(Wait.Limit);
     device.Start();
     using var link = await stub.AcceptAsync();
-    Assert.Equal("ROUTES", await link.ReadAsync("\n"));
+    await link.ExpectAsync("ROUTES\n");
     await link.WriteAsync("1,2,3,4:OK\n");
     await Wait.UntilAsync(() => notices.Contains("!INPUT 1"), "最初の状態");
 
-    Assert.Equal("ROUTES", await link.ReadAsync("\n"));
+    await link.ExpectAsync("ROUTES\n");
     Assert.Equal("UNAVAILABLE", (await terminal.RequestAsync("?GET").WaitAsync(Wait.Limit)).Text);
     await link.WriteAsync("1,2,3,4:OK\n");
     await Wait.UntilAsync(() => device.GetPolls()[0].SuccessCount == 2, "同じ状態を再確認");
@@ -141,19 +141,19 @@ public sealed class SwitchControllerTests
     using var link = await stub.AcceptAsync();
     var poll = Assert.Single(device.GetPolls());
     Assert.Equal(("映像切替状態", TimeSpan.FromSeconds(1)), (poll.Name, poll.Interval));
-    Assert.Equal("ROUTES", await link.ReadAsync("\n"));
+    await link.ExpectAsync("ROUTES\n");
 
     // 先に切替処理が通知の順番を確保する。照会の応答は切替前だが、結果の処理は切替後になる。
     var change = a.RequestAsync("?SET 3");
     await Wait.UntilAsync(() => device.GetSnapshot().QueuedOperations == 1, "切替が送信待ち");
     await link.WriteAsync("1,2,3,4:OK\n");
-    Assert.Equal("PATCH 3 TO 1", await link.ReadAsync("\n"));
+    await link.ExpectAsync("PATCH 3 TO 1\n");
     await link.WriteAsync(":OK\n");
     Assert.Equal("OK", (await change).Text);
     await Wait.UntilAsync(() => device.GetPolls()[0].SuccessCount == 1, "照会結果の処理完了");
 
     // 切替器側での変更は次の定期照会で通知する。
-    Assert.Equal("ROUTES", await link.ReadAsync("\n"));
+    await link.ExpectAsync("ROUTES\n");
     await link.WriteAsync("5,2,3,4:OK\n");
     await Wait.UntilAsync(() => notices.Contains("!INPUT 5"), "切替器の変更通知");
     Assert.Equal(["!INPUT 3", "!INPUT 5"], notices);

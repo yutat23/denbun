@@ -145,16 +145,19 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~ZoneDimmerTes
 
 The [tests](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) check the exact requests seen by the simulated device and the value returned to the application.
 
+For setup and byte comparisons, see the [device guide](device-guide.md#check-the-actual-bytes).
+
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync("GLOW/2!SET\r\n");
-    Assert.Equal("GLOW/2?", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(Wait.Limit));
+    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    Assert.Empty(await link.ReadToEndAsync());
 ```
 
 Try changing the last reply to `GLOW/3=065\r\n`. This test should fail because the zone differs. Restore the reply and verify that all cases pass, including a read after refusal and disconnection after an invalid response.

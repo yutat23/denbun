@@ -32,11 +32,12 @@ public sealed class ZoneDimmerTests
     using var device = new FakeDevice();
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync("GLOW/2!SET\r\n");
-    Assert.Equal("GLOW/2?", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(Wait.Limit));
+    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    Assert.Empty(await link.ReadToEndAsync());
   }
 
   [Fact]
@@ -49,12 +50,12 @@ public sealed class ZoneDimmerTests
 
     var setting = dimmer.SetLevelAsync(4, 100);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/4=100", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/4=100\r\n");
     await link.WriteAsync("GLOW/4!HOLD\r\n");
     await Assert.ThrowsAsync<DeviceException>(() => setting.WaitAsync(Wait.Limit));
 
     var reading = dimmer.GetLevelAsync(4);
-    Assert.Equal("GLOW/4?", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/4?\r\n");
     await link.WriteAsync("GLOW/4=000\r\n");
     Assert.Equal(0, await reading.WaitAsync(Wait.Limit));
   }
@@ -75,7 +76,7 @@ public sealed class ZoneDimmerTests
 
     var reading = dimmer.GetLevelAsync(2);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/2?", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(reading)).Reason);
     await link.WaitForCloseAsync();
@@ -90,7 +91,7 @@ public sealed class ZoneDimmerTests
     using var device = new FakeDevice();
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync(reply + "\r\n");
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(operation)).Reason);
     Assert.Empty(await link.ReadToEndAsync());

@@ -19,7 +19,7 @@ public sealed class MixerTests
     var volume = mixer.GetVolumeAsync();
     using (var link = await LoginAsync(device, "secret-1"))
     {
-      Assert.Equal("VOL?", await link.ReadAsync());
+      await link.ExpectAsync("VOL?\r");
       await link.WriteAsync("VOL=30\r");
       Assert.Equal(30, await volume.WaitAsync(Wait.Limit));
     }
@@ -39,13 +39,13 @@ public sealed class MixerTests
     using (var refused = await device.AcceptAsync())
     {
       await refused.WriteAsync("PASSWORD:");
-      Assert.Equal("secret", await refused.ReadAsync());
+      await refused.ExpectAsync("secret\r");
       await refused.WriteAsync("LOGIN NG\r");
       Assert.Equal("", await refused.ReadToEndAsync().WaitAsync(Wait.Limit));
     }
 
     using var link = await LoginAsync(device, "secret");
-    Assert.Equal("VOL?", await link.ReadAsync());
+    await link.ExpectAsync("VOL?\r");
     await link.WriteAsync("VOL=30\r");
     Assert.Equal(30, await volume.WaitAsync(Wait.Limit));
   }
@@ -62,7 +62,7 @@ public sealed class MixerTests
     var early = mixer.LastVolume!;
 
     var volume = mixer.GetVolumeAsync();
-    Assert.Equal("VOL?", await link.ReadAsync());
+    await link.ExpectAsync("VOL?\r");
     await link.WriteAsync("VOL=20\r");
     Assert.Equal(20, await volume.WaitAsync(Wait.Limit));
 
@@ -96,7 +96,7 @@ public sealed class MixerTests
     using var link = await LoginAsync(device, "secret", client);
 
     var volume = mixer.GetVolumeAsync();
-    Assert.Equal("VOL?", await link.ReadAsync());
+    await link.ExpectAsync("VOL?\r");
     await link.WriteAsync("?TIME\r");
     var reply = await link.ReadAsync();
     await link.WriteAsync("VOL=5\r");
@@ -114,7 +114,7 @@ public sealed class MixerTests
     using (var link = await LoginAsync(device, "secret"))
     {
       var volume = mixer.GetVolumeAsync();
-      Assert.Equal("VOL?", await link.ReadAsync());
+      await link.ExpectAsync("VOL?\r");
       await link.WriteAsync("VOL=30\r");
       await volume.WaitAsync(Wait.Limit);
 
@@ -179,8 +179,8 @@ public sealed class MixerTests
     using var linkB = await LoginAsync(deviceB, "secret-b");
 
     // つないだ直後に定期照会が届く
-    Assert.Equal("VOL?", await linkA.ReadAsync());
-    Assert.Equal("VOL?", await linkB.ReadAsync());
+    await linkA.ExpectAsync("VOL?\r");
+    await linkB.ExpectAsync("VOL?\r");
     await linkA.WriteAsync("VOL=11\r");
     await linkB.WriteAsync("VOL=22\r");
     var a = provider.GetRequiredKeyedService<Mixer>("a");
@@ -202,7 +202,7 @@ public sealed class MixerTests
     using (var link = await LoginAsync(device, "secret", client))
     {
       var volume = mixer.GetVolumeAsync();
-      Assert.Equal("VOL?", await link.ReadAsync());
+      await link.ExpectAsync("VOL?\r");
       await link.WriteAsync("VOL=30\r");
       await volume.WaitAsync(Wait.Limit);
       early = mixer.LastVolume!;
@@ -217,7 +217,7 @@ public sealed class MixerTests
     Assert.False(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out _));
 
     var query = mixer.GetVolumeAsync();
-    Assert.Equal("VOL?", await next.ReadAsync());
+    await next.ExpectAsync("VOL?\r");
     await next.WriteAsync("VOL=80\r");
     await query.WaitAsync(Wait.Limit);
     Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var current));
@@ -232,7 +232,7 @@ public sealed class MixerTests
     using var link = await LoginAsync(device, "secret", client, "LOGIN OK\r!VOL=80\r");
 
     var volume = mixer.GetVolumeAsync();
-    Assert.Equal("VOL?", await link.ReadAsync());
+    await link.ExpectAsync("VOL?\r");
     await link.WriteAsync("VOL=80\r");
 
     Assert.Equal(80, await volume.WaitAsync(Wait.Limit));
@@ -249,21 +249,21 @@ public sealed class MixerTests
     try
     {
       var set = mixer.SetVolumeAsync(40);
-      Assert.Equal("VOL=40", await link.ReadAsync());
+      await link.ExpectAsync("VOL=40\r");
       await link.WriteAsync("OK\r");
       await set.WaitAsync(Wait.Limit);
       Assert.True(mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var current));
       Assert.Equal(40, current);
 
       var refused = mixer.SetVolumeAsync(50);
-      Assert.Equal("VOL=50", await link.ReadAsync());
+      await link.ExpectAsync("VOL=50\r");
       await link.WriteAsync("NG\r");
       await Assert.ThrowsAsync<DeviceException>(() => refused.WaitAsync(Wait.Limit));
       Assert.Equal(40, mixer.LastVolume!.Value);
 
       // 拒否されても接続はそのまま使える
       var unknown = mixer.SetVolumeAsync(60);
-      Assert.Equal("VOL=60", await link.ReadAsync());
+      await link.ExpectAsync("VOL=60\r");
       await link.WriteAsync("WHAT\r");
       var ex = await Create.FailureAsync(unknown);
       Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);
@@ -286,7 +286,7 @@ public sealed class MixerTests
     using var link = await LoginAsync(device, "secret", client);
 
     var set = mixer.SetVolumeAsync(40);
-    Assert.Equal("VOL=40", await link.ReadAsync());
+    await link.ExpectAsync("VOL=40\r");
     await link.WriteAsync(received);
     await set.WaitAsync(Wait.Limit);
     await Wait.UntilAsync(() => handled.Count == 1, "通知を処理する");
@@ -305,7 +305,7 @@ public sealed class MixerTests
       // ログイン直後の通知は捨てられることがある。照会の応答と値を変え、照会の結果を覚えたことを確かめる
       using var link = await LoginAsync(device, "secret", loginResult: "LOGIN OK\r!VOL=70\r");
 
-      Assert.Equal("VOL?", await link.ReadAsync());
+      await link.ExpectAsync("VOL?\r");
       await link.WriteAsync("VOL=80\r");
 
       await Wait.UntilAsync(() => mixer.TryGetVolume(TimeSpan.FromMinutes(1), out var volume) && volume == 80, "定期照会の結果を今の音量にする");
@@ -321,7 +321,7 @@ public sealed class MixerTests
     using (var first = await device.AcceptAsync())
     {
       await first.WriteAsync("PASSWORD:");
-      Assert.Equal("secret", await first.ReadAsync());
+      await first.ExpectAsync("secret\r");
       await first.WriteAsync("WELCOME\r");
       Assert.Equal("", await first.ReadToEndAsync().WaitAsync(Wait.Limit));
     }
@@ -404,7 +404,7 @@ public sealed class MixerTests
   {
     var link = await device.AcceptAsync();
     await link.WriteAsync("PASSWORD:");
-    Assert.Equal(expectedPassword, await link.ReadAsync());
+    await link.ExpectAsync(expectedPassword + "\r");
     await link.WriteAsync(loginResult);
     if (client is not null)
     {

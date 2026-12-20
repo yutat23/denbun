@@ -9,8 +9,6 @@ namespace Denbun.Samples.Tests;
 
 public sealed class MonitorDeviceTests
 {
-  private static readonly int QueryLength = MonitorProtocol.Build('1', "POWER?").Length;
-
   [Fact]
   public async Task スタブ相手に電源を操作して照会できる_2台は機器IDで区別される()
   {
@@ -30,12 +28,13 @@ public sealed class MonitorDeviceTests
     Assert.False(hall.LastKnownPower);
   }
 
+  // 機器クラスの組み立て処理とは独立に、仕様から算出した機器 ID 1 の照会電文。
+  private static readonly byte[] PowerQuery = [0x01, 0x31, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x57, 0x0D];
+
   [Fact]
   public void 電文を仕様どおりに組み立てる()
   {
-    // 組み立て方を誤ったまま送受信の両方で使っても気づけるよう、期待値は仕様から別に計算しておく
-    byte[] expected = [0x01, 0x31, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x57, 0x0D];
-    Assert.Equal(expected, MonitorProtocol.Build('1', "POWER?"));
+    Assert.Equal(PowerQuery, MonitorProtocol.Build('1', "POWER?"));
   }
 
   [Theory]
@@ -63,7 +62,7 @@ public sealed class MonitorDeviceTests
 
     var query = monitor.GetPowerAsync();
     using var link = await device.AcceptAsync();
-    await link.ReadBytesAsync(QueryLength);
+    await link.ExpectAsync([0x01, 0x59, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x3F, 0x0D]);
     await link.WriteBytesAsync(reply);
 
     Assert.True(await query.WaitAsync(Wait.Limit));
@@ -164,7 +163,7 @@ public sealed class MonitorDeviceTests
 
     var query = monitor.GetPowerAsync();
     using var link = await device.AcceptAsync();
-    await link.ReadBytesAsync(QueryLength);
+    await link.ExpectAsync(PowerQuery);
     var reply = MonitorProtocol.Build('1', "POWER=0");
 
     // 長さの途中、本文の途中、BCC の直前で区切る
@@ -209,7 +208,7 @@ public sealed class MonitorDeviceTests
     var corrupted = MonitorProtocol.Build('1', "POWER=0");
     corrupted[^2] ^= 0xFF;
     var query = monitor.GetPowerAsync();
-    await first.Link.ReadBytesAsync(QueryLength);
+    await first.Link.ExpectAsync(PowerQuery);
     await first.Link.WriteBytesAsync(corrupted);
 
     var ex = await Create.FailureAsync(query);
@@ -241,7 +240,7 @@ public sealed class MonitorDeviceTests
 
     var query = monitor.GetPowerAsync();
     using var link = await device.AcceptAsync();
-    await link.ReadBytesAsync(QueryLength);
+    await link.ExpectAsync(PowerQuery);
     await link.WriteBytesAsync(reply);
 
     var ex = await Create.FailureAsync(query);
@@ -261,7 +260,7 @@ public sealed class MonitorDeviceTests
 
     var query = monitor.GetPowerAsync();
     using var link = await device.AcceptAsync();
-    await link.ReadBytesAsync(QueryLength);
+    await link.ExpectAsync(PowerQuery);
     await link.WriteBytesAsync(MonitorProtocol.Build(id, body));
 
     var ex = await Create.FailureAsync(query);
@@ -281,13 +280,13 @@ public sealed class MonitorDeviceTests
     Assert.False(await first.Query);
 
     var set = monitor.SetPowerAsync(on: true);
-    Assert.Equal(MonitorProtocol.Build('1', "POWER=1"), await link.ReadBytesAsync(QueryLength + 1));
+    await link.ExpectAsync([0x01, 0x31, 0x30, 0x37, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3D, 0x31, 0x65, 0x0D]);
     await link.WriteBytesAsync(MonitorProtocol.Build('1', "POWER:NG"));
     await Assert.ThrowsAsync<DeviceException>(() => set.WaitAsync(Wait.Limit));
     Assert.False(monitor.LastKnownPower);
 
     var query = monitor.GetPowerAsync();
-    await link.ReadBytesAsync(QueryLength);
+    await link.ExpectAsync(PowerQuery);
     await link.WriteBytesAsync(MonitorProtocol.Build('1', "POWER=1"));
     Assert.True(await query.WaitAsync(Wait.Limit));
     Assert.False(device.HasPendingConnection);
@@ -322,7 +321,7 @@ public sealed class MonitorDeviceTests
   {
     var query = monitor.GetPowerAsync();
     var link = await device.AcceptAsync();
-    await link.ReadBytesAsync(QueryLength);
+    await link.ExpectAsync(PowerQuery);
     await link.WriteBytesAsync(reply);
     return (query.WaitAsync(Wait.Limit), link);
   }

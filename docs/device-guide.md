@@ -426,19 +426,25 @@ The local server returns a zone 3 reading for the zone 2 query. A different requ
 
 ### Check the actual bytes
 
-[ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Testing/FakeDevice.cs), a loopback TCP listener. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.
+[ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Testing/FakeDevice.cs), a loopback TCP listener. This .NET 10 test helper lives in the repository and is excluded from the NuGet packages. To run the example in another xUnit project, reference [Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj) and [Denbun.Guide](../samples/Denbun.Guide/Denbun.Guide.csproj) and import `Denbun.Testing`, `Guide` and `Xunit`. Start the operation, check the request and send the reply before awaiting the result. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.
 
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync("GLOW/2!SET\r\n");
-    Assert.Equal("GLOW/2?", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(Wait.Limit));
+    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    Assert.Empty(await link.ReadToEndAsync());
 ```
+
+- `ExpectAsync` compares exactly the expected bytes, including terminators. A mismatch reports the first differing byte (starting at 1) and nearby text and hex. Use fictional credentials in tests.
+- Strings use Latin-1. Use `ExpectAsync(byte[])` and `WriteBytesAsync` for binary data or other encodings. TCP reads can split or combine writes.
+- Extra bytes remain for the next check. Here the client closes after the operation, so the test can check for extra bytes through closure. For a persistent connection, `AssertSilentAsync` checks for extra data over a chosen interval (150 ms by default).
+- Each accept, read or write has a 30-second deadline by default, configurable via `new FakeDevice(timeout: …)`. Peer closure, timeout and caller cancellation are distinct. Call `AcceptAsync` again on the same listener for a reconnect.
 
 Run the [template tests](device-templates.md#test-with-simulated-devices) to exercise this exchange, a login refusal followed by a reconnect and a notification arriving during a query.
 

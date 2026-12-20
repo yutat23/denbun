@@ -53,7 +53,7 @@ public sealed class SwitcherTests
 
     var routing = switcher.GetRoutingAsync();
     using var link = await device.AcceptAsync();
-    Assert.Equal("ROUTES", await link.ReadAsync("\n"));
+    await link.ExpectAsync("ROUTES\n");
     await link.WriteAsync(body + ":OK\n");
 
     var ex = await Create.FailureAsync(routing);
@@ -70,7 +70,7 @@ public sealed class SwitcherTests
 
     var task = switcher.SwitchAsync(output: 1, input: 2);
     using var link = await device.AcceptAsync();
-    Assert.Equal("PATCH 2 TO 1", await link.ReadAsync("\n"));
+    await link.ExpectAsync("PATCH 2 TO 1\n");
     await link.WriteAsync("2,2,3,4:OK\n");
 
     var ex = await Create.FailureAsync(task);

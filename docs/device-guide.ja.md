@@ -1287,16 +1287,41 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 
 <!-- 出典: tests/Denbun.Samples.Tests/MonitorDeviceTests.cs -->
 ```csharp
+  // 機器クラスの組み立て処理とは独立に、仕様から算出した機器 ID 1 の照会電文。
+  private static readonly byte[] PowerQuery = [0x01, 0x31, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x57, 0x0D];
+
   [Fact]
   public void 電文を仕様どおりに組み立てる()
   {
-    // 組み立て方を誤ったまま送受信の両方で使っても気づけるよう、期待値は仕様から別に計算しておく
-    byte[] expected = [0x01, 0x31, 0x30, 0x36, 0x50, 0x4F, 0x57, 0x45, 0x52, 0x3F, 0x57, 0x0D];
-    Assert.Equal(expected, MonitorProtocol.Build('1', "POWER?"));
+    Assert.Equal(PowerQuery, MonitorProtocol.Build('1', "POWER?"));
   }
 ```
 
 スタブ側でも受信電文を検証します。不正な電文を受理すると、機器クラスの電文生成処理にある誤りを検出できないためです。
+
+### 送信した電文をバイト単位で照合する
+
+[FakeDevice](../tests/Denbun.Testing/FakeDevice.cs) は、このリポジトリの .NET 10 用テスト支援クラスです。NuGet パッケージには含まれません。下の例を別の xUnit プロジェクトで試す場合は、[Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj) と [Denbun.Guide](../samples/Denbun.Guide/Denbun.Guide.csproj) をプロジェクト参照に追加し、`using Denbun.Testing;`、`using Guide;`、`using Xunit;` を指定します。
+
+操作を開始してから模擬機器で要求を確認し、応答を送った後で操作の完了を待ちます。先に操作の完了を待つと、模擬機器が返信できません。
+
+<!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
+```csharp
+    using var device = new FakeDevice();
+    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
+    using var link = await device.AcceptAsync();
+    await link.ExpectAsync("GLOW/2=065\r\n");
+    await link.WriteAsync("GLOW/2!SET\r\n");
+    await link.ExpectAsync("GLOW/2?\r\n");
+    await link.WriteAsync("GLOW/2=065\r\n");
+    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    Assert.Empty(await link.ReadToEndAsync());
+```
+
+- `ExpectAsync` は終端を含む期待値の長さだけ照合します。異なるバイトを受信すると、先頭を 1 とした位置と相違箇所付近の文字列・16 進数を例外に含めます。テストには架空の認証情報を使ってください。
+- 文字列は Latin-1 で送受信します。バイナリや別の文字コードには `byte[]` の `ExpectAsync` と `WriteBytesAsync` を使います。TCP の書き込み単位と読み取り単位は一致するとは限りません。
+- 余分なバイトは次の照合に残ります。この例では操作後にクライアントが接続を閉じるので、最後に残りが空か確認できます。接続を維持する場合は `AssertSilentAsync` で指定時間内の余分な送信を確認できます（既定 150 ミリ秒）。
+- 接続の受け付けと各送受信の待ち時間は既定で 30 秒です。`new FakeDevice(timeout: …)` で変更できます。切断、期限切れ、呼び出し側のキャンセルを区別します。再接続は同じ模擬機器で再度 `AcceptAsync` を呼んで受け付けます。
 
 ### コピーした機器クラスを自分のプロジェクトで試す
 

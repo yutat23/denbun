@@ -145,16 +145,19 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~ZoneDimmerTes
 
 [テスト](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs)の正常系では、模擬機器が受け取る電文とアプリの戻り値を次のように確認します。
 
+模擬機器の使い方と参照先は[機器クラスガイド](device-guide.ja.md#送信した電文をバイト単位で照合する)を参照してください。
+
 <!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
     var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2=065\r\n");
     await link.WriteAsync("GLOW/2!SET\r\n");
-    Assert.Equal("GLOW/2?", await link.ReadAsync("\r\n"));
+    await link.ExpectAsync("GLOW/2?\r\n");
     await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(Wait.Limit));
+    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    Assert.Empty(await link.ReadToEndAsync());
 ```
 
 試しに最後の応答を `GLOW/3=065\r\n` に変えて再実行すると、系統番号の不一致でこのテストが失敗します。変更を戻し、拒否後の照会や不正応答による切断を含む全ケースが合格することを確認してください。

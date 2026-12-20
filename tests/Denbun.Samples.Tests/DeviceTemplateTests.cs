@@ -12,7 +12,7 @@ public sealed class DeviceTemplateTests
     using var device = new FakeDevice();
     var count = Examples.ReadCountAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    Assert.Equal(new byte[] { 0x31, 0x00 }, await link.ReadBytesAsync(2));
+    await link.ExpectAsync([0x31, 0x00]);
     await link.WriteBytesAsync([0xB1]);
     await link.WriteBytesAsync([0x02, 0x01, 0x0D]);
     Assert.Equal(269, await count.WaitAsync(Wait.Limit));
@@ -26,7 +26,7 @@ public sealed class DeviceTemplateTests
     using var device = new FakeDevice();
     var count = Examples.ReadCountAsync("127.0.0.1", device.Port);
     using var link = await device.AcceptAsync();
-    await link.ReadBytesAsync(2);
+    await link.ExpectAsync([0x31, 0x00]);
     await link.WriteBytesAsync(Convert.FromHexString(hex));
     Assert.Equal(DenbunFailure.ProtocolViolation, (await Create.FailureAsync(count)).Reason);
   }
@@ -43,7 +43,7 @@ public sealed class DeviceTemplateTests
     var pending = fan.IsRunningAsync();
     using var first = await device.AcceptAsync();
     await first.WriteAsync("PIN?\r");
-    Assert.Equal(pin, await first.ReadAsync());
+    await first.ExpectAsync(pin + "\r");
     await first.WriteAsync("DENIED\r");
     Assert.Empty(await first.ReadToEndAsync());
     var failure = await Create.FailureAsync(pending);
@@ -58,14 +58,14 @@ public sealed class DeviceTemplateTests
     using (var broken = await device.AcceptAsync())
     {
       await broken.WriteAsync("PIN?\r");
-      Assert.Equal(pin, await broken.ReadAsync());
+      await broken.ExpectAsync(pin + "\r");
     }
     using var next = await device.AcceptAsync();
     await next.WriteAsync("PIN?\r");
-    Assert.Equal(pin, await next.ReadAsync());
+    await next.ExpectAsync(pin + "\r");
     await next.WriteAsync("READY\r");
     var running = fan.IsRunningAsync();
-    Assert.Equal("FAN?", await next.ReadAsync());
+    await next.ExpectAsync("FAN?\r");
     await next.WriteAsync("RUN\r");
     Assert.True(await running.WaitAsync(Wait.Limit));
     Assert.False(client.GetSnapshot().StoppedByReconnectPolicy);
@@ -80,17 +80,17 @@ public sealed class DeviceTemplateTests
     using (var first = await device.AcceptAsync())
     {
       await first.WriteAsync("PIN?\r");
-      Assert.Equal("123456", await first.ReadAsync());
+      await first.ExpectAsync("123456\r");
       await first.WriteAsync("DENIED\r");
       Assert.Empty(await first.ReadToEndAsync());
     }
 
     using var next = await device.AcceptAsync();
     await next.WriteAsync("PIN?\r");
-    Assert.Equal("045678", await next.ReadAsync());
+    await next.ExpectAsync("045678\r");
     await next.AssertSilentAsync();
     await next.WriteAsync("READY\r");
-    Assert.Equal("FAN?", await next.ReadAsync());
+    await next.ExpectAsync("FAN?\r");
     await next.WriteAsync("RUN\r");
     Assert.True(await running.WaitAsync(Wait.Limit));
   }
@@ -107,7 +107,7 @@ public sealed class DeviceTemplateTests
     try
     {
       using var link = await device.AcceptAsync();
-      Assert.Equal("DOOR?", await link.ReadAsync("\n"));
+      await link.ExpectAsync("DOOR?\n");
       await link.WriteAsync("!OPEN\nCLOSED\n");
       var notification = await opened.Task.WaitAsync(Wait.Limit);
       var response = await closed.Task.WaitAsync(Wait.Limit);
