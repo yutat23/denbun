@@ -1,6 +1,6 @@
 # Writing a device class
 
-English | [日本語・コード全文](device-guide.ja.md) | [Glossary](glossary.md) | [Settings](settings.md)
+English | [日本語](device-guide.ja.md) | [Glossary](glossary.md) | [Settings](settings.md)
 
 A **device class** is a C# class that exposes device operations such as `SwitchAsync(output: 1, input: 7)`. You implement the message format and response validation for the device. A shared `DenbunClient` manages the TCP connection, request queue and timeouts. No framework base class or registration is required.
 
@@ -9,6 +9,18 @@ The examples use fictional devices. The links below lead to the complete, tested
 For a guided first implementation, [build and test a dimmer from its protocol manual](device-tutorial.md).
 
 [Device class templates](device-templates.md) provide standalone files for ASCII, binary, login and notification protocols.
+
+## What belongs in each layer?
+
+| Layer | Responsibilities |
+|---|---|
+| Application | Choose the target device, decide when to retry and tell the operator what happened. |
+| Device class | Encode commands, check replies, distinguish notifications and track readings. |
+| `DenbunClient` | Manage one connection, frame incoming bytes, queue operations and enforce timeouts. |
+
+Keep one client per device connection and reuse it across operations. Configure the client and register handlers before `Start()`. The application owns the lifetime of a directly constructed client. When using the host integration, the host normally starts and stops the registered clients.
+
+The examples use C# 12 features and implicit usings. The device classes build for both .NET 10 and .NET Standard 2.0. Use the .NET 10 SDK for the runnable examples and tests. Each snippet below comes from a source file in the repository.
 
 ## 1. Define device operations
 
@@ -39,7 +51,78 @@ Define a typed request with `Request.Create(...).Parse(...)`. Check the terminat
 
 The switcher acknowledges every command, so await the switch before querying. Use `SendAsync` only if the device never replies, even on error. Completion confirms the write without guaranteeing receipt or execution. See [Choosing a send method](../README.md#choosing-a-send-method). For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). If the device replies only on error, use `Until` to wait for the query response and check `response.Frames` for earlier errors in `Parse`. Adding `Until` alone to the sample would miss a rejected switch because `Switcher.Routing` checks only `response.Last`.
 
+### What makes a reply valid?
+
+The switcher uses `:OK\n` for both writes and queries. For a query, `Switcher.Routing` passes the body to `ParseRouting`. A valid reply has exactly four input numbers, each a single digit from 1 to 8. For a write, the body must be empty. A routing table received in place of an acknowledgement is a protocol error even though it ends in `:OK\n`.
+
+<!-- Source: samples/Denbun.Sample/Switcher.cs -->
+```csharp
+  public static Request<int[]> Routing { get; } = Request
+      .Create("ROUTES")
+      .Parse(response => ParseRouting(GetBody(response)));
+
+  public Task<int[]> GetRoutingAsync(CancellationToken cancellationToken = default)
+      => client.RequestAsync(Routing, cancellationToken);
+```
+
+A different model might echo the zone in its reply. The [dimmer](device-tutorial.md) checks the entire acknowledgement, including that zone. Here `address` is the validated zone prefix, for example `GLOW/2`, and `level` is between 0 and 100.
+
+<!-- Source: samples/Denbun.Guide/Templates/ZoneDimmer.cs -->
+```csharp
+    var command = address + "=" + level.ToString("D3", CultureInfo.InvariantCulture);
+    var request = Request.Create(command).Parse(response => response.Last.Text switch
+    {
+      var text when text == address + "!SET" => response.Last,
+      var text when text == address + "!HOLD" => throw new DeviceException("The local panel has locked remote control."),
+      _ => throw new FormatException("Unexpected dimmer acknowledgement."),
+    });
+    return client.RequestAsync(request, token);
+```
+
+### Collect several frames
+
+If a log query returns several messages, include `"#"` among the configured receive terminators. `Until` selects the final frame. The parser below returns the body of every frame, including the final one.
+
+<!-- Source: samples/Denbun.Guide/Examples.cs -->
+```csharp
+  public static readonly Request<string[]> GetLog = Request
+      .Create("LOG?")
+      .Until(frame => frame.Terminator == "#")
+      .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
+```
+
 ## 3. Read binary frames
+
+Start with the [pulse counter](../samples/Denbun.Guide/Templates/PulseCounter.cs). The second byte counts only the body. Wait for both header bytes before reading that length, then add two for the header. The longest legal reply is four bytes.
+
+<!-- Source: samples/Denbun.Guide/Templates/PulseCounter.cs -->
+```csharp
+  public static ClientOptions CreateOptions(string host, int port) => new()
+  {
+    Host = host,
+    Port = port,
+    Framing = Framing.Custom(data => data.Length < 2 ? null : 2 + data[1], maxFrameBytes: 4),
+  };
+
+  public Task<int> GetCountAsync(CancellationToken token = default)
+  {
+    var request = Request.Raw([0x31, 0x00]).Parse(response =>
+    {
+      var data = response.Last.Payload.Span;
+      if (data.Length != 4 || data[0] != 0xB1)
+      {
+        throw new FormatException("Expected a two-byte counter value.");
+      }
+
+      return (data[2] << 8) | data[3];
+    });
+    return client.RequestAsync(request, token);
+  }
+```
+
+`Request.Raw` sends exactly the supplied bytes. The reply `B1 02 01 0D` has type `B1` and a two-byte body. The high byte `01` contributes 256 and the low byte `0D` contributes 13. The result is 269. Both bytes belong to the value, so splitting on CR would lose data.
+
+### Add a device ID and a check byte
 
 The [monitor protocol](../samples/Denbun.Sample.Monitor/MonitorProtocol.cs) uses a start byte, a one-byte device ID, two ASCII hex digits for the body length, the body, a check byte and CR. The check byte can itself equal CR. The `Framing.Custom` callback waits for four header bytes, then returns the body length plus six. Once the callback returns a length, denbun waits for that many bytes without calling it again for the same frame. An invalid header can cause a protocol error. An overstated length can cause a response timeout if the remaining bytes never arrive.
 
@@ -125,6 +208,18 @@ The [application](../samples/Denbun.Guide/Examples.cs) can call `SwitchAsync` im
 
 Configure framing and classification before creating the client. In [Mixer.cs](../samples/Denbun.Guide/Mixer.cs), `LoginAsync` uses the initialization session to read the `PASSWORD:` prompt, fetch the credential, send it, and check `LOGIN OK` before accepting normal work. Pass the cancellation token through each step. A failed initialization ends that connection. Reconnection repeats the login.
 
+The prompt has no terminator. Read through the prompt first, then use the configured CR delimiter for the password and the result. This excerpt is from `Mixer.LoginAsync`.
+
+<!-- Source: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+    await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    var password = await getPassword(cancellationToken).ConfigureAwait(false);
+    await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
+    var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+```
+
+The mixer records the successful login frame in `MixerState.BeginConnection`. It throws `DeviceException` for `LOGIN NG` and `FormatException` for other unexpected results. During initialization both errors close the connection. Calling an ordinary operation inside `InitializeAsync` would make it wait for its own initialization to finish. For a complete login with a CR-terminated prompt, see [FanPanel.cs](../samples/Denbun.Guide/Templates/FanPanel.cs).
+
 Keep credentials out of exceptions and names. In particular, the description passed to `DeviceException` can be logged. See [initialization and incoming messages](../README.md#logging-in-after-connecting).
 
 ## 5. Maintain state
@@ -135,13 +230,113 @@ For devices without login, compare `Frame.ConnectionNumber` with the connected c
 
 Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` if the client is connected, the reading arrived after the latest successful login and its age is at most `maxAge`. Otherwise it returns `false` and sets the `out` parameter to `0`. Zero is also a valid volume, so use the reading only when the method returns `true`. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
 
+### Combine polling and notifications
+
+Create one `MixerState` per client. In `Examples.CreateMixer`, both the login callback and the mixer receive that same instance. The notification handler passes the frame to `Mixer.Receive`, which validates `!VOL=` messages before storing them.
+
+<!-- Source: samples/Denbun.Guide/Examples.cs -->
+```csharp
+    var state = new MixerState();
+    Mixer.Configure(options);
+    options.InitializeAsync = (session, token) => Mixer.LoginAsync(session, state, readPasswordAsync, token);
+
+    var client = new DenbunClient(options);
+    var mixer = new Mixer(client, state);
+    client.OnNotification((frame, token) =>
+    {
+      mixer.Receive(frame);
+      return Task.CompletedTask;
+    });
+    client.OnRequest((frame, token) => Task.FromResult(Mixer.Answer(frame)));
+```
+
+Register the poll before starting the client. It queries on connection and again 30 seconds after processing the previous result.
+
+<!-- Source: samples/Denbun.Guide/Examples.cs -->
+```csharp
+    client.Poll(Mixer.VolumeQuery, TimeSpan.FromSeconds(30), (reading, token) =>
+    {
+      mixer.Remember(reading);
+      return Task.CompletedTask;
+    });
+```
+
+Suppose a query receives volume 30 at sequence 41 and a notification reports 45 at sequence 42. If the query callback runs last, the current value must stay at 45. `MixerState.Remember` compares and updates inside the same lock.
+
+<!-- Source: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+    lock (_gate)
+    {
+      if (_volume is null || reading.Sequence > _volume.Sequence)
+      {
+        _volume = reading;
+      }
+    }
+```
+
+The query caller still gets its own reading of 30. For a display, use `TryGetVolume` with an age limit and show an unknown state when it returns `false`.
+
 ## 6. Handle requests from the device
 
 `Mixer.Classify` treats messages beginning with `!` as notifications, `?` as requests, and the rest as replies. Replies bypass the ordinary request queue, so the client can respond while waiting for its own response. The configured send interval still applies. Route requests to the handler that returns a `Reply`. Keep callbacks short and propagate cancellation. See [replying to requests](../README.md#replying-to-requests-from-the-device).
 
+For example, while waiting for `VOL=40`, the mixer client can receive `!VOL=32` and `?TIME`. Only `VOL=40` completes the query. The notification updates the stored reading. The request triggers a reply on the connection where it arrived. These two methods from [Mixer.cs](../samples/Denbun.Guide/Mixer.cs) select the handler and construct the reply.
+
+<!-- Source: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  public static FrameKind Classify(Frame frame)
+  {
+    var text = frame.Text;
+    return text.StartsWith("!", StringComparison.Ordinal) ? FrameKind.Notification
+        : text.StartsWith("?", StringComparison.Ordinal) ? FrameKind.Request
+        : FrameKind.Response;
+  }
+```
+
+<!-- Source: samples/Denbun.Guide/Mixer.cs -->
+```csharp
+  public static Reply Answer(Frame frame)
+      => frame.Text == "?TIME"
+          ? Reply.Text("TIME=" + DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture))
+          : Reply.Text("ERR");
+```
+
+`Mixer.Configure` assigns `Classify` to the options. The `OnRequest` registration in the previous section calls `Answer`. Do not wait for another operation on the same client inside the handler. The device may be waiting for your reply before it continues.
+
 ## 7. Register several devices
 
 [Examples.cs](../samples/Denbun.Guide/Examples.cs) shows direct construction, registration and use. Give each device a distinct name and its own client and state. [MixerRegistration.cs](../samples/Denbun.Guide/MixerRegistration.cs) resolves passwords through a service. [MonitorRegistration.cs](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs) routes each poll to the appropriate monitor. For host and port configuration, see [dependency injection](../README.md#dependency-injection-and-configuration).
+
+In a hosted application, use the configuration key as the device name. For example, define `Mixers:studio:Host` and `Mixers:studio:Port` for one mixer and the corresponding keys under `Mixers:stage` for a second one. Call `Examples.AddMixers` during service registration.
+
+<!-- Source: samples/Denbun.Guide/Examples.cs -->
+```csharp
+  public static void AddMixers(IServiceCollection services, IConfiguration configuration)
+  {
+    services.AddSingleton<IPasswordStore, PasswordStore>();
+    services.AddDenbun(denbun =>
+    {
+      foreach (var section in configuration.GetSection("Mixers").GetChildren())
+      {
+        var name = section.Key;
+        denbun.AddMixer(name, ClientOptions.FromConfiguration(section), (services, token) =>
+            services.GetRequiredService<IPasswordStore>().GetPasswordAsync(name, token));
+      }
+    });
+  }
+```
+
+The [example password store](../samples/Denbun.Guide/Examples.cs) reads `MIXER_PASSWORD_STUDIO` and `MIXER_PASSWORD_STAGE` from configuration. Supply these through a credential provider in your application. The extension in [MixerRegistration.cs](../samples/Denbun.Guide/MixerRegistration.cs) associates each keyed mixer with its own state and the matching registered client.
+
+<!-- Source: samples/Denbun.Guide/MixerRegistration.cs -->
+```csharp
+    denbun.Services.AddKeyedSingleton(name, (_, _) => new MixerState());
+    denbun.Services.AddKeyedSingleton(name, (services, _) => new Mixer(
+        services.GetRequiredService<IDenbunClientRegistry>().GetRequired(name),
+        services.GetRequiredKeyedService<MixerState>(name)));
+```
+
+Once the host starts, resolve the studio mixer with `services.GetRequiredKeyedService<Mixer>("studio")`. Use `Microsoft.Extensions.DependencyInjection` for the keyed service extensions.
 
 ## 8. Recover from failures
 
@@ -152,6 +347,38 @@ Use the exception type, `DenbunException.Reason` and `Delivery`. denbun's diagno
 - For `DeviceException`, handle the device's refusal. Verify the command and inputs.
 - If a queued operation must stay on the current connection, choose [a connection policy](../README.md#choosing-a-queue-timeout-and-connection-policy). A poll needs to run on future connections, so a request pinned to one connection cannot be registered with it.
 
+### Check state after a lost reply
+
+In the [switcher sample](../samples/Denbun.Sample/Program.cs), the stub applies the change but drops the next acknowledgement. The application reports the failure and queries the routing table on the next available connection. The example reuses `switcher` and `routing` from section 1. The `stub` is the sample's local device simulator.
+
+<!-- Source: samples/Denbun.Sample/Program.cs -->
+```csharp
+  stub.LoseNextSwitchResponse = true;
+  try
+  {
+    await switcher.SwitchAsync(output: 2, input: 5);
+  }
+  catch (DenbunException ex)
+  {
+    Console.WriteLine($"{ex.Reason} / {ex.Delivery}: {ex.Message}");
+  }
+
+  routing = await switcher.GetRoutingAsync();
+```
+
+Check `routing[1] == 5` to see whether output 2 now selects input 5. A matching value confirms the current route. Another controller could also have changed it. The query itself can fail, in which case the state is still unknown. The sample catches any `DenbunException` for demonstration. In an application, check `Delivery` before deciding how to proceed. Cancellation can also occur after sending starts. Check `DenbunCanceledException.Delivery` in that case.
+
+### Decide whether queued work survives a reconnect
+
+| Requirement | Request option |
+|---|---|
+| Start sending within two seconds | `WithQueueTimeout(TimeSpan.FromSeconds(2))` |
+| Use only the connection active when the operation is submitted | `WithConnectionPolicy(ConnectionPolicy.CurrentOnly)` |
+| Use only the connection that supplied a displayed reading | `WithConnectionPolicy(ConnectionPolicy.ForConnection(frame.ConnectionNumber))` |
+| Allow a new connection before the queue deadline | `WithConnectionPolicy(ConnectionPolicy.WaitForConnection)` |
+
+By default, unsent work can wait up to 10 seconds for its turn and a connection. These options control when sending may start. The client never automatically replays an operation that has started sending. Avoid repeating a relative change such as “advance one step” while its outcome is unknown.
+
 ## 9. Test without hardware
 
 From the repository root, run the tests for both switchers.
@@ -161,5 +388,23 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 ```
 
 [SwitcherTests.cs](../tests/Denbun.Samples.Tests/SwitcherTests.cs) covers successful switches, refusals and mismatched responses. [GreetingSwitcherTests.cs](../tests/Denbun.Samples.Tests/GreetingSwitcherTests.cs) checks that no command is sent until the complete greeting arrives, including after reconnecting following an invalid greeting.
+
+### Check the actual bytes
+
+[ZoneDimmerTests.cs](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) uses [FakeDevice](../tests/Denbun.Tests/TestHelpers.cs), a loopback TCP listener. The test supplies the expected strings independently of the device class. This catches mistakes such as sending `65` in place of `065` or adding a second terminator.
+
+<!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
+```csharp
+    using var device = new FakeDevice();
+    var operation = Examples.UseDimmerAsync("127.0.0.1", device.Port);
+    using var link = await device.AcceptAsync();
+    Assert.Equal("GLOW/2=065", await link.ReadAsync("\r\n"));
+    await link.WriteAsync("GLOW/2!SET\r\n");
+    Assert.Equal("GLOW/2?", await link.ReadAsync("\r\n"));
+    await link.WriteAsync("GLOW/2=065\r\n");
+    Assert.Equal(65, await operation.WaitAsync(Wait.Limit));
+```
+
+Run the [template tests](device-templates.md#test-with-simulated-devices) to exercise this exchange, a login refusal followed by a reconnect and a notification arriving during a query.
 
 Start with a local `DenbunServer` that implements successful replies and refusals. Then test incomplete messages, invalid frames, a lost reply after changing state, and a reconnect. Assert both the operation's delivery state and the resulting device state. See the [sample tests](../tests/Denbun.Samples.Tests) and the [interactive switcher emulator](../samples/Denbun.Sample.Emulator/README.en.md).
