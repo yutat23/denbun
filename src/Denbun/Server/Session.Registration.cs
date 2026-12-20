@@ -17,6 +17,8 @@ internal enum RegistrationResult
   Failed,
 }
 
+internal readonly record struct RegistrationOutcome(RegistrationResult Result, string? ErrorType = null);
+
 public sealed partial class Session
 {
   private volatile bool _ready;
@@ -31,7 +33,7 @@ public sealed partial class Session
 
   internal bool CanRegister => IsReceiving && _registrationTime?.Elapsed < _options.RegistrationTimeout;
 
-  internal async Task<RegistrationResult> RegisterAsync(Func<Session, string, bool> reserve)
+  internal async Task<RegistrationOutcome> RegisterAsync(Func<Session, string, bool> reserve)
   {
     // 同期的に止まる判定も期限の対象にする。返信を終えるまでは一覧や一斉送信に含めない。
     _registrationTime = Stopwatch.StartNew();
@@ -39,28 +41,28 @@ public sealed partial class Session
     if (await task.CompletesWithinAsync(_options.RegistrationTimeout, _closing.Token).ConfigureAwait(false))
     {
       var result = await task.ConfigureAwait(false);
-      return IsReceiving ? result : RegistrationResult.Stopped;
+      return IsReceiving ? result : new RegistrationOutcome(RegistrationResult.Stopped);
     }
 
     var timedOut = TryDisconnect();
     task.Forget();
-    return timedOut ? RegistrationResult.TimedOut : RegistrationResult.Stopped;
+    return new RegistrationOutcome(timedOut ? RegistrationResult.TimedOut : RegistrationResult.Stopped);
   }
 
-  private async Task<RegistrationResult> RegisterWithinDeadlineAsync(Func<Session, string, bool> reserve)
+  private async Task<RegistrationOutcome> RegisterWithinDeadlineAsync(Func<Session, string, bool> reserve)
   {
     // 呼び出し側の再開を待たず、判定や返信が終わった時点で期限を確認する。
     try
     {
       var result = await RegisterCoreAsync(reserve).ConfigureAwait(false);
-      return CanRegister ? result : RegistrationResult.TimedOut;
+      return new RegistrationOutcome(CanRegister ? result : RegistrationResult.TimedOut);
     }
     catch (Exception ex)
     {
-      var result = CanRegister ? RegistrationResult.Failed : RegistrationResult.TimedOut;
-      // 登録電文やアプリの例外には認証情報が含まれることがある。
-      _logger.LogDebug("{Name}: Registration of session {Id} failed ({Type})", _options.Name, Id, ex.GetType().Name);
-      return result;
+      // 登録電文や例外メッセージには認証情報が含まれることがある。例外の型名だけを渡す。
+      return CanRegister
+          ? new RegistrationOutcome(RegistrationResult.Failed, ex.GetType().Name)
+          : new RegistrationOutcome(RegistrationResult.TimedOut);
     }
   }
 

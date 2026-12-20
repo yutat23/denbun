@@ -419,7 +419,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       if (_options.RegisterAsync is not null)
       {
         using var registering = new Processing(_current);
-        var result = await session.RegisterAsync(Reserve).ConfigureAwait(false);
+        var (result, errorType) = await session.RegisterAsync(Reserve).ConfigureAwait(false);
         if (result != RegistrationResult.Accepted)
         {
           session.Disconnect();
@@ -432,12 +432,17 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
             var count = _registrationWarnings[result].Record();
             if (count == 0)
             {
-              _logger.LogDebug("{Name}: Session {Id} registration failed: {Kind}", Name, session.Id, result);
+              _logger.LogDebug("{Name}: Session {Id} registration failed: {Kind} {Type}", Name, session.Id, result, errorType ?? "");
             }
-            else
+            else if (errorType is null)
             {
               _logger.LogWarning("{Name}: Session {Id} registration failed: {Kind} ({Failures} since the last warning)",
                   Name, session.Id, result, count);
+            }
+            else
+            {
+              _logger.LogWarning("{Name}: Session {Id} registration failed: {Kind} ({Type}, {Failures} since the last warning)",
+                  Name, session.Id, result, errorType, count);
             }
           }
           return;

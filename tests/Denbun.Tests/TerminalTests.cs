@@ -410,11 +410,17 @@ public class TerminalTests
       peer.Client.Shutdown(SocketShutdown.Send);
       await Wait.UntilAsync(() => server.GetAdmissionSnapshot().PeerClosed?.Count == 1, "登録前に切断");
     }
-    using var failed = await OpenAsync(server);
-    await failed.WriteAsync("SECRET\r");
-    await failed.WaitForCloseAsync();
+    for (var i = 0; i < 2; i++)
+    {
+      using var failed = await OpenAsync(server);
+      await failed.WriteAsync("SECRET\r");
+      await failed.WaitForCloseAsync();
+    }
     await server.StopAsync();
-    Assert.Equal(1, server.GetAdmissionSnapshot().Failed!.Count);
+    Assert.Equal(2, server.GetAdmissionSnapshot().Failed!.Count);
+    Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+        && e.Message.Contains("registration failed: Failed (InvalidOperationException"));
+    Assert.Empty(logger.Exceptions);
     Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("SECRET"));
   }
 
