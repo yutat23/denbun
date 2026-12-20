@@ -11,7 +11,11 @@ public sealed class GuideTests
       "(?:<!-- (?:出典|Source): (?<source>[^ ]+) -->\\n)?```(?<lang>[a-z]*)\\n(?<code>.*?)\\n```",
       RegexOptions.Singleline);
 
-  public static TheoryData<string> Guides => new() { "docs/device-guide.ja.md", "docs/device-guide.md" };
+  public static TheoryData<string> Guides => new()
+  {
+    "docs/device-guide.ja.md", "docs/device-guide.md",
+    "docs/device-tutorial.ja.md", "docs/device-tutorial.md",
+  };
 
   [Theory]
   [MemberData(nameof(Guides))]

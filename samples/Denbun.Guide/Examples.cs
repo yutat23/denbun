@@ -1,5 +1,6 @@
 using System.Text;
 using Denbun;
+using Guide.Templates;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Sample;
@@ -12,6 +13,16 @@ namespace Guide;
 /// <summary>ガイドに載せるアプリ側のコード。コンパイルと動作を確かめるために置く。</summary>
 public static class Examples
 {
+  public static async Task<int> UseDimmerAsync(string host, int port)
+  {
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions(host, port));
+    var dimmer = new ZoneDimmer(client);
+    client.Start();
+
+    await dimmer.SetLevelAsync(zone: 2, level: 65);
+    return await dimmer.GetLevelAsync(zone: 2);
+  }
+
   // 複数の電文で応答する機器。# で終わる電文が届くまでを 1 つの応答にする
   public static readonly Request<string[]> GetLog = Request
       .Create("LOG?")
