@@ -44,6 +44,8 @@ public sealed class InitializationSession
   private string? _brokenReason;
   private readonly TaskCompletionSource<string> _connectionLost = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+  internal TimeSpan Elapsed => _age.Elapsed;
+
   internal Task<string> ConnectionLost => _connectionLost.Task;
 
   /// <param name="wire">接続。</param>
@@ -507,7 +509,8 @@ internal static class Initialization
       ConnectFailureKind Kind = ConnectFailureKind.Initialization, bool StopReconnect = false);
 
   /// <returns>成功なら <see cref="State"/>、失敗なら <see cref="Failure"/>。停止した場合は null。</returns>
-  public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor, CancellationToken stopping)
+  public static async Task<object?> RunAsync(Wire wire, ClientOptions options, ClientMonitor monitor,
+      CancellationToken stopping, Func<TimeSpan>? elapsed = null)
   {
     var session = new InitializationSession(wire, options.Framing!, options.SendInterval, options.InitializationTimeout, monitor);
     var initialize = options.InitializeAsync!;
@@ -517,21 +520,39 @@ internal static class Initialization
 
     // 最初の await までに処理が止まっても、期限を守れるように、別のスレッドで始める
     var returnedNull = false;
+    var expired = false;
+    bool DeadlineReached() => (elapsed?.Invoke() ?? session.Elapsed) >= options.InitializationTimeout;
     var task = Task.Run(async () =>
     {
-      if (initialize(session, cancel.Token) is { } running)
+      if (DeadlineReached())
       {
-        await running.ConfigureAwait(false);
+        expired = true;
+        return;
       }
-      else
+
+      try
       {
-        returnedNull = true;
+        if (initialize(session, cancel.Token) is { } running)
+        {
+          await running.ConfigureAwait(false);
+        }
+        else
+        {
+          returnedNull = true;
+        }
+      }
+      finally
+      {
+        // タイマーや待機側の再開が遅れても、初期化処理が戻った時点で判定する。
+        expired = DeadlineReached();
       }
     });
 
     var completed = Task.WhenAny(task, session.ConnectionLost);
     var ended = await completed.CompletesWithinAsync(options.InitializationTimeout, stopping).ConfigureAwait(false);
-    if (!ended || !task.IsCompleted)
+    var finished = task.IsCompleted;
+    var timedOut = !ended || (finished && expired);
+    if (timedOut || !finished)
     {
       // 利用側の処理が戻らなくても、接続を閉じて先へ進む。
       // キャンセルを受けた処理が止まっても待たないよう、接続を閉じた後に、別のスレッドで知らせる
@@ -552,7 +573,7 @@ internal static class Initialization
       }
 
       // この分岐で期限内に完了したのは切断通知だけ。期限後に自分で閉じた結果は切断理由に使わない。
-      return ended
+      return !timedOut
           ? new Failure(await session.ConnectionLost.ConfigureAwait(false), StopReconnect: stopOnAbandon)
           : new Failure($"Initialization timed out after {Timeouts.Format(options.InitializationTimeout)} {stoppedAt}.",
               Kind: ConnectFailureKind.InitializationTimeout, StopReconnect: stopOnAbandon);

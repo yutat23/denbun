@@ -82,7 +82,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `Framing` | `null` | Required at construction. See framing below. |
 | `ConnectTimeout` | `00:00:05` | Deadline per connection attempt, including DNS. |
 | `InitializeAsync` | `null` | Code only. Log in or initialize each connection before regular requests and polls. |
-| `InitializationTimeout` | `00:00:10` | Deadline for the entire initialization. |
+| `InitializationTimeout` | `00:00:10` | Deadline for the entire initialization. If the callback returns at or after the deadline, the connection closes without sending normal requests. |
 | `AutoReconnect` | `true` | Retry after a connection or initialization failure or a disconnect. |
 | `MaxReconnectAttempts` | `null` | Retries after the first attempt. Omit for unlimited retries, use 0 for none. |
 | `ReconnectStrategy` | `ExponentialBackoff` | Increases the delay on repeated failures. Choose `Fixed` for a constant delay. |

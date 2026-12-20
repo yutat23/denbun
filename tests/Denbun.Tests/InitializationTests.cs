@@ -1031,6 +1031,41 @@ public class InitializationTests
     Assert.Equal(expected is { } e ? Ms(e) : null, actual);
   }
 
+  [Theory]
+  [InlineData(0, 9999, true)]
+  [InlineData(0, 10000, false)]
+  [InlineData(0, 10001, false)]
+  [InlineData(10000, 10000, false)]
+  public async Task タイマーが発火する前でも初期化の開始時と完了時に期限を確認する(int start, int end, bool success)
+  {
+    using var device = new FakeDevice();
+    var logger = new ListLogger<DenbunClient>();
+    using var wire = await Wire.ConnectAsync("127.0.0.1", device.Port, Wait.Limit, null, logger, CancellationToken.None);
+    using var link = await device.AcceptAsync();
+    var now = start;
+    var called = false;
+    var options = Tests.Create.Options(device.Port);
+    options.InitializationTimeout = TimeSpan.FromSeconds(10);
+    options.InitializeAsync = async (session, token) =>
+    {
+      called = true;
+      await Task.Yield();
+      now = end;
+    };
+    var monitor = new ClientMonitor(options, logger, new TraceSource(this, logger));
+    var result = await Initialization.RunAsync(wire, options, monitor, CancellationToken.None, () => TimeSpan.FromMilliseconds(now));
+    Assert.Equal(start < 10000, called);
+    if (success)
+    {
+      Assert.IsType<Initialization.State>(result);
+    }
+    else
+    {
+      Assert.Equal(ConnectFailureKind.InitializationTimeout, Assert.IsType<Initialization.Failure>(result).Kind);
+      Assert.Empty(await link.ReadToEndAsync());
+    }
+  }
+
   [Fact]
   public async Task 間隔を待つ間に期限を過ぎたら_書き始めずに失敗させる()
   {
