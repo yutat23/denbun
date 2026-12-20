@@ -4,6 +4,8 @@
 
 .NET 10 のテストプロジェクトから `Denbun.Testing.csproj` を参照します。NuGet パッケージには含まれません。機器クラスとは独立に仕様書から期待値を求め、実際の送信電文と照合できます。状態を持つ機器の模擬には [Denbun.Emulator](../../src/Denbun.Emulator/README.md) も利用できます。
 
+別リポジトリで使う場合は、このフォルダの `Denbun.Testing.csproj`、`FakeDevice.cs`、`WireDiagnostic.cs` をまとめてテストプロジェクトの隣にコピーし、プロジェクト参照を追加します。コピー後の更新は手動です。
+
 ## 検証記録
 
 macOS arm64、.NET SDK 10.0.102、Release、ループバック TCP で検証しました。反復試験は Linux コンテナでも実施しました。実機や Windows での結果は含みません。

@@ -147,6 +147,8 @@ The [tests](../tests/Denbun.Samples.Tests/ZoneDimmerTests.cs) check the exact re
 
 For setup and byte comparisons, see the [device guide](device-guide.md#check-the-actual-bytes).
 
+The test sets the level to 65 and then simulates a local adjustment to 63. It checks that the application returns the level read from the device.
+
 <!-- Source: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
@@ -156,9 +158,9 @@ For setup and byte comparisons, see the [device guide](device-guide.md#check-the
     await link.AssertSilentAsync();
     await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
-    await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    await link.WriteAsync("GLOW/2=063\r\n");
+    Assert.Equal(63, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
     await link.ExpectCloseAsync();
 ```
 
-Try changing the last reply to `GLOW/3=065\r\n`. This test should fail because the zone differs. Restore the reply and verify that all cases pass, including a read after refusal and disconnection after an invalid response.
+Try changing the last reply to `GLOW/3=063\r\n`. This test should fail because the zone differs. Restore the reply and verify that all cases pass, including a read after refusal and disconnection after an invalid response.

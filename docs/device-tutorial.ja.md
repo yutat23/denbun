@@ -147,6 +147,8 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~ZoneDimmerTes
 
 模擬機器の使い方と参照先は[機器クラスガイド](device-guide.ja.md#送信した電文をバイト単位で照合する)を参照してください。
 
+設定値は 65 ですが、設定後に本体で変更された場合を想定し、照会には 63 を返します。アプリが実際の照会結果を返すことを確認します。
+
 <!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
 ```csharp
     using var device = new FakeDevice();
@@ -156,9 +158,9 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~ZoneDimmerTes
     await link.AssertSilentAsync();
     await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
-    await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    await link.WriteAsync("GLOW/2=063\r\n");
+    Assert.Equal(63, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
     await link.ExpectCloseAsync();
 ```
 
-試しに最後の応答を `GLOW/3=065\r\n` に変えて再実行すると、系統番号の不一致でこのテストが失敗します。変更を戻し、拒否後の照会や不正応答による切断を含む全ケースが合格することを確認してください。
+試しに最後の応答を `GLOW/3=063\r\n` に変えて再実行すると、系統番号の不一致でこのテストが失敗します。変更を戻し、拒否後の照会や不正応答による切断を含む全ケースが合格することを確認してください。

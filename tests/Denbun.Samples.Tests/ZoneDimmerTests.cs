@@ -53,8 +53,8 @@ public sealed class ZoneDimmerTests
     await link.AssertSilentAsync();
     await link.WriteAsync("GLOW/2!SET\r\n");
     await link.ExpectAsync("GLOW/2?\r\n");
-    await link.WriteAsync("GLOW/2=065\r\n");
-    Assert.Equal(65, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
+    await link.WriteAsync("GLOW/2=063\r\n");
+    Assert.Equal(63, await operation.WaitAsync(TimeSpan.FromSeconds(30)));
     await link.ExpectCloseAsync();
   }
 

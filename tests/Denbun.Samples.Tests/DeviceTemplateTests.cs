@@ -92,8 +92,8 @@ public sealed class DeviceTemplateTests
     await next.WriteAsync("READY\r");
     var running = fan.IsRunningAsync();
     await next.ExpectAsync("FAN?\r");
-    await next.WriteAsync("RUN\r");
-    Assert.True(await running.WaitAsync(Wait.Limit));
+    await next.WriteAsync("STOP\r");
+    Assert.False(await running.WaitAsync(Wait.Limit));
     Assert.False(client.GetSnapshot().StoppedByReconnectPolicy);
     await client.StopAsync();
     await next.ExpectCloseAsync();

@@ -4,6 +4,8 @@
 
 Reference `Denbun.Testing.csproj` from a .NET 10 test project. The helper is excluded from NuGet packages. Compare outgoing bytes with expectations derived independently from the device specification. For stateful simulation, see [Denbun.Emulator](../../src/Denbun.Emulator/README.md).
 
+For another repository, copy `Denbun.Testing.csproj`, `FakeDevice.cs` and `WireDiagnostic.cs` together into a sibling folder of your test project and add a project reference. Update the copy manually.
+
 ## Test record
 
 The tests ran on macOS arm64 with .NET SDK 10.0.102 in Release mode over loopback TCP. We also repeated the tests in a Linux container. This record covers neither physical equipment nor Windows.
