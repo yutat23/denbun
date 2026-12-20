@@ -165,14 +165,54 @@ public class DeadlineRaceTests
   }
 
   [Theory]
-  [InlineData(true, 199, true)]
-  [InlineData(true, 200, false)]
-  [InlineData(true, 201, false)]
-  [InlineData(false, 100, false)]
-  public void 応答がそろった時点で期限内なら成功にし_期限を過ぎてからなら成功にしない(bool isFinished, int answeredAt, bool expected)
-      => Assert.Equal(expected, Connection.IsFinishedInTime(isFinished, TimeSpan.FromMilliseconds(answeredAt), Timeout));
+  [InlineData(100, 199, true)]
+  [InlineData(100, 200, false)]
+  [InlineData(100, 201, false)]
+  [InlineData(200, 100, false)]
+  [InlineData(null, 100, false)]
+  [InlineData(100, null, false)]
+  public void 要求の書き込みと応答の両方が期限内に終わった場合だけ成功する(int? written, int? answered, bool expected)
+      => Assert.Equal(expected, Connection.IsFinishedInTime(
+          written is int w ? TimeSpan.FromMilliseconds(w) : null, true,
+          answered is int a ? TimeSpan.FromMilliseconds(a) : null, Timeout));
+
+  [Theory]
+  [InlineData(199, true)]
+  [InlineData(200, false)]
+  [InlineData(201, false)]
+  [InlineData(null, false)]
+  public void 片道送信も判定時点ではなく書き込み完了時刻で期限を判定する(int? written, bool expected)
+      => Assert.Equal(expected, Connection.IsFinishedInTime(
+          written is int w ? TimeSpan.FromMilliseconds(w) : null, false, null, Timeout));
 
   [Fact]
-  public void 応答を待たない操作は_書き込みが終わっていれば成功にする()
-      => Assert.True(Connection.IsFinishedInTime(isFinished: true, answeredAt: null, Timeout));
+  public async Task 先行電文の送信記録中に期限を過ぎたら_次の電文を送らない()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+    {
+      o.SendInterval = TimeSpan.FromMilliseconds(1);
+      o.ResponseTimeout = Timeout;
+      o.AutoReconnect = false;
+    }));
+    var sent = new ConcurrentQueue<string>();
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending)
+      {
+        foreach (var message in e.Messages)
+        {
+          sent.Enqueue(message);
+        }
+        // 先行電文を書き込んだ後、期限の監視を開始する前に時間を進める。
+        Thread.Sleep(Timeout * 2);
+      }
+    };
+    client.Start();
+    using var link = await device.AcceptAsync();
+    var failure = await Create.FailureAsync(client.RequestAsync(Request.Create("ACT").PrecededBy("PRE")));
+    Assert.Equal((DenbunFailure.ResponseTimeout, DeliveryState.PossiblySent), (failure.Reason, failure.Delivery));
+    Assert.Equal("PRE\r", await link.ReadToEndAsync());
+    Assert.Equal(["PRE"], sent);
+  }
 }

@@ -281,6 +281,12 @@ internal sealed class Connection
 
         if (exchange is not null)
         {
+          // 期限の監視側が待ち行列のロックを待っていても、次の電文は書き始めない。
+          if (exchange.ActiveTime >= exchange.Operation.ResponseTimeout)
+          {
+            throw new TimeoutException("The response deadline elapsed before the next message.");
+          }
+
           exchange.Logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
           exchange.IsLastMessageStarted = isLast;
         }
@@ -322,8 +328,13 @@ internal sealed class Connection
         }
 
         await write.ConfigureAwait(false);
+        var writtenAt = exchange.ActiveTime;
         lock (_gate)
         {
+          if (isLast)
+          {
+            exchange.WrittenAt = writtenAt;
+          }
           Touch();
         }
 
@@ -928,11 +939,8 @@ internal sealed class Connection
   /// 応答は、完了条件が成り立った時点の経過時間で判定する。期限内にそろった応答は、その後の記録が遅れて期限を過ぎても成功にする。
   /// 期限を過ぎてからそろった応答は、期限切れの判定より先に受け付けていても成功にしない。
   /// </summary>
-  /// <param name="isFinished">書き込みが終わり、応答を待つ操作では応答もそろったか。</param>
-  /// <param name="answeredAt">応答がそろった時点の経過時間。応答を待たない操作では null。</param>
-  /// <param name="timeout">応答の期限。</param>
-  internal static bool IsFinishedInTime(bool isFinished, TimeSpan? answeredAt, TimeSpan timeout)
-      => isFinished && (answeredAt is not { } at || at < timeout);
+  internal static bool IsFinishedInTime(TimeSpan? writtenAt, bool expectsResponse, TimeSpan? answeredAt, TimeSpan timeout)
+      => writtenAt < timeout && (!expectsResponse || answeredAt < timeout);
 
   /// <summary>期限切れで接続を終える。</summary>
   /// <returns>期限と同時に操作が完了していた場合は、接続を終えずに false。</returns>
@@ -946,7 +954,7 @@ internal sealed class Connection
     {
       lock (_gate)
       {
-        if (IsFinishedInTime(exchange.IsFinished, exchange.AnsweredAt, exchange.Operation.ResponseTimeout))
+        if (IsFinishedInTime(exchange.WrittenAt, exchange.Operation.ExpectsResponse, exchange.AnsweredAt, exchange.Operation.ResponseTimeout))
         {
           isFinished = true;
           return false;
@@ -1139,7 +1147,7 @@ internal sealed class Connection
       }
     }
 
-    /// <summary>書き込みも応答も、無事に終わったか。</summary>
-    public bool IsFinished => Write.Status == TaskStatus.RanToCompletion && (IsAnswered || !Operation.ExpectsResponse);
+    /// <summary>最後の書き込みが完了した時点の ActiveTime。未完了または失敗時は null。</summary>
+    public TimeSpan? WrittenAt { get; set; }
   }
 }

@@ -92,7 +92,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `ReceiveIdleTimeout` | `null` | 無受信で接続を閉じるまでの時間。省略で無効。 |
 | `TcpKeepAlive` | `true` | TCP の生存確認。詳細は下の表。C# では既定で設定オブジェクトを生成する。 |
 | `QueueTimeout` | `00:00:10` | 通常操作の受付から送信開始まで。接続待ちを含み、再接続でも延長しない。 |
-| `ResponseTimeout` | `00:00:05` | 送信開始から応答がそろうまで。片道送信では書き込み期限。 |
+| `ResponseTimeout` | `00:00:05` | 送信開始から応答がそろうまで。片道送信では書き込み期限。電文間の送信間隔を除き、書き込み時間を含む。期限後に後続電文の送信は開始しない。 |
 | `SendInterval` | `00:00:00` | 前回の書き込み完了と応答受信の遅い方から次の書き込みまで。0 は間隔なし。 |
 | `MaxQueuedOperations` | `1000` | 送信待ちの通常操作数の上限。1 以上。定期照会（`Poll`）はこの上限に含めない。 |
 | `MaxResponseFrames` | `1000` | 1 要求に対する応答の最大電文数。1 以上。 |

@@ -92,7 +92,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `ReceiveIdleTimeout` | `null` | Close after this long without receiving data. Disabled when omitted. |
 | `TcpKeepAlive` | `true` | TCP probes, detailed below. C# creates an options object by default. |
 | `QueueTimeout` | `00:00:10` | From admission to start of sending, including connection waits. Reconnecting never extends it. |
-| `ResponseTimeout` | `00:00:05` | From start of sending to complete response, or write deadline for one-way sends. |
+| `ResponseTimeout` | `00:00:05` | From start of sending to complete response, or write deadline for one-way sends. Includes writes and excludes waits for the send interval. No further messages in the request start after expiry. |
 | `SendInterval` | `00:00:00` | Minimum gap from the later of the last write completion and the response. Zero disables it. |
 | `MaxQueuedOperations` | `1000` | Maximum ordinary operations waiting to send, at least 1. This limit excludes polls. |
 | `MaxResponseFrames` | `1000` | Maximum response frames per request, at least 1. |
