@@ -336,8 +336,7 @@ public sealed partial class Session
     }
     finally
     {
-      _wire.Idle?.Dispose();
-      _wire.Assembly?.Dispose();
+      _wire.StopMonitoring();
       decoder.ClearPending();
       _incompleteData = decoder.GetIncompleteData();
       if (_incompleteData is not null)
@@ -360,11 +359,11 @@ public sealed partial class Session
     }
     else
     {
-      _wire.MonitorReceive(_options.ReceiveIdleTimeout, _options.FrameAssemblyTimeout, OnIdle);
+      _wire.MonitorReceive(_options.ReceiveIdleTimeout, _options.FrameAssemblyTimeout, OnReceiveTimeout);
     }
   }
 
-  private void OnIdle(string reason)
+  private void OnReceiveTimeout(string reason)
   {
     if (TryDisconnect(reason))
     {

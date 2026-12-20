@@ -26,7 +26,8 @@ internal sealed class FrameAssemblyMonitor : IDisposable
     {
       lock (_gate)
       {
-        return _expired || _elapsed.Elapsed >= _timeout;
+        // 受信終了後の返信猶予中は、新たに期限切れにしない。
+        return _expired || (!_disposed && _elapsed.Elapsed >= _timeout);
       }
     }
   }

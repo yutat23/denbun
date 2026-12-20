@@ -1281,6 +1281,23 @@ public static class MixerRegistration
 denbun は送信を開始した電文を自動再送しません。再送の可否は機器の仕様と操作の種類によって異なります。
 同じ値を設定する操作では、まず状態を照会し、設定が反映されていない場合に再送を検討します。「1 つ進める」など二重実行で結果が変わる操作は、結果が不明なまま再送しないでください。
 
+### 複数台の一部だけが失敗した場合
+
+[MonitorBatch.cs](../samples/Denbun.Sample.Monitor/MonitorBatch.cs) は、機器ごとに例外を処理し、入力と同じ順番で結果を返します。次のコマンドで模擬機器 4 台を最大 2 台ずつ並行して操作します。
+
+```bash
+dotnet run --project samples/Denbun.Sample.Monitor -- --batch
+```
+
+| 機器 | 結果 | アプリが確認できたこと |
+|---|---|---|
+| A | `Succeeded` | 機器が電源操作の完了を応答した |
+| B | `Rejected` | 機器が操作を拒否した |
+| C | `NotSent` | 初期化が完了していないため送信しなかった |
+| D | `Unknown` | 操作後、返信前に切断。再送せず再接続後に照会し、現在は ON と確認した |
+
+D は再照会に成功しても `Unknown` のままです。別の操作者が同じ状態に変更できるため、現在の状態と今回の操作の成否を分けて扱います。再照会にも失敗した場合は `ObservedPower` が `null` になります。
+
 ### 再接続後の未送信操作の扱い
 
 ミキサーの音量を変えるときは、**送信開始までの制限時間**と**再接続後も指示が有効かどうか**を別々に決めます。既定では、短い瞬断のたびに操作をやり直さずに済むように、送信前の要求は `QueueTimeout`（既定 10 秒）の範囲で接続を待ちます。
@@ -1411,7 +1428,7 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 機器のスタブや、操作端末から接続される側を `DenbunServer` で書くときは、機器クラスを書くときの注意に加え、次の 3 点にも気をつけます。
 
 - `Handle` の処理は、接続ごとに 1 件ずつ呼ばれます。接続が複数あれば、同時に動きます。
-- 接続をまたいで共有する状態は、ロックや `ConcurrentDictionary` で守ります。モニターのスタブでは、機器ごとの電源の状態を `ConcurrentDictionary` に置き、1 回限りの故障の指定は、ロックの中で確かめて取り除いています。
+- 接続をまたいで共有する状態は、ロックや `ConcurrentDictionary` で守ります。モニターのスタブでは、機器ごとの電源の状態を `ConcurrentDictionary` に置き、1 回限りの故障の指定にはロックや `TryRemove` を使っています。
 - 停止(`StopAsync`)は、実行中の `Handle` が終わるまで待ちます。ただし、`Handle` の中から停止した場合は、その処理自体は待ちません。キャンセルを無視する処理があると、その処理が終わるまで停止が完了しません。停止を待つ時間に期限を付けるには、`StopAsync` に `CancellationToken` を渡します。
 
 <!-- 出典: samples/Denbun.Sample.Monitor/MonitorStub.cs -->
@@ -1432,6 +1449,14 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
   private readonly object _gate = new();
   private readonly HashSet<char> _corruptPowerChange = [];
 
+  private readonly ConcurrentDictionary<char, int> _changes = new();
+  private readonly ConcurrentDictionary<char, bool> _dropReply = new();
+
+  public int Changes(char id) => _changes.GetValueOrDefault(id);
+
+  /// <summary>次の電源操作を実行した直後、応答を送る前に切断する。</summary>
+  public void DisconnectBeforeReply(char id) => _dropReply[id] = true;
+
   public int Port => _server.Port;
 
   public bool IsOn(char id) => _power.TryGetValue(id, out var on) && on;
@@ -1450,7 +1475,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
   public Task StartAsync()
   {
-    _server.Handle((_, frame, _) => Task.FromResult(Respond(frame)));
+    _server.Handle((session, frame, _) => Task.FromResult(Respond(session, frame)));
     return _server.StartAsync();
   }
 
@@ -1462,7 +1487,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
     return options;
   }
 
-  private Reply Respond(Frame frame)
+  private Reply Respond(Session session, Frame frame)
   {
     try
     {
@@ -1487,6 +1512,12 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
           _ => "ERR",
         };
 
+    if (reply == "POWER:OK" && _dropReply.TryRemove(id, out _))
+    {
+      session.Disconnect();
+      return Reply.None;
+    }
+
     var message = MonitorProtocol.Build(id, reply);
     lock (_gate)
     {
@@ -1501,6 +1532,7 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
   private string Set(char id, bool on)
   {
+    _changes.AddOrUpdate(id, 1, (_, n) => n + 1);
     _power[id] = on;
     return "POWER:OK";
   }

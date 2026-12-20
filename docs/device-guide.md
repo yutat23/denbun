@@ -386,6 +386,10 @@ In the [switcher sample](../samples/Denbun.Sample/Program.cs), the stub applies 
 
 Check `routing[1] == 5` to see whether output 2 now selects input 5. A matching value confirms the current route. Another controller could also have changed it. The query itself can fail, in which case the state is still unknown. The sample catches any `DenbunException` for demonstration. In an application, check `Delivery` before deciding how to proceed. Cancellation can also occur after sending starts. Check `DenbunCanceledException.Delivery` in that case.
 
+### Handle a partial failure across devices
+
+Run `dotnet run --project samples/Denbun.Sample.Monitor -- --batch` to try [MonitorBatch.cs](../samples/Denbun.Sample.Monitor/MonitorBatch.cs). It operates up to two monitors at once and returns results in input order. A confirms completion, B rejects the change, and C is still initializing so its request is never sent. D disconnects after applying the change but before replying. The sample queries D after reconnection without resending the operation. Its outcome stays `Unknown` even if the power is now on, since other operators can also change it. If the query fails, `ObservedPower` stays `null`.
+
 ### Decide whether queued work survives a reconnect
 
 | Requirement | Request option |

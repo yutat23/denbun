@@ -70,6 +70,64 @@ public class FrameAssemblyTests
     }
   }
 
+  [Fact]
+  public async Task 長さ指定の電文も分割受信でき次の未完電文は独立して期限切れとなる()
+  {
+    using var device = new FakeDevice();
+    using var client = new DenbunClient(Create.Options(device.Port, o =>
+    {
+      o.Framing = Framing.Custom(data => data[0]);
+      o.FrameAssemblyTimeout = TimeSpan.FromSeconds(1);
+      o.AutoReconnect = false;
+    }));
+    var delivered = new TaskCompletionSource<Frame>(TaskCreationOptions.RunContinuationsAsynchronously);
+    client.OnNotification((frame, _) =>
+    {
+      delivered.TrySetResult(frame);
+      return Task.CompletedTask;
+    });
+    client.Start();
+    using var link = await device.AcceptAsync();
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    await link.WriteBytesAsync([3, 1]);
+    await Wait.UntilAsync(() => client.GetSnapshot().Pending?.ByteCount == 2, "長さ指定の電文");
+    await link.WriteBytesAsync([2, 4]);
+    var frame = await delivered.Task.WaitAsync(Wait.Limit);
+    Assert.Equal(new byte[] { 3, 1, 2 }, frame.Payload.ToArray());
+    await link.ExpectCloseAsync(allowReset: true);
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "未完電文の受信期限");
+    Assert.Contains("frame was incomplete", client.GetSnapshot().LastError);
+  }
+
+  [Fact]
+  public async Task 相手の送信終了後は未完の次電文があっても猶予内に返信できる()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Create.CrFraming,
+      FrameAssemblyTimeout = TimeSpan.FromMilliseconds(300),
+      DisconnectGracePeriod = TimeSpan.FromSeconds(5),
+    });
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Handle(async (_, frame, token) =>
+    {
+      await release.Task.WaitAsync(token);
+      return Reply.Text("ACK " + frame.Text);
+    });
+    await server.StartAsync();
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+    using var link = new FakeDevice.Link(tcp);
+    await link.WriteAsync("GET\rpart");
+    await Wait.UntilAsync(() => server.Sessions.Any(s => s.Pending?.ByteCount == 4), "未完の次電文");
+    link.ShutdownSend();
+    await Wait.UntilAsync(() => server.Sessions.Count == 0, "受信終了");
+    await Task.Delay(450);
+    release.SetResult();
+    Assert.Equal("ACK GET", await link.ReadAsync());
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

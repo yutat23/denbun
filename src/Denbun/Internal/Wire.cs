@@ -46,8 +46,7 @@ internal sealed class Wire : IDisposable
     // 端末登録と同時にサーバーが停止して、既に閉じていた場合もタイマーを残さない。
     if (Interlocked.CompareExchange(ref _disposed, 0, 0) != 0)
     {
-      Idle?.Dispose();
-      Assembly?.Dispose();
+      StopMonitoring();
     }
   }
 
@@ -86,11 +85,16 @@ internal sealed class Wire : IDisposable
   public async Task WriteAsync(byte[] data)
       => await _stream.WriteAsync(data, 0, data.Length, CancellationToken.None).ConfigureAwait(false);
 
+  public void StopMonitoring()
+  {
+    Idle?.Dispose();
+    Assembly?.Dispose();
+  }
+
   public void Dispose()
   {
     Interlocked.Exchange(ref _disposed, 1);
-    Idle?.Dispose();
-    Assembly?.Dispose();
+    StopMonitoring();
     try
     {
       // 送信済みのデータを相手に届けてから閉じる
