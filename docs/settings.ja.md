@@ -66,7 +66,9 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 `AddFromConfiguration` は `Clients` のキーを名前として使います。各クライアントの中に `Name` を書くとエラーです。単独で読み込む場合は `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:switcher"))` を使います。サーバーの `Handle` の登録と開始・停止はアプリで行います。[3 階層サンプル](../samples/Denbun.Sample.Terminals/Program.cs)の `ServerLifetime` が一例です。
 
-設定の読み込み時に、未知の項目や変換できない値を検出します。`Framing` を指定した場合は、`Send` の有無や `MaxFrameBytes` の範囲もこの時点で検証します。ホスト名やポートなど、接続先に必要な値はクライアントの作成時や DI への登録時に検証します。
+クライアントごとの設定、サーバー設定、監視画面の設定を読み込むとき、未知の項目や変換できない値を検出します。`AddFromConfiguration` は `Clients` と同じ階層の項目のうち、`StartWithHost` だけを誤設定として検出します。手動で接続を開始する場合は、`AddDenbun` のコールバックで `d.AddFromConfiguration(...)` の前に `d.StartWithHost = false;` を指定します。ほかの同階層の項目は読み取りません。
+
+`Framing` を指定した場合は、`Send` の有無や `MaxFrameBytes` の範囲もこの時点で検証します。ホスト名やポートなど、接続先に必要な値はクライアントの作成時や DI への登録時に検証します。
 
 ファイルを編集しても、起動中の接続には反映されません。設定を再読み込みし、インスタンスを再作成してください。`client.GetOptions()` と `server.GetOptions()` は作成時に確定した設定のコピーを返します。
 

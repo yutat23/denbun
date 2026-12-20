@@ -66,7 +66,9 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 `AddFromConfiguration` uses each key under `Clients` as the name. A `Name` inside a client section is an error. To load just one client, use `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:switcher"))`. The application registers a handler and starts and stops the server. See `ServerLifetime` in the [three-tier sample](../samples/Denbun.Sample.Terminals/Program.cs).
 
-Reading the configuration checks unknown keys and unreadable values. When a `Framing` section is supplied, this step also checks for a missing `Send` and validates the range of `MaxFrameBytes`. Creating a client or registering it with DI validates the endpoint, including its host and port.
+Unknown keys and unreadable values are checked within each client, server and Web UI configuration section. Among siblings of `Clients`, `AddFromConfiguration` rejects `StartWithHost` and ignores other keys. For manual startup, set `d.StartWithHost = false;` inside the `AddDenbun` callback before calling `d.AddFromConfiguration(...)`.
+
+When a `Framing` section is supplied, this step also checks for a missing `Send` and validates the range of `MaxFrameBytes`. Creating a client or registering it with DI validates the endpoint, including its host and port.
 
 To apply file changes, reload the options and create a new instance. `client.GetOptions()` and `server.GetOptions()` return copies of the settings captured at construction.
 

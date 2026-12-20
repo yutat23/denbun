@@ -60,6 +60,7 @@ public sealed class DenbunBuilder
   /// </summary>
   /// <remarks>
   /// 設定の場所を間違えて 1 台も登録されないまま起動しないよう、<c>Clients</c> に 1 件もなければ例外にする。
+  /// <see cref="StartWithHost"/> はコードで指定する。<c>Clients</c> と同じ階層で指定すると例外になる。ほかの同階層の項目は読み取らない。
   /// 設定ファイルを使わずに登録する場合は、このメソッドを呼ばずに <see cref="AddClient"/> を使う。
   /// </remarks>
   /// <param name="section"><c>Clients</c> を含むセクション(例: <c>Denbun</c>)。</param>
@@ -71,6 +72,12 @@ public sealed class DenbunBuilder
     if (section is null)
     {
       throw new ArgumentNullException(nameof(section));
+    }
+
+    if (section.GetChildren().Any(item => string.Equals(item.Key, nameof(StartWithHost), StringComparison.OrdinalIgnoreCase)))
+    {
+      throw new FormatException(
+          $"Do not specify {section.Path}:{nameof(StartWithHost)}. Set {nameof(DenbunBuilder)}.{nameof(StartWithHost)} in code inside AddDenbun.");
     }
 
     var clients = section.GetSection("Clients").GetChildren().ToArray();

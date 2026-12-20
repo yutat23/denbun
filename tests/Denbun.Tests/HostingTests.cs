@@ -308,12 +308,35 @@ public class HostingTests
     provider.Dispose();
   }
 
+  [Theory]
+  [InlineData("StartWithHost", "false")]
+  [InlineData("startwithhost", "true")]
+  [InlineData("StartWithHost", "null")]
+  public void ホスト連動の設定をファイルに書いたら接続前に誤りを知らせる(string key, string value)
+  {
+    var section = Section($$$"""
+        {
+          "Denbun": {
+            "{{{key}}}": {{{value}}},
+            "Clients": { "a": { "Host": "localhost", "Port": 5000, "Framing": { "Send": "\r" } } }
+          }
+        }
+        """);
+    var services = new ServiceCollection();
+    var error = Assert.Throws<FormatException>(() => services.AddDenbun(d => d.AddFromConfiguration(section)));
+    Assert.Contains("Denbun:StartWithHost", error.Message);
+    Assert.Contains("DenbunBuilder.StartWithHost", error.Message);
+    using var provider = services.BuildServiceProvider();
+    Assert.Empty(provider.GetRequiredService<IDenbunClientRegistry>().Clients);
+  }
+
   [Fact]
   public void 設定ファイルから読み込める()
   {
     var section = Section("""
         {
           "Denbun": {
+            "ApplicationSetting": "example",
             "Clients": {
               "switcher": {
                 "Host": "192.0.2.10",
