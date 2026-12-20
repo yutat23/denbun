@@ -1,15 +1,23 @@
+using System.Diagnostics;
+
 namespace Denbun;
 
-/// <summary>クライアントの通知処理の状態。件数は再接続をまたぐ累計。ハンドラー未登録の通知と破棄時の中断は成功にも失敗にも含めない。</summary>
+/// <summary>クライアントの通知処理の状態。件数は再接続をまたぐ累計。ハンドラー未登録の通知と破棄時のトークンによるキャンセルは成功にも失敗にも含めない。</summary>
 public sealed record NotificationSnapshot
 {
   internal NotificationSnapshot() { }
 
   /// <summary>処理待ちの通知数。処理中の 1 件は含まない。</summary>
-  public int Queued { get; internal init; }
+  public int Queued { get; internal set; }
 
   /// <summary>処理中の通知のハンドラーを呼び出した時刻。処理中でなければ null。</summary>
   public DateTimeOffset? ProcessingStartedAt { get; internal set; }
+
+  /// <summary>取得時点での処理経過時間。処理中でなければ null。</summary>
+  public TimeSpan? ProcessingElapsed { get; internal init; }
+
+  /// <summary>取得時点で処理が指定時間以上続いているか。null を指定すると常に false。</summary>
+  public bool IsDelayed(TimeSpan? warningAfter) => ProcessingElapsed >= warningAfter;
 
   /// <summary>ハンドラーが正常に終了した件数。</summary>
   public long SuccessCount { get; internal set; }
@@ -32,11 +40,37 @@ internal sealed class NotificationMonitor
 {
   private readonly NotificationSnapshot _status = new();
 
-  public NotificationSnapshot Snapshot(int queued)
+  private readonly Stopwatch _processing = new();
+
+  public NotificationSnapshot Snapshot()
   {
     lock (_status)
     {
-      return _status with { Queued = queued };
+      return _status with { ProcessingElapsed = _processing.IsRunning ? _processing.Elapsed : null };
+    }
+  }
+
+  public void Post(CallbackPump<Frame> pump, Frame frame)
+  {
+    // 登録からハンドラー開始までを待ち件数に含める。開始時の減算も同じロックで行う。
+    lock (_status)
+    {
+      if (pump.TryPost(frame))
+      {
+        _status.Queued++;
+        return;
+      }
+    }
+
+    // 利用側のロガーを呼ぶ間はロックを保持しない。
+    pump.RecordDrop();
+  }
+
+  public void Skip()
+  {
+    lock (_status)
+    {
+      _status.Queued--;
     }
   }
 
@@ -44,7 +78,9 @@ internal sealed class NotificationMonitor
   {
     lock (_status)
     {
+      _status.Queued--;
       _status.ProcessingStartedAt = DateTimeOffset.UtcNow;
+      _processing.Restart();
     }
 
     var success = false;
@@ -63,6 +99,7 @@ internal sealed class NotificationMonitor
     {
       lock (_status)
       {
+        _processing.Reset();
         _status.ProcessingStartedAt = null;
         if (success)
         {

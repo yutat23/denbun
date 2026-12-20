@@ -1036,7 +1036,8 @@ public class InitializationTests
   [InlineData(0, 10000, false)]
   [InlineData(0, 10001, false)]
   [InlineData(10000, 10000, false)]
-  public async Task タイマーが発火する前でも初期化の開始時と完了時に期限を確認する(int start, int end, bool success)
+  [InlineData(0, 10000, false, true)]
+  public async Task タイマーが発火する前でも初期化の開始時と完了時に期限を確認する(int start, int end, bool success, bool reject = false)
   {
     using var device = new FakeDevice();
     var logger = new ListLogger<DenbunClient>();
@@ -1051,6 +1052,11 @@ public class InitializationTests
       called = true;
       await Task.Yield();
       now = end;
+      if (reject)
+      {
+        session.StopReconnect();
+        throw new DeviceException(Secret);
+      }
     };
     var monitor = new ClientMonitor(options, logger, new TraceSource(this, logger));
     var result = await Initialization.RunAsync(wire, options, monitor, CancellationToken.None, () => TimeSpan.FromMilliseconds(now));
@@ -1061,7 +1067,10 @@ public class InitializationTests
     }
     else
     {
-      Assert.Equal(ConnectFailureKind.InitializationTimeout, Assert.IsType<Initialization.Failure>(result).Kind);
+      var failure = Assert.IsType<Initialization.Failure>(result);
+      Assert.Equal(ConnectFailureKind.InitializationTimeout, failure.Kind);
+      Assert.Equal(reject, failure.StopReconnect);
+      Assert.Null(failure.DeviceMessage);
       Assert.Empty(await link.ReadToEndAsync());
     }
   }

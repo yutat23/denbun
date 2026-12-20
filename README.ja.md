@@ -471,7 +471,7 @@ client.Start();
 `Notification` とした電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。空行のような意味のない電文は `FrameKind.Ignore` にすると破棄します。
 通常の受信処理では電文ごとに `Classify` が呼び出されます。例外が発生すると、denbun は該当する電文を破棄して接続を閉じ、設定に従って再接続します。
 
-`client.GetSnapshot().Notifications` で、処理待ち件数（`Queued`）、処理開始時刻（`ProcessingStartedAt`）、成功・失敗の累計（`SuccessCount`、`FailureCount`）、連続失敗数（`ConsecutiveFailures`）、最終成功・失敗時刻（`LastSuccessAt`、`LastFailureAt`）を取得できます。ハンドラーが例外を投げると失敗に数え、次の通知を処理します。ハンドラー未登録やクライアント破棄による中断は成功にも失敗にも数えません。累計は再接続後も維持します。[監視画面](src/Denbun.WebUI/README.md#通知処理を確認する)でも確認できます。
+`client.GetSnapshot().Notifications` で、処理待ち件数（`Queued`）、処理開始時刻と経過時間（`ProcessingStartedAt`、`ProcessingElapsed`）、成功・失敗の累計（`SuccessCount`、`FailureCount`）、連続失敗数（`ConsecutiveFailures`）、最終成功・失敗時刻（`LastSuccessAt`、`LastFailureAt`）を取得できます。`IsDelayed(TimeSpan.FromSeconds(10))` は取得時点で処理が 10 秒以上続いているときに `true` を返します。ハンドラーが例外を投げると失敗に数え、次の通知を処理します。ハンドラー未登録やクライアント破棄時のトークンによるキャンセルは成功にも失敗にも数えません。累計は再接続後も維持します。[監視画面](src/Denbun.WebUI/README.md#通知処理を確認する)でも確認できます。
 
 処理待ちの通知が 1000 件に達すると、空きができるまで新たな通知を破棄します。累計は `client.GetSnapshot().DroppedNotifications` で確認できます。最初の破棄時に警告を記録します。以降は、前回の警告から 30 秒以上経過した後で次に通知を破棄した時点で、その間の破棄件数と累計を記録します。
 

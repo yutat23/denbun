@@ -82,7 +82,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `Framing` | `null` | 電文の形式。作成時に必須。下の電文設定を参照。 |
 | `ConnectTimeout` | `00:00:05` | 名前解決を含む接続 1 回の期限。 |
 | `InitializeAsync` | `null` | コードのみ。接続のたびにログインなどを実行。成功するまで通常の要求と Poll を送らない。 |
-| `InitializationTimeout` | `00:00:10` | 接続後の初期化全体の期限。初期化処理が期限以降に戻った場合は接続を閉じ、通常の電文は送信しない。 |
+| `InitializationTimeout` | `00:00:10` | 接続後の初期化全体の期限。初期化処理の完了を期限までに確認できなければ接続を閉じ、通常の電文は送信しない。期限以降の拒否もタイムアウトに分類する。 |
 | `AutoReconnect` | `true` | 接続失敗、初期化失敗、切断後に自動で再試行する。 |
 | `MaxReconnectAttempts` | `null` | 初回を除く再試行回数。省略で無制限、0 で再試行なし。 |
 | `ReconnectStrategy` | `ExponentialBackoff` | 待ち時間を延ばす方式。一定にするには `Fixed`。 |

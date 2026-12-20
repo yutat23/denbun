@@ -42,7 +42,7 @@ internal sealed record TargetStatus
 
   public PendingStatus? Pending { get; init; }
 
-  public NotificationSnapshot? Notifications { get; init; }
+  public NotificationStatus? Notifications { get; init; }
 
   public double? NotificationWarningMs { get; init; }
 
@@ -56,6 +56,11 @@ internal sealed record TargetStatus
 
   public EmulatorView? Emulator { get; init; }
 }
+
+// 経過時間は画面側で更新する。毎回変わる値を送ると、処理中は全接続先の再配信が続く。
+internal sealed record NotificationStatus(
+    int Queued, DateTimeOffset? ProcessingStartedAt, long SuccessCount, long FailureCount, long ConsecutiveFailures,
+    DateTimeOffset? LastSuccessAt, DateTimeOffset? LastFailureAt);
 
 internal sealed record PendingStatus(DateTimeOffset Since, int Size, bool Custom, string? Hex, IReadOnlyList<string>? Terminators);
 
@@ -221,6 +226,7 @@ internal sealed class ClientTarget : Target
       problem = null;
     }
 
+    var n = snapshot.Notifications;
     return new TargetStatus
     {
       Id = Id,
@@ -238,7 +244,8 @@ internal sealed class ClientTarget : Target
       Received = snapshot.MessagesReceived,
       Queued = snapshot.QueuedOperations,
       Dropped = snapshot.DroppedNotifications,
-      Notifications = snapshot.Notifications,
+      Notifications = new NotificationStatus(n.Queued, n.ProcessingStartedAt, n.SuccessCount, n.FailureCount,
+          n.ConsecutiveFailures, n.LastSuccessAt, n.LastFailureAt),
       NotificationWarningMs = _notificationWarningMs,
       Connections = snapshot.ConnectionCount,
       PollWarningMs = _pollWarningMs,

@@ -324,6 +324,10 @@ public class ClientTests
       var active = client.GetSnapshot().Notifications;
       Assert.Equal(1000, active.Queued);
       Assert.NotNull(active.ProcessingStartedAt);
+      Assert.NotNull(active.ProcessingElapsed);
+      Assert.True(active.IsDelayed(active.ProcessingElapsed));
+      Assert.False(active.IsDelayed(active.ProcessingElapsed + TimeSpan.FromTicks(1)));
+      Assert.False(active.IsDelayed(null));
       Assert.Equal(0, active.FailureCount);
       var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Dropped", StringComparison.Ordinal));
       Assert.Contains("since the last warning: 1 (1 total)", warning.Message);
@@ -333,7 +337,13 @@ public class ClientTests
       release.TrySetResult();
     }
 
-    await Wait.UntilAsync(() => Volatile.Read(ref handled) == 1_001, "待っていた通知の処理");
+    // 受け付けた 1001 件は、待ち・処理中・完了のいずれか 1 か所だけに含まれる。
+    await Wait.UntilAsync(() =>
+    {
+      var n = client.GetSnapshot().Notifications;
+      Assert.Equal(1001L, n.Queued + (n.ProcessingStartedAt is null ? 0 : 1) + n.SuccessCount);
+      return n.SuccessCount == 1001;
+    }, "待っていた通知の処理");
     await link.WriteAsync("N\r");
     await Wait.UntilAsync(() => Volatile.Read(ref handled) == 1_002, "処理が追いついた後の通知");
     Assert.Equal(10_000, client.GetSnapshot().DroppedNotifications);
@@ -491,6 +501,8 @@ public class ClientTests
     await Wait.UntilAsync(() => client.GetSnapshot().Notifications.SuccessCount == 1, "通知処理の復旧");
     var recovered = client.GetSnapshot().Notifications;
     Assert.Equal(0, recovered.Queued);
+    Assert.Null(recovered.ProcessingElapsed);
+    Assert.False(recovered.IsDelayed(TimeSpan.Zero));
     Assert.Equal(0, recovered.ConsecutiveFailures);
     Assert.Equal(2, recovered.FailureCount);
     Assert.Equal(failed.Notifications.LastFailureAt, recovered.LastFailureAt);

@@ -30,13 +30,21 @@ internal sealed class CallbackPump<T>
     _ = Task.Run(RunAsync);
   }
 
-  public int Queued => _channel.Reader.Count;
+  public bool TryPost(T item) => _channel.Writer.TryWrite(item);
 
   public long Dropped => Interlocked.Read(ref _dropped);
 
   public void Post(T item)
   {
-    if (!_channel.Writer.TryWrite(item) && !_stopped)
+    if (!TryPost(item))
+    {
+      RecordDrop();
+    }
+  }
+
+  public void RecordDrop()
+  {
+    if (!_stopped)
     {
       var dropped = Interlocked.Increment(ref _dropped);
       if (_dropWarning.Record() is > 0 and var since)

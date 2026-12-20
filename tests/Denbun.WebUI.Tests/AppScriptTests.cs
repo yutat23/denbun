@@ -238,7 +238,7 @@ public class AppScriptTests
   [Fact]
   public void 再試行を終えた機器は手動停止と区別し_タブに警告を残す()
   {
-    var engine = Load("STATES", "targetNote", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention", "problemText", "renderTargets");
+    var engine = LoadWarnings("renderTargets");
     engine.Execute("""
         const t = {id:'c0',kind:'client',state:'reconnectStopped',problem:'切断'};
         const targets = [t], selected = '', title = '監視', lastMessageAt = 1;
@@ -312,8 +312,7 @@ public class AppScriptTests
   [Fact]
   public void 通知の滞留と処理失敗の警告を区別し復旧後も累計は残す()
   {
-    var engine = Load("STATES", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention",
-        "notificationStats", "targetNote", "problemText", "formatSpan");
+    var engine = LoadWarnings("notificationStats", "formatSpan");
     engine.Execute("""
         let time = 10999;
         const now = () => new Date(time), formatSince = d => '10:30';
@@ -339,7 +338,7 @@ public class AppScriptTests
   [Fact]
   public void 結果処理の遅延は未接続と区別し処理完了後は警告を解除する()
   {
-    var engine = Load("STATES", "POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention", "targetNote", "problemText", "formatSpan");
+    var engine = LoadWarnings("POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "formatSpan");
     engine.Execute("""
         let time = 10999;
         const now = () => new Date(time);
@@ -721,6 +720,9 @@ public class AppScriptTests
   }
 
   /// <summary>指定した最上位の宣言だけを取り出して実行する。</summary>
+  private static Engine LoadWarnings(params string[] names)
+      => Load(["STATES", "targetNote", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention", "problemText", .. names]);
+
   private static Engine Load(params string[] names)
   {
     var engine = new Engine();

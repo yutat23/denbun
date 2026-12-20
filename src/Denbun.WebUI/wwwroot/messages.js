@@ -103,7 +103,7 @@ const messages = {
   notificationDelayed: { ja: '通知処理遅延', en: 'Notification handler delayed' },
   notificationFailed: { ja: '通知処理失敗', en: 'Notification handler failed' },
   notificationDelayNotice: { ja: '通知処理が長引いています。処理待ち {0} 件。', en: 'The notification handler is taking longer than expected. Queued: {0}.' },
-  notificationFailureNotice: { ja: '通知処理が {0} 件連続で失敗しました。アプリのログを確認してください。', en: 'The notification handler failed {0} time(s) in a row. Check the application log.' },
+  notificationFailureNotice: { ja: '通知処理の連続失敗は {0} 件です。アプリのログを確認してください。', en: 'Consecutive notification failures: {0}. Check the application log.' },
   notificationQueue: { ja: '通知の処理待ち', en: 'Notifications queued' },
   notificationStart: { ja: '通知処理開始', en: 'Notification handler started' },
   notificationSuccess: { ja: '通知処理の成功', en: 'Notifications processed' },
