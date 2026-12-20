@@ -108,9 +108,16 @@ public class ServerLimitTests
       o.ReceiveIdleTimeout = TimeSpan.FromMilliseconds(500);
       o.Classify = classify ? _ => FrameKind.Request : null;
     });
+    var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.Handle(async (_, _, token) =>
+    {
+      started.TrySetResult(token);
+      await Task.Delay(Timeout.Infinite, token);
+      return Reply.None;
+    });
     server.Traced += (_, e) =>
     {
-      if (e.Kind == TraceKind.Received)
+      if (e.Kind == TraceKind.Received && e.Frame?.Text == "Q")
       {
         recording.TrySetResult();
         release.Wait(Wait.Limit);
@@ -120,10 +127,13 @@ public class ServerLimitTests
     using var link = await ConnectAsync(server);
     try
     {
+      await link.WriteAsync("A\r");
+      var token = await started.Task.WaitAsync(Wait.Limit);
       await link.WriteAsync("Q\r");
       await recording.Task.WaitAsync(Wait.Limit);
       Assert.Empty(await link.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(5)));
       Assert.Empty(server.Sessions);
+      await Wait.UntilAsync(() => token.IsCancellationRequested, "受信記録中の要求のキャンセル");
     }
     finally
     {

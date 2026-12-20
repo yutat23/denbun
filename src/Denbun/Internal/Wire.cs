@@ -37,7 +37,7 @@ internal sealed class Wire : IDisposable
   {
     if (count > 0)
     {
-      Idle?.Received();
+      Idle?.Received(count);
     }
 
     return count;

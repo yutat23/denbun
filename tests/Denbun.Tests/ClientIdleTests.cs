@@ -57,6 +57,43 @@ public class ClientIdleTests
   }
 
   [Fact]
+  public async Task 記録中に到着を確認したデータで読み取り時に再度期限を延ばさない()
+  {
+    using var device = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var recording = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+    {
+      o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1);
+      o.AutoReconnect = false;
+    }));
+    client.Traced += (_, e) =>
+    {
+      if (e.Frame?.Text == "A")
+      {
+        recording.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    client.Start();
+    using var peer = await device.AcceptAsync();
+    try
+    {
+      await peer.WriteAsync("A\r");
+      await recording.Task.WaitAsync(Wait.Limit);
+      await peer.WriteAsync("B\r");
+      await Task.Delay(1550);
+      Assert.True(client.IsConnected);
+      release.Set();
+      await peer.WaitForCloseAsync().WaitAsync(TimeSpan.FromMilliseconds(800));
+    }
+    finally
+    {
+      release.Set();
+    }
+  }
+
+  [Fact]
   public async Task 何も受信しなければ切断して理由を残し_つなぎ直す()
   {
     using var device = new FakeDevice();

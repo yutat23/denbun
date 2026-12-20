@@ -25,12 +25,17 @@ internal sealed class ReceiveIdleMonitor : IDisposable
     _timer.Change(timeout, Timeout.InfiniteTimeSpan);
   }
 
-  public void Received()
+  public void Received(int count)
   {
     lock (_gate)
     {
-      _observed = 0;
-      _elapsed.Restart();
+      // 期限の確認時に到着を確認した分は、後から読み取っても二重に数えない。
+      if (count > _observed)
+      {
+        _elapsed.Restart();
+      }
+
+      _observed = Math.Max(0, _observed - count);
     }
   }
 
