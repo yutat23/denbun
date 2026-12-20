@@ -80,7 +80,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `Host` | `""` | Required hostname or IP address. |
 | `Port` | `0` | Required destination port, 1 to 65535. |
 | `Framing` | `null` | Required at construction. See framing below. |
-| `ConnectTimeout` | `00:00:05` | Deadline per connection attempt, including DNS. |
+| `ConnectTimeout` | `00:00:05` | Deadline per connection attempt, including DNS. Addresses are tried in resolver order. Each gets the remaining time divided by the number of untried addresses. |
 | `InitializeAsync` | `null` | Code only. Log in or initialize each connection before regular requests and polls. |
 | `InitializationTimeout` | `00:00:10` | Deadline for the entire initialization. If completion is not observed before the deadline, the connection closes without sending normal requests. A rejection observed at or after the deadline also counts as a timeout. |
 | `AutoReconnect` | `true` | Retry after a connection or initialization failure or a disconnect. |

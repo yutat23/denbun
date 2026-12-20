@@ -31,6 +31,7 @@ public sealed class ClientOptions
 
   /// <summary>
   /// 接続 1 回あたりの期限。名前解決も含む。
+  /// 複数の候補があれば、残り時間を未試行の候補数で割り、順番に試す。
   /// OS の名前解決は途中でやめられないため、期限を過ぎた名前解決は、次の接続を試みる間も裏で続くことがある。
   /// </summary>
   public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);

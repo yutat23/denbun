@@ -96,44 +96,65 @@ internal sealed class Wire : IDisposable
         ? [address]
         : await ResolveAsync(host, timeout, cancellationToken).ConfigureAwait(false);
 
+    return await ConnectAddressesAsync(addresses, port, timeout, watch, keepAlive, logger, cancellationToken,
+        static (socket, endpoint) => socket.ConnectAsync(endpoint)).ConfigureAwait(false);
+  }
+
+  internal static async Task<Wire> ConnectAddressesAsync(
+      IPAddress[] addresses, int port, TimeSpan timeout, Stopwatch watch, TcpKeepAliveOptions? keepAlive,
+      ILogger logger, CancellationToken cancellationToken, Func<Socket, IPEndPoint, Task> connectAsync)
+  {
     Exception? last = null;
-    foreach (var candidate in addresses)
+    for (var i = 0; i < addresses.Length; i++)
     {
-      var remaining = timeout - watch.Elapsed;
-      if (remaining <= TimeSpan.Zero)
+      cancellationToken.ThrowIfCancellationRequested();
+      var start = watch.Elapsed;
+      if (start >= timeout)
       {
-        break;
+        throw Expired();
       }
 
-      var socket = new Socket(candidate.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+      // 即時に失敗した候補の余り時間も、残りの候補に配分し直す。
+      var deadline = start + TimeSpan.FromTicks((timeout - start).Ticks / (addresses.Length - i));
+      Socket? socket = null;
       try
       {
-        var connect = socket.ConnectAsync(new IPEndPoint(candidate, port));
-        if (await connect.CompletesWithinAsync(remaining, cancellationToken).ConfigureAwait(false))
+        socket = new Socket(addresses[i].AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        var connect = connectAsync(socket, new IPEndPoint(addresses[i], port));
+        var remaining = deadline - watch.Elapsed;
+        if (remaining > TimeSpan.Zero && await connect.CompletesWithinAsync(remaining, cancellationToken).ConfigureAwait(false))
         {
           await connect.ConfigureAwait(false);
           cancellationToken.ThrowIfCancellationRequested();
-          return new Wire(socket, keepAlive, logger);
+          if (watch.Elapsed < deadline)
+          {
+            var wire = new Wire(socket, keepAlive, logger);
+            socket = null; // 以後は Wire が閉じる
+            return wire;
+          }
+        }
+        else
+        {
+          connect.Forget();
         }
 
-        connect.Forget();
-        socket.Dispose();
         cancellationToken.ThrowIfCancellationRequested();
-        break;
+        last = Expired();
       }
       catch (SocketException ex)
       {
-        socket.Dispose();
+        cancellationToken.ThrowIfCancellationRequested();
         last = ex;
       }
-      catch
+      finally
       {
-        socket.Dispose();
-        throw;
+        socket?.Dispose();
       }
     }
 
-    throw last ?? new TimeoutException($"Could not connect within {Timeouts.Format(timeout)}.");
+    throw last ?? Expired();
+
+    TimeoutException Expired() => new($"Could not connect within {Timeouts.Format(timeout)}.");
   }
 
   private static async Task<IPAddress[]> ResolveAsync(string host, TimeSpan timeout, CancellationToken cancellationToken)
