@@ -20,5 +20,9 @@ internal sealed class DenbunHostedService(IDenbunClientRegistry registry, Denbun
   }
 
   public Task StopAsync(CancellationToken cancellationToken)
-      => Task.WhenAll(registry.Clients.Select(static client => client.StopAsync())).WaitForStopAsync(cancellationToken);
+  {
+    // 停止時のトレースは同期的に呼ばれる。一台の処理が遅れても、他の停止と待ち時間の監視を始める。
+    var stops = registry.Clients.Select(static client => Task.Run(client.StopAsync, CancellationToken.None));
+    return Task.WhenAll(stops).WaitForStopAsync(cancellationToken);
+  }
 }

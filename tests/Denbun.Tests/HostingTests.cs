@@ -42,6 +42,53 @@ public class HostingTests
     }
   }
 
+  [Fact]
+  public async Task 停止中のトレースが戻らなくても他の機器を停止しホストの終了待ちを解除する()
+  {
+    using var device = new FakeDevice();
+    using var second = new FakeDevice();
+    using var release = new ManualResetEventSlim();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+    builder.Services.AddDenbun(d =>
+    {
+      d.AddClient("device", Create.Options(device.Port, o => o.ResponseTimeout = o.QueueTimeout = TimeSpan.FromMinutes(1)));
+      d.AddClient("second", Create.Options(second.Port));
+    });
+    using var host = builder.Build();
+    var client = host.Services.GetRequiredService<IDenbunClientRegistry>().GetRequired("device");
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Failed && e.Reason == DenbunFailure.Stopped && e.Delivery == DeliveryState.NotSent)
+      {
+        entered.TrySetResult();
+        release.Wait(Wait.Limit);
+      }
+    };
+    await host.StartAsync();
+    using var link = await device.AcceptAsync();
+    using var other = await second.AcceptAsync();
+    var active = client.RequestAsync("ACTIVE");
+    Assert.Equal("ACTIVE", await link.ReadAsync());
+    var queued = client.SendAsync("QUEUED");
+    using var cancellation = new CancellationTokenSource();
+    var stopped = Task.Run(() => host.StopAsync(cancellation.Token));
+    try
+    {
+      await entered.Task.WaitAsync(Wait.Limit);
+      await other.WaitForCloseAsync();
+      cancellation.Cancel();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped.WaitAsync(Wait.Limit));
+    }
+    finally
+    {
+      release.Set();
+      await client.StopAsync().WaitAsync(Wait.Limit);
+      await Record.ExceptionAsync(() => active);
+      await Record.ExceptionAsync(() => queued);
+    }
+  }
+
   private static IConfigurationSection Section(string json)
       => new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build().GetSection("Denbun");
 
