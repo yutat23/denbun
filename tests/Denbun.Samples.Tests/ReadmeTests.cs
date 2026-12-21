@@ -17,7 +17,7 @@ namespace Denbun.Samples.Tests;
 public sealed class ReadmeCollection;
 
 /// <summary>
-/// README の C# の例を、読者が置くファイルの単位でそのままコンパイルし、架空の切替器のスタブを相手に動かす。
+/// README とガイドの C# の例を、読者が置くファイルの単位でそのままコンパイルし、架空の切替器のスタブを相手に動かす。
 /// 書き換えるのは、例の接続先(192.0.2.10:5000)をスタブの接続先にすることだけ。
 /// </summary>
 [Collection(nameof(ReadmeTests))]
@@ -52,6 +52,12 @@ public sealed class ReadmeTests
 
   [Theory]
   [InlineData("README.ja.md", "README.md")]
+  [InlineData("docs/client.ja.md", "docs/client.md")]
+  [InlineData("docs/recovery.ja.md", "docs/recovery.md")]
+  [InlineData("docs/server.ja.md", "docs/server.md")]
+  [InlineData("docs/configuration.ja.md", "docs/configuration.md")]
+  [InlineData("docs/diagnostics.ja.md", "docs/diagnostics.md")]
+  [InlineData("docs/samples.ja.md", "docs/samples.md")]
   [InlineData("docs/settings.ja.md", "docs/settings.md")]
   [InlineData("samples/Denbun.Sample.Emulator/README.md", "samples/Denbun.Sample.Emulator/README.en.md")]
   public void 日英のコマンドと設定例とCSharpの処理が一致する(string japanese, string english)
@@ -105,6 +111,7 @@ public sealed class ReadmeTests
     var guide = File.ReadAllText(Path.Combine(Root, readme));
     var install = Find(readme, "bash", c => c.Contains("dotnet add package Denbun "));
     Assert.StartsWith("dotnet new console -f net10.0 -o FirstDevice\ncd FirstDevice\n", install, StringComparison.Ordinal);
+    Assert.Contains($"`dotnet add package Denbun --version {version}`", guide);
     var quickStart = Find(readme, "bash", c => c.Contains("DenbunQuickStart"));
     Assert.Equal("dotnet new console -f net10.0 -o DenbunQuickStart\ncd DenbunQuickStart\n"
         + $"dotnet add package Denbun.WebUI --version {version}", quickStart);
@@ -113,7 +120,8 @@ public sealed class ReadmeTests
       var link = $"(https://www.nuget.org/packages/{name}/{version})";
       Assert.Contains(link, guide);
       Assert.Contains(link, history);
-      var add = Find(readme, "bash", c => c != quickStart && c.Contains($"dotnet add package {name} "));
+      var source = name == "Denbun" ? readme : Guide(readme, "samples");
+      var add = Find(source, "bash", c => c.Contains($"dotnet add package {name} "));
       Assert.Contains($"dotnet add package {name} --version {version}", add.Split('\n'));
     }
   }
@@ -121,12 +129,12 @@ public sealed class ReadmeTests
   [Fact]
   public void ローカルで作成したパッケージの出力先が導入例の取得元と一致する()
   {
-    var config = XDocument.Parse(Find("README.md", "xml", c => c.Contains("packageSources")));
+    var config = XDocument.Parse(Find("docs/samples.md", "xml", c => c.Contains("packageSources")));
     var source = config.Descendants("add").Single(e => (string?)e.Attribute("key") == "denbun-local");
-    var pack = Find("README.md", "bash", c => c.StartsWith("dotnet pack ", StringComparison.Ordinal));
+    var pack = Find("docs/samples.md", "bash", c => c.StartsWith("dotnet pack ", StringComparison.Ordinal));
     var create = pack.Split('\n').Single(line => line.StartsWith("dotnet new console ", StringComparison.Ordinal));
     var project = create.Split(" -o ").Last().Split(' ')[0];
-    Assert.Contains($"`cd {project}`", File.ReadAllText(Path.Combine(Root, "README.md")));
+    Assert.Contains($"`cd {project}`", File.ReadAllText(Path.Combine(Root, "docs/samples.md")));
     var packageFolder = Path.GetFullPath(source.Attribute("value")!.Value, Path.GetFullPath(project, Root));
     foreach (var name in new[] { "Denbun", "Denbun.Emulator", "Denbun.WebUI" })
     {
@@ -296,7 +304,7 @@ public sealed class ReadmeTests
   public async Task 通知例は応答待ちでないときも警報だけを記録する(string readme)
   {
     using var device = new FakeDevice();
-    var snippet = Find(readme, "csharp", c => c.Contains("RecordAlarmAsync(frame.Text"));
+    var snippet = Find(Guide(readme, "client"), "csharp", c => c.Contains("RecordAlarmAsync(frame.Text"));
     var program = $$"""
         using Denbun;
         using System.Text;
@@ -320,8 +328,8 @@ public sealed class ReadmeTests
   [MemberData(nameof(Readmes))]
   public async Task スタブのハンドラーを置き換えるとLISTの応答を最後まで受信できる(string readme)
   {
-    var handler = Find(readme, "csharp", c => c.Contains("foreach (var line in lines)"));
-    var stub = Find(readme, "csharp", c => c.Contains("\"SLEEP\"") && c.Contains("Reply.None"));
+    var handler = Find(Guide(readme, "server"), "csharp", c => c.Contains("foreach (var line in lines)"));
+    var stub = Find(Guide(readme, "server"), "csharp", c => c.Contains("\"SLEEP\"") && c.Contains("Reply.None"));
     var setup = stub[..stub.IndexOf("server.Handle(", StringComparison.Ordinal)].Replace("Port = 5000,", "Port = 0,");
     var program = $$"""
         {{setup}}
@@ -346,15 +354,15 @@ public sealed class ReadmeTests
     using var device = new FakeDevice();
     var program = $$"""
         using Denbun;
-        {{Find(readme, "csharp", c => c.Contains("data[3] + 5"))}}
+        {{Find(Guide(readme, "client"), "csharp", c => c.Contains("data[3] + 5"))}}
         await using var client = new DenbunClient(new ClientOptions
         {
             Host = "127.0.0.1", Port = {{device.Port}}, Framing = framing,
         });
         client.Start();
-        {{Find(readme, "csharp", c => c.Contains("var getPower = Request.Raw"))}}
+        {{Find(Guide(readme, "client"), "csharp", c => c.Contains("var getPower = Request.Raw"))}}
         Console.WriteLine(power);
-        {{Find(readme, "csharp", c => c.Contains("await client.SendRawAsync(data);"))}}
+        {{Find(Guide(readme, "client"), "csharp", c => c.Contains("await client.SendRawAsync(data);"))}}
         """;
     var run = RunAsync(Compile(("Program.cs", program)));
     using var link = await device.AcceptAsync();
@@ -379,7 +387,7 @@ public sealed class ReadmeTests
     server.Handle((_, _, _) => Task.FromResult(Reply.Text(pending.TryDequeue(out var body) ? body : "1,2,3,4")));
     await server.StartAsync();
 
-    var multi = Find(readme, "csharp", c => c.Contains(".Until(frame => frame.Terminator == \":OK\\n\""));
+    var multi = Find(Guide(readme, "client"), "csharp", c => c.Contains(".Until(frame => frame.Terminator == \":OK\\n\""));
     var program = $$"""
         using Denbun;
         using System.Text;
@@ -415,7 +423,7 @@ public sealed class ReadmeTests
   public async Task 照会と同じ接続でだけ切り替える例は_再接続後に古い指示を送らない(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    var change = Find(readme, "csharp", c => c.Contains("ConnectionPolicy.ForConnection(frame.ConnectionNumber)"));
+    var change = Find(Guide(readme, "recovery"), "csharp", c => c.Contains("ConnectionPolicy.ForConnection(frame.ConnectionNumber)"));
     var program = Connect(DeviceQuery(readme), stub) + "\n" + $$"""
         async Task ChangeAsync()
         {
@@ -441,7 +449,7 @@ public sealed class ReadmeTests
     Assert.Equal(["1,2,3,4", @":OK\n", "NotConnected / NotSent"], Lines(output));
     Assert.Equal(["ROUTES", "PATCH 3 TO 1"], stub.Received);
 
-    // README と付属サンプルのどちらの Switcher にも、この接続条件の例を適用できる。
+    // ガイドと付属サンプルのどちらの Switcher にも、この接続条件の例を適用できる。
     var sample = File.ReadAllText(Path.Combine(Root, "samples", "Denbun.Sample", "Switcher.cs"));
     Compile(("Program.cs", "using Sample;\n" + program), ("Switcher.cs", sample));
   }
@@ -460,7 +468,7 @@ public sealed class ReadmeTests
   public async Task 失敗の例は_拒否と_送れなかったことと_結果が分からないことを分ける(string readme, Mode mode, string expected)
   {
     await using var stub = await Stub.StartAsync(mode);
-    // README では、client と switcher は前の例で作ったもの。ここでは期限だけを短くして作る
+    // ガイドでは、client と switcher は前の例で作ったもの。ここでは期限だけを短くして作る
     var prefix = $$"""
         using System.Text;
         using Denbun;
@@ -477,7 +485,7 @@ public sealed class ReadmeTests
         var switcher = new Switcher(client);
 
         """;
-    var program = prefix + Find(readme, "csharp", c => c.StartsWith("try\n{\n    await switcher.SwitchAsync", StringComparison.Ordinal));
+    var program = prefix + Find(Guide(readme, "recovery"), "csharp", c => c.StartsWith("try\n{\n    await switcher.SwitchAsync", StringComparison.Ordinal));
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))));
 
@@ -500,7 +508,7 @@ public sealed class ReadmeTests
   {
     await using var stub = await Stub.StartAsync();
     var program = Connect(DeviceQuery(readme), stub) + "\n"
-        + Find(readme, "csharp", c => c.StartsWith("client.Poll(Switcher.Routing, every:", StringComparison.Ordinal))
+        + Find(Guide(readme, "client"), "csharp", c => c.StartsWith("client.Poll(Switcher.Routing, every:", StringComparison.Ordinal))
         + WaitForPoll;
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
@@ -514,7 +522,7 @@ public sealed class ReadmeTests
   {
     await using var stub = await Stub.StartAsync(Mode.Reject);
     var program = Connect(DeviceQuery(readme), stub) + "\n"
-        + Find(readme, "csharp", c => c.Contains("onError: (exception, token) => ReportPollErrorAsync(exception, token)"))
+        + Find(Guide(readme, "client"), "csharp", c => c.Contains("onError: (exception, token) => ReportPollErrorAsync(exception, token)"))
         + WaitForPoll;
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
@@ -528,7 +536,7 @@ public sealed class ReadmeTests
   {
     await using var stub = await Stub.StartAsync();
     var program = Connect(DeviceQuery(readme), stub) + "\n"
-        + Find(readme, "csharp", c => c.StartsWith("using var registration = client.Poll(", StringComparison.Ordinal))
+        + Find(Guide(readme, "client"), "csharp", c => c.StartsWith("using var registration = client.Poll(", StringComparison.Ordinal))
         + "\nConsole.WriteLine(client.GetPolls().Single().Interval.TotalSeconds);" + WaitForPoll;
 
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
@@ -541,8 +549,8 @@ public sealed class ReadmeTests
   public async Task DIを使わない設定ファイルの例は_設定ファイルの接続先に照会する(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    // README の取り出しに失敗したときに空のファイルを残さないよう、内容を先に作る
-    var json = Connect(Find(readme, "json", c => c.Contains("\"Switcher\": {")), stub);
+    // ガイドからの取り出しに失敗したときに空のファイルを残さないよう、内容を先に作る
+    var json = Connect(Find(Guide(readme, "configuration"), "json", c => c.Contains("\"Switcher\": {")), stub);
     var settings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
     // すでにあれば失敗する。自分で作ったものだけを消す
     using (var file = new StreamWriter(new FileStream(settings, FileMode.CreateNew)))
@@ -552,7 +560,7 @@ public sealed class ReadmeTests
 
     try
     {
-      var program = Find(readme, "csharp", c => c.Contains(".AddJsonFile(\"appsettings.json\")"));
+      var program = Find(Guide(readme, "configuration"), "csharp", c => c.Contains(".AddJsonFile(\"appsettings.json\")"));
 
       var output = await RunAsync(Compile(("Program.cs", program)));
 
@@ -573,11 +581,11 @@ public sealed class ReadmeTests
     var folder = Directory.CreateTempSubdirectory("denbun-readme-");
     try
     {
-      // README では作業フォルダから読む。ここでは --contentRoot で同じ場所を指す
+      // ガイドでは作業フォルダから読む。ここでは --contentRoot で同じ場所を指す
       File.WriteAllText(
           Path.Combine(folder.FullName, "appsettings.json"),
-          Connect(Find(readme, "json", c => c.Contains("\"Clients\": {")), stub));
-      var program = Find(readme, "csharp", c => c.Contains("await host.StartAsync();"));
+          Connect(Find(Guide(readme, "configuration"), "json", c => c.Contains("\"Clients\": {")), stub));
+      var program = Find(Guide(readme, "configuration"), "csharp", c => c.Contains("await host.StartAsync();"));
       // テストが足す確認。環境変数などで、スタブ以外の接続先が加わっていたら、開始する前に止める
       const string build = "using var host = builder.Build();\n";
       Assert.Single(Regex.Matches(program, Regex.Escape(build)));
@@ -603,7 +611,7 @@ public sealed class ReadmeTests
   [MemberData(nameof(Readmes))]
   public void DIの登録の例は_コンパイルできる(string readme)
   {
-    // builder、AlarmLog、ScreenState は、README では例の外にあるもの
+    // builder、AlarmLog、ScreenState は、ガイドでは例の外にあるもの
     var harness = Harness(readme) + """
 
         partial class Program
@@ -622,7 +630,7 @@ public sealed class ReadmeTests
             public Task UpdateAsync(int[] routing, CancellationToken token) => Task.CompletedTask;
         }
         """;
-    var program = Find(readme, "csharp", c => c.Contains("denbun.Client(\"switcher\")"));
+    var program = Find(Guide(readme, "configuration"), "csharp", c => c.Contains("denbun.Client(\"switcher\")"));
 
     Compile(("Program.cs", program), ("Harness.cs", harness), ("Switcher.cs", Switcher(readme)));
   }
@@ -640,6 +648,14 @@ public sealed class ReadmeTests
     Stopped,
   }
 
+  private static string Guide(string readme, string topic)
+    => readme switch
+    {
+      "README.ja.md" => $"docs/{topic}.ja.md",
+      "README.md" => $"docs/{topic}.md",
+      _ => throw new ArgumentException(readme, nameof(readme)),
+    };
+
   private static string QuickStart(string readme)
     => Find(readme, "csharp", c => c.Contains("Port = server.Port,"));
 
@@ -647,10 +663,10 @@ public sealed class ReadmeTests
     => Find(readme, "csharp", c => c.Contains("Frame frame = await client.RequestAsync(\"ROUTES\");"));
 
   private static string Switcher(string readme)
-    => Find(readme, "csharp", c => c.StartsWith("// Switcher.cs\n", StringComparison.Ordinal));
+    => Find(Guide(readme, "client"), "csharp", c => c.StartsWith("// Switcher.cs\n", StringComparison.Ordinal));
 
   /// <summary>
-  /// README で例の外にある GetRouting と、定期照会の結果を受け取る処理。
+  /// ガイドで例の外にある GetRouting と、定期照会の結果を受け取る処理。
   /// 最上位の文から private のメンバーを参照できるよう、最上位の文が入る Program クラスに置く。
   /// </summary>
   private static string Harness(string readme) => $$"""
@@ -658,7 +674,7 @@ public sealed class ReadmeTests
 
       partial class Program
       {
-          {{Find(readme, "csharp", c => c.StartsWith("static readonly Request<int[]> GetRouting", StringComparison.Ordinal)).Replace("\n", "\n    ")}}
+          {{Find(Guide(readme, "client"), "csharp", c => c.StartsWith("static readonly Request<int[]> GetRouting", StringComparison.Ordinal)).Replace("\n", "\n    ")}}
 
           // 定期照会の処理はクライアントの破棄を待たずに動くので、表示はプログラムの最後で行う
           static readonly TaskCompletionSource<string> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -692,7 +708,7 @@ public sealed class ReadmeTests
   }
 
   private static string SwitchProgram(string readme, int port)
-      => Connect(DeviceQuery(readme), port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
+      => Connect(DeviceQuery(readme), port) + "\n" + Find(Guide(readme, "client"), "csharp", c => c.Contains("var switcher = new Switcher(client);"))
           + "\n";
 
   private static string Connect(string code, Stub stub) => Connect(code, stub.Port);

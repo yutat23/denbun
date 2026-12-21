@@ -151,14 +151,14 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 
 いずれも送信前の失敗は `NotSent` です。端末 ID の確認などを挟む場合は、その前に同じクライアントの `GetSnapshot()` で接続中であることを確認し、`ConnectionCount` を記録します。受信電文を基に操作する場合は、その `Frame.ConnectionNumber` を使えます。`CurrentOnly` では、確認中に再接続しても新しい接続で受け付けます。
 
-- 正常時・異常時ともに機器が応答を返さない電文には `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` または `SendRawAsync(data, policy, token)` を使います。正常終了は書き込みの完了を示します。機器での受信や実行は保証されません。[応答の有無に応じた送信方法](../README.ja.md#応答の有無に応じた送信方法)も参照してください。
+- 正常時・異常時ともに機器が応答を返さない電文には `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` または `SendRawAsync(data, policy, token)` を使います。正常終了は書き込みの完了を示します。機器での受信や実行は保証されません。[応答の有無に応じた送信方法](client.ja.md#応答の有無に応じた送信方法)も参照してください。
 - 監視画面は送信開始時の接続番号を `ForConnection(number)` で全行に指定し、接続が変わると残りの行の送信を中止します。どの接続条件でも、送信を開始した操作は自動再送しません。定期照会とサーバーからの要求は、次の接続に引き継ぎません。
 
 #### 定期照会（Poll）
 
 - 定期照会には要求、間隔、結果を受け取る処理を指定します。表示名と失敗時の処理は省略できます。複数登録でき、初回の動作は接続先単位の `PollOnConnect` で選びます。以後は前回の処理完了から各間隔を数えます。切断中は実行しません。通常の操作が優先されます。
 - 切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
-- Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。一時停止時に送信準備中、順番待ち、実行中の照会は続行します。接続中に再開すると、実行中の照会と結果処理が完了次第、間隔を待たずに次の照会を開始します。登録の戻り値を `Dispose` すると解除します。[コード例](../README.ja.md#定期照会の一覧と個別操作)
+- Poll の送信待ち期限は、要求ごとの上書きがなければ照会間隔です。応答期限は通常の要求と同じです。`GetPolls()` で一覧を取得し、`PausePoll`、`ResumePoll`、`ChangePollInterval` で実行中に変更できます。一時停止時に送信準備中、順番待ち、実行中の照会は続行します。接続中に再開すると、実行中の照会と結果処理が完了次第、間隔を待たずに次の照会を開始します。登録の戻り値を `Dispose` すると解除します。[コード例](client.ja.md#定期照会の一覧と個別操作)
 
 ## ServerOptions
 
@@ -168,7 +168,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `Address` | `0.0.0.0` | 待ち受け IP アドレス。既定では全 IPv4 インターフェイス。 |
 | `Port` | `0` | 0 で空きポートを選ぶ。開始後に `server.Port` で確認。 |
 | `Framing` | `null` | 電文の形式。作成時に必須。 |
-| `Classify` | `null` | コードのみ。指定すると `Session.RequestAsync` が使える。対応する要求のない応答は原則切断。省略時は全電文が `Handle` に届く。[分類時の扱い](../README.ja.md#操作端末と制御サーバー) |
+| `Classify` | `null` | コードのみ。指定すると `Session.RequestAsync` が使える。対応する要求のない応答は原則切断。省略時は全電文が `Handle` に届く。[分類時の扱い](server.ja.md#操作端末と制御サーバー) |
 | `RegisterAsync` | `null` | コードのみ。最初の電文で端末を登録する。拒否・同一 ID の重複は新しい接続を閉じる。 |
 | `RegistrationTimeout` | `00:00:10` | 最初の電文待ち、登録処理、返信を含む期限。 |
 | `MaxConnections` | `null` | 同時接続数。省略で無制限。1 以上を指定。登録中も数え、超えた新規接続を閉じる。 |

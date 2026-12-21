@@ -6,7 +6,7 @@
 
 denbun 専用の基底クラスを継承したり、denbun に登録したりする必要はありません。アプリで依存性注入（DI）を使う場合の登録方法は第 7 章で説明します。[クライアントで直接照会する](../README.ja.md#接続電文送受信)こともできます。
 
-架空の映像切替器、モニター、音響ミキサーを例に、機器クラスの実装方法を説明します。接続や要求の基本は [README の「使い方」](../README.ja.md#使い方)で、各用語の意味は[用語集](glossary.ja.md)で確認できます。
+架空の映像切替器、モニター、音響ミキサーを例に、機器クラスの実装方法を説明します。接続や要求の基本は [クライアントガイド](client.ja.md)で、各用語の意味は[用語集](glossary.ja.md)で確認できます。
 
 | 機器 | 電文 | 主に扱うこと | ソース |
 |---|---|---|---|
@@ -185,12 +185,12 @@ internal sealed class Switcher(DenbunClient client)
       .Parse(response => response.Frames.Select(frame => frame.Text).ToArray());
 
   // 切替要求に応答しない機種では、切替電文の送信後に状態を照会して切替結果を確認する。
-  // 異常時だけ応答する機種では、Until で照会応答まで受信し、Parse で先行する異常応答も検証する（README の「応答の有無に応じた送信方法」）。
+  // 異常時だけ応答する機種では、Until で照会応答まで受信し、Parse で先行する異常応答も検証する（クライアントガイドの「応答の有無に応じた送信方法」）。
   internal static Request<int[]> SwitchThenQuery(int output, int input)
       => Switcher.Routing.PrecededBy($"PATCH {input} TO {output}");
 ```
 
-2 つ目の `SwitchThenQuery` は、切替要求に応答しない機種向けです。異常時だけ応答する機種では、`Until` で照会の応答まで受信し、`Parse` で `response.Frames` に先行する異常応答が含まれていないか検証してください。掲載例の `Switcher.Routing` は `response.Last` だけを判定するため、`Until` を追加しただけでは切替の拒否を見落とします。実装例は README の[応答の有無に応じた送信方法](../README.ja.md#応答の有無に応じた送信方法)を参照してください。
+2 つ目の `SwitchThenQuery` は、切替要求に応答しない機種向けです。異常時だけ応答する機種では、`Until` で照会の応答まで受信し、`Parse` で `response.Frames` に先行する異常応答が含まれていないか検証してください。掲載例の `Switcher.Routing` は `response.Last` だけを判定するため、`Until` を追加しただけでは切替の拒否を見落とします。実装例は クライアントガイドの[応答の有無に応じた送信方法](client.ja.md#応答の有無に応じた送信方法)を参照してください。
 
 ## 3. バイト列を扱う
 
@@ -1253,11 +1253,11 @@ public static class MixerRegistration
 
 ### データベースなどから登録する
 
-台数や接続先が設定ファイルにない場合も、同じように `AddClient`(またはそれを呼ぶ拡張メソッド)を台数分呼びます。共通の設定を設定ファイルに置いている場合は、`ClientOptions.FromConfiguration` で読んでから、接続先だけを書き換えます。README の「DI と設定ファイル」を見てください。
+台数や接続先が設定ファイルにない場合も、同じように `AddClient`(またはそれを呼ぶ拡張メソッド)を台数分呼びます。共通の設定を設定ファイルに置いている場合は、`ClientOptions.FromConfiguration` で読んでから、接続先だけを書き換えます。[DI と設定ファイル](configuration.ja.md#di-と設定ファイル)を見てください。
 
 ## 8. 通信エラーからの復旧
 
-通常の操作で `DenbunException` が発生したら、`Reason` で失敗の理由を、`Delivery` で要求が機器に届いた可能性を確認します。再送の判断には `Delivery` を使います。失敗後の接続の扱いは [README の「通信エラーと再送の判断」](../README.ja.md#通信エラーと再送の判断)で説明しています。接続直後の処理で例外が発生した場合は、その接続が失敗します（第 4 章）。
+通常の操作で `DenbunException` が発生したら、`Reason` で失敗の理由を、`Delivery` で要求が機器に届いた可能性を確認します。再送の判断には `Delivery` を使います。失敗後の接続の扱いは [通信エラーと再送の判断](recovery.ja.md#通信エラーと再送の判断)で説明しています。接続直後の処理で例外が発生した場合は、その接続が失敗します（第 4 章）。
 
 | 発生する例外 | 電文の送信状況 | 次にすること |
 |---|---|---|
@@ -1592,6 +1592,6 @@ A～K は、この表で電文仕様の例を区別するための記号です�
 | J 会議端末 | 制御用の 3 バイトと行単位の電文が混ざる。応答は複数行。接続直後にログインする | `Framing.Custom`、`Classify`、`OnRequest`、`InitializeAsync` / `OnInitialize` | 3、4、6 |
 | K 切替器 | 接続時の準備完了と切替成功の応答が同じ `OK` | `InitializeAsync`、`ReceiveAsync`、`CompleteHandshake` | [4](#接続時の電文と操作の応答が同じ場合) |
 
-型 D と I の切り出し方は、README の[長さで区切る電文とバイナリの電文](../README.ja.md#長さで区切る電文とバイナリの電文)に例があります。
+型 D と I の切り出し方は、クライアントガイドの[長さで区切る電文とバイナリの電文](client.ja.md#長さで区切る電文とバイナリの電文)に例があります。
 
 型 J は、長さフィールドがない電文にも `Framing.Custom` を使う例です。先頭が 0xFF なら 3 バイトの制御データ、`*` なら `**end` に続く空行まで、それ以外は CRLF までを 1 電文として切り出します。制御データは先頭の 1 バイトで全長が分かるので、すぐに 3 を返します。それ以外は、終端がまだ見つからなければ `null` を返します。操作の途中にも制御データや案内の行が届く場合は、`Classify` で制御データを `FrameKind.Request`、案内の行を `FrameKind.Ignore` に振り分け、制御データには `OnRequest` で返信します。切り出しとログインの例は、テストのコード(`tests/Denbun.Tests/InitializationTests.cs`)にある `MeetingLength` と `MeetingLoginAsync` です。

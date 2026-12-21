@@ -4,7 +4,7 @@ English | [日本語](README.md)
 
 Monitor TCP connections and traffic in a browser. You can inspect requests, replies, elapsed times and failures together, switch between text and hex, and save a text report. The page uses only local assets. It requires .NET 10 and the ASP.NET Core runtime.
 
-[Install `Denbun.WebUI` from NuGet.org](../../README.md#monitoring-page-web-ui). NuGet installs `Denbun` and `Denbun.Emulator` as dependencies. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI -- --en` from the repository root and visit http://localhost:8080/.
+[Install `Denbun.WebUI` from NuGet.org](../../docs/samples.md#monitoring-page-web-ui). NuGet installs `Denbun` and `Denbun.Emulator` as dependencies. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI -- --en` from the repository root and visit http://localhost:8080/.
 
 ![A request times out and the client reconnects](../../docs/images/webui-en.png)
 
@@ -148,7 +148,7 @@ Counts cover sends started and messages received by the server since monitoring 
 
 ## Trace an operation
 
-In the [three-tier sample](../../README.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select **Control Server** and terminal B, then click **Trace #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
+In the [three-tier sample](../../docs/server.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select **Control Server** and terminal B, then click **Trace #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
 
 ![A lost reply leaves the outcome unknown](../../docs/images/webui-trace-en.png)
 
@@ -173,7 +173,7 @@ Select **Faults & disconnect**. With **Operations only** and **Next occurrence o
 
 See [all settings and defaults](../../docs/settings.md#webuioptions). History lives in memory until the application exits. The default limit is 1,000 entries per target. A request, response and completion typically use three entries. Only the most recent 60 successful polls per target are retained.
 
-`RecordMessages = false` hides message content, partial message previews, terminators, terminal IDs, device rejection details and emulator state summaries. Manual send logs then use lengths. This setting does not affect the library logs. For a specific target, `SuppressMessageContent = true` also hides content from the library's logs and takes precedence over recording. See [logging details](../../README.md#what-logs-and-the-monitoring-page-keep).
+`RecordMessages = false` hides message content, partial message previews, terminators, terminal IDs, device rejection details and emulator state summaries. Manual send logs then use lengths. This setting does not affect the library logs. For a specific target, `SuppressMessageContent = true` also hides content from the library's logs and takes precedence over recording. See [logging details](../../docs/diagnostics.md#what-logs-and-the-monitoring-page-keep).
 
 For an audit trail, configure the host logger or pass a configured `ILoggerFactory` when creating the monitor directly. Enable `Denbun.DenbunWebUI` at Information to include successful manual sends, sender addresses, targets, results, fault changes and disconnections. Configure log storage and retention in the host.
 
@@ -186,7 +186,7 @@ For an audit trail, configure the host logger or pass a configured `ILoggerFacto
 
 ## Send messages
 
-Select a text client. **Wait for one response** advances to the next line after the first response frame, even if the device rejected the command. If the next command depends on success, send one line at a time and check each reply. For multi-frame replies, [define a completion condition with `Until`](../../README.md#receiving-multiple-response-messages) in your application. Sending those commands manually risks matching a remaining frame to another request or poll.
+Select a text client. **Wait for one response** advances to the next line after the first response frame, even if the device rejected the command. If the next command depends on success, send one line at a time and check each reply. For multi-frame replies, [define a completion condition with `Until`](../../docs/client.md#receiving-multiple-response-messages) in your application. Sending those commands manually risks matching a remaining frame to another request or poll.
 
 Leave **Wait for one response** checked unless the command never produces a reply, even on error. A late reply can be mistaken for the next response. The checkbox resets when you change targets or the application restarts. `Framing.Custom` targets have no text send control.
 

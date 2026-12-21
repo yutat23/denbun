@@ -151,14 +151,14 @@ Reconnecting never replays a sent command. A response timeout always closes the 
 
 These failures all have delivery state `NotSent`. Before checking a terminal ID or waiting for a lock, call `GetSnapshot()` on the same client, check that it is connected and save its `ConnectionCount`. For an operation based on a received frame, use its `Frame.ConnectionNumber`. With `CurrentOnly`, a reconnection during the check would allow submission on the new connection.
 
-- Use `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` or `SendRawAsync(data, policy, token)` only for commands that receive no reply, even on error. Completion confirms the write. It does not guarantee that the device received or executed the command. See [Choosing a send method](../README.md#choosing-a-send-method).
+- Use `SendAsync("ON", ConnectionPolicy.CurrentOnly, token)` or `SendRawAsync(data, policy, token)` only for commands that receive no reply, even on error. Completion confirms the write. It does not guarantee that the device received or executed the command. See [Choosing a send method](client.md#choosing-a-send-method).
 - The monitoring page uses `ForConnection(number)` for every line and stops sending the remaining lines if the connection changes. No policy automatically retries an operation once sending starts. Polls and server requests stay on their original connection.
 
 #### Polling
 
 - Register polls in code with an optional name, a request, an interval, a result handler and an optional error handler. Multiple registrations are supported. `PollOnConnect` controls the first run for all polls on a client. Each subsequent interval runs from the previous completion. Polls pause while offline and ordinary operations take priority.
 - A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
-- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. Pausing allows a query already being prepared, queued or executed to finish. When connected, a resumed poll skips the interval after any active query and its result handler finish. Dispose the registration to remove it. [Example](../README.md#inspecting-and-managing-polls)
+- A poll uses its interval as the queue deadline unless the request overrides it. Its response deadline follows the ordinary request rules. Use `GetPolls()`, `PausePoll`, `ResumePoll` and `ChangePollInterval` at runtime. Pausing allows a query already being prepared, queued or executed to finish. When connected, a resumed poll skips the interval after any active query and its result handler finish. Dispose the registration to remove it. [Example](client.md#inspecting-and-managing-polls)
 
 ## ServerOptions
 
@@ -168,7 +168,7 @@ These failures all have delivery state `NotSent`. Before checking a terminal ID 
 | `Address` | `0.0.0.0` | Listen address. Defaults to all IPv4 interfaces. |
 | `Port` | `0` | 0 selects a free port. Read `server.Port` after startup. |
 | `Framing` | `null` | Required framing at construction. |
-| `Classify` | `null` | Code only. Enables `Session.RequestAsync`. An unmatched response normally closes the connection. Without classification, all frames go to `Handle`. [Server dispatch](../README.md#operator-terminals-and-control-server) |
+| `Classify` | `null` | Code only. Enables `Session.RequestAsync`. An unmatched response normally closes the connection. Without classification, all frames go to `Handle`. [Server dispatch](server.md#operator-terminals-and-control-server) |
 | `RegisterAsync` | `null` | Code only. Register a terminal from its first frame. Refusal or duplicate ID closes the new session. |
 | `RegistrationTimeout` | `00:00:10` | Covers the first frame, registration and reply. |
 | `MaxConnections` | `null` | Concurrent connections including registrations. Omit for unlimited, otherwise at least 1. Excess new sessions are closed. |

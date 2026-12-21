@@ -49,7 +49,7 @@ The sample lets the device reject out-of-range inputs such as input 9. If the li
 
 Define a typed request with `Request.Create(...).Parse(...)`. Check the terminator, body, number of fields, allowed ranges and any echoed ID **inside** `Parse`, before returning a value. Returning marks the operation successful in the trace. Throw `DeviceException` for a valid refusal such as `:ARGS\n`. Throw `FormatException` for a malformed reply. denbun keeps the connection open for `DeviceException`. Other exceptions from `Parse` cause denbun to close the connection and follow the configured reconnection policy. Exceptions thrown by application code after `RequestAsync` completes do not affect the recorded result.
 
-The switcher acknowledges every command, so await the switch before querying. Use `SendAsync` only if the device never replies, even on error. Completion confirms the write without guaranteeing receipt or execution. See [Choosing a send method](../README.md#choosing-a-send-method). For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). If the device replies only on error, use `Until` to wait for the query response and check `response.Frames` for earlier errors in `Parse`. Adding `Until` alone to the sample would miss a rejected switch because `Switcher.Routing` checks only `response.Last`.
+The switcher acknowledges every command, so await the switch before querying. Use `SendAsync` only if the device never replies, even on error. Completion confirms the write without guaranteeing receipt or execution. See [Choosing a send method](client.md#choosing-a-send-method). For models that need a query after a silent operation, see `SwitchThenQuery` in [Examples.cs](../samples/Denbun.Guide/Examples.cs). If the device replies only on error, use `Until` to wait for the query response and check `response.Frames` for earlier errors in `Parse`. Adding `Until` alone to the sample would miss a rejected switch because `Switcher.Routing` checks only `response.Last`.
 
 ### What makes a reply valid?
 
@@ -243,7 +243,7 @@ For devices without login, compare `Frame.ConnectionNumber` with the connected c
 
 If a change from 20 to 40 is canceled after sending, the mixer may already be at 40. On `PossiblySent`, the example rethrows the exception and marks the current volume unknown. Query with `GetVolumeAsync` using a fresh token or wait for the next poll. A query response or a successful new setting received after the exception’s `LastReceivedSequence` confirms the value. Notifications alone and delayed processing of earlier replies cannot confirm it. An unsent request or an explicit refusal leaves the previous reading valid.
 
-Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` if the client is connected, no setting remains unconfirmed, the reading arrived after the latest successful login and its age is at most `maxAge`. Otherwise it returns `false` and sets the `out` parameter to `0`. Zero is also a valid volume, so use the reading only when the method returns `true`. `VolumeQuery` can also be registered with [Poll](../README.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
+Use `LastVolume` for the last known reading. `TryGetVolume` returns `true` if the client is connected, no setting remains unconfirmed, the reading arrived after the latest successful login and its age is at most `maxAge`. Otherwise it returns `false` and sets the `out` parameter to `0`. Zero is also a valid volume, so use the reading only when the method returns `true`. `VolumeQuery` can also be registered with [Poll](client.md#polling) to refresh a value after missed notifications. The configured delay starts after result processing finishes.
 
 ### Combine polling and notifications
 
@@ -303,7 +303,7 @@ The query caller still gets its own reading of 30. For a display, use `TryGetVol
 
 ## 6. Handle requests from the device
 
-`Mixer.Classify` treats messages beginning with `!` as notifications, `?` as requests, and the rest as replies. Replies bypass the ordinary request queue, so the client can respond while waiting for its own response. The configured send interval still applies. Route requests to the handler that returns a `Reply`. Keep callbacks short and propagate cancellation. See [replying to requests](../README.md#replying-to-requests-from-the-device).
+`Mixer.Classify` treats messages beginning with `!` as notifications, `?` as requests, and the rest as replies. Replies bypass the ordinary request queue, so the client can respond while waiting for its own response. The configured send interval still applies. Route requests to the handler that returns a `Reply`. Keep callbacks short and propagate cancellation. See [replying to requests](client.md#replying-to-requests-from-the-device).
 
 For example, while waiting for `VOL=40`, the mixer client can receive `!VOL=32` and `?TIME`. Only `VOL=40` completes the query. The notification updates the stored reading. The request triggers a reply on the connection where it arrived. These two methods from [Mixer.cs](../samples/Denbun.Guide/Mixer.cs) select the handler and construct the reply.
 
@@ -330,7 +330,7 @@ For example, while waiting for `VOL=40`, the mixer client can receive `!VOL=32` 
 
 ## 7. Register several devices
 
-[Examples.cs](../samples/Denbun.Guide/Examples.cs) shows direct construction, registration and use. Give each device a distinct name and its own client and state. [MixerRegistration.cs](../samples/Denbun.Guide/MixerRegistration.cs) resolves passwords through a service. [MonitorRegistration.cs](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs) routes each poll to the appropriate monitor. For host and port configuration, see [dependency injection](../README.md#dependency-injection-and-configuration).
+[Examples.cs](../samples/Denbun.Guide/Examples.cs) shows direct construction, registration and use. Give each device a distinct name and its own client and state. [MixerRegistration.cs](../samples/Denbun.Guide/MixerRegistration.cs) resolves passwords through a service. [MonitorRegistration.cs](../samples/Denbun.Sample.Monitor/MonitorRegistration.cs) routes each poll to the appropriate monitor. For host and port configuration, see [dependency injection](configuration.md#dependency-injection-and-configuration).
 
 In a hosted application, use the configuration key as the device name. For example, define `Mixers:studio:Host` and `Mixers:studio:Port` for one mixer and the corresponding keys under `Mixers:stage` for a second one. Call `Examples.AddMixers` during service registration.
 
@@ -370,7 +370,7 @@ Use the exception type, `DenbunException.Reason` and `Delivery`. denbun's diagno
 - For `NotSent`, decide whether the command is still relevant.
 - For `PossiblySent`, check the current state before retrying. The operation may have succeeded even if its reply was lost.
 - For `DeviceException`, handle the device's refusal. Verify the command and inputs.
-- If a queued operation must stay on the current connection, choose [a connection policy](../README.md#choosing-a-queue-timeout-and-connection-policy). A poll needs to run on future connections, so a request pinned to one connection cannot be registered with it.
+- If a queued operation must stay on the current connection, choose [a connection policy](recovery.md#choosing-a-queue-timeout-and-connection-policy). A poll needs to run on future connections, so a request pinned to one connection cannot be registered with it.
 
 ### Check state after a lost reply
 
