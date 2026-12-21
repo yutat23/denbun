@@ -53,18 +53,26 @@ public sealed class ReadmeTests
   [Theory]
   [InlineData("README.ja.md", "README.md")]
   [InlineData("docs/settings.ja.md", "docs/settings.md")]
+  [InlineData("samples/Denbun.Sample.Emulator/README.md", "samples/Denbun.Sample.Emulator/README.en.md")]
   public void 日英のコマンドと設定例とCSharpの処理が一致する(string japanese, string english)
   {
-    var expected = Examples(japanese).ToList();
+    var expected = Examples(japanese, addEnglishFlag: true).ToList();
     Assert.NotEmpty(expected);
     Assert.Equal(expected, Examples(english));
 
-    static IEnumerable<string> Examples(string path)
+    static IEnumerable<string> Examples(string path, bool addEnglishFlag = false)
     {
       foreach (Match block in Blocks(path))
       {
         var language = block.Groups["lang"].Value;
         var code = block.Groups["code"].Value;
+        // 英語版はサンプルの表示名とコンソール出力にだけ --en を指定する。
+        if (addEnglishFlag && language is "sh" or "bash")
+        {
+          code = Regex.Replace(code, @"(?m)^dotnet run --project samples/Denbun\.Sample\.(?:Terminals|Emulator|WebUI)(?: -- .*)?$",
+              m => m.Value + (m.Value.Contains(" -- ") ? " --en" : " -- --en"));
+        }
+
         if (language == "csharp")
         {
           // コメント、例外の説明、表示用の文言は翻訳できる。電文や設定値は文字列も比較する。

@@ -104,7 +104,7 @@ Run commands that reference `samples/` from the repository root with the .NET 10
 dotnet run --project samples/Denbun.Sample
 ```
 
-The sample switches inputs on a simulated video switcher and queries its state at regular intervals (polling). For the last switch it drops the reply. Look for `切替は実行されていた` (the switch took effect). The client found out by querying the state after reconnecting without repeating the command. See [Samples](#samples) for more examples.
+The sample switches inputs on a simulated video switcher and queries its state at regular intervals (polling). For the last switch it drops the reply. After reconnecting, the client queries the state without repeating the command. The second value in `7, 5, 3, 4` shows that output 2 now uses input 5. See [Samples](#samples) for more examples.
 
 ## Basic concepts
 
@@ -212,7 +212,7 @@ If you enable `packageSourceMapping` for the first time, map every package, incl
 To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) as your device, open another terminal at the repository root and run the following command.
 
 ```bash
-dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
+dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only --en
 ```
 
 Set `Host` and `Port` to the device address and port printed at startup. The web page uses a separate port. Initially `ROUTES` returns `1,2,3,4:OK\n`. The switcher accepts inputs 1 through 8, so `PATCH 7 TO 1` returns `:OK\n` and `PATCH 9 TO 1` returns `:ARGS\n` (rejected).
@@ -797,14 +797,14 @@ server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 Run one line per console to start [Denbun.Sample.Terminals](./samples/Denbun.Sample.Terminals/Program.cs). It listens on 127.0.0.1 port 15201 by default.
 
 ```sh
-dotnet run --project samples/Denbun.Sample.Terminals -- server
-dotnet run --project samples/Denbun.Sample.Terminals -- A
-dotnet run --project samples/Denbun.Sample.Terminals -- B
+dotnet run --project samples/Denbun.Sample.Terminals -- server --en
+dotnet run --project samples/Denbun.Sample.Terminals -- A --en
+dotnet run --project samples/Denbun.Sample.Terminals -- B --en
 ```
 
 Both `server` and `controller` show [terminal history](#monitoring-page-web-ui) at http://localhost:8080/ on the same computer.
 
-Wait for `現在 INPUT 1` on both terminals and enter `3` on A. The server asks A for its ID and sends `!INPUT 3` to both terminals. A prints `切替完了` when the switch succeeds. Exit B with `quit`, select another input on A and restart B. B queries the current input and displays it. Enter `A` on the server to query just A.
+Wait for `Current: INPUT 1` on both terminals and enter `3` on A. The server asks A for its ID and sends `!INPUT 3` to both terminals. A prints `Switch complete` when the switch succeeds. Exit B with `quit`, select another input on A and restart B. B queries the current input and displays it. Enter `A` on the server to query just A.
 
 Each terminal sends `HELLO A` or `HELLO B` on connection and waits for `READY`. Pass these settings to `new DenbunServer(options)`.
 
@@ -869,15 +869,15 @@ The [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) accepts 
 If you ran the previous example, enter `quit` on A, B and then `server`. Leaving the terminals running lets them reconnect and claim the same IDs. Open four consoles and run these commands in order, one per console.
 
 ```sh
-dotnet run --project samples/Denbun.Sample.Terminals -- device
-dotnet run --project samples/Denbun.Sample.Terminals -- controller
-dotnet run --project samples/Denbun.Sample.Terminals -- A
-dotnet run --project samples/Denbun.Sample.Terminals -- B
+dotnet run --project samples/Denbun.Sample.Terminals -- device --en
+dotnet run --project samples/Denbun.Sample.Terminals -- controller --en
+dotnet run --project samples/Denbun.Sample.Terminals -- A --en
+dotnet run --project samples/Denbun.Sample.Terminals -- B --en
 ```
 
-Open http://localhost:8080/ and select `制御サーバー` for terminal traffic or `switcher` for device traffic.
+Open http://localhost:8080/. Choose **English** above the target list if needed. Select **Control Server** for terminal traffic or `switcher` for device traffic.
 
-1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `PATCH 3 TO 1` to the switcher. Once the switcher replies with `:OK\n`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
+1. When both terminals show `Current: INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `PATCH 3 TO 1` to the switcher. Once the switcher replies with `:OK\n`, both terminals see `!INPUT 3` and A prints `Switch complete`. Selecting the same input again produces no change notification.
 2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `ROUTES` and sends `!INPUT 8` to both terminals. It never retries the switch.
 3. Inspect the history before restarting the controller. Click the `Trace #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace-en.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `Save operation` to export just this request and its related traffic. Restarting clears the history.
 4. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
@@ -885,7 +885,7 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 
 For manual switching, the terminal pins its request to the current controller connection. When the [controller](./samples/Denbun.Sample.Terminals/SwitchController.cs) starts handling `?SET`, it captures the switcher's connection number before asking the terminal for its ID. If the switcher reconnects during `?ID` or while the command is queued, `ForConnection` prevents the old command from reaching the new connection. If already reconnected, the controller replies `NOT_SENT` without broadcasting an outage. A `?GET` query is still useful after reconnection, so `WaitForConnection` allows up to 500 ms from submission to the switcher client until transmission starts. This excludes any earlier wait for the controller to finish another operation. A failed query returns `UNAVAILABLE` while connected and `OFFLINE` while disconnected.
 
-Select `switcher` to see the `映像切替状態` poll. It runs on connection and one second after each run finishes. A terminal's `?GET` triggers a separate query. The controller checks the response sequence and connection count to discard stale readings. Polling pauses while disconnected, so the controller listens to `StateChanged` for disconnects.
+Select `switcher` to see the **Routing Status** poll. It runs on connection and one second after each run finishes. A terminal's `?GET` triggers a separate query. The controller checks the response sequence and connection count to discard stale readings. Polling pauses while disconnected, so the controller listens to `StateChanged` for disconnects.
 
 All addresses are 127.0.0.1. To customize ports, use the argument order shown in `device 15202`, `controller 15201 15202`, `A 15201` and `B 15201`.
 
@@ -1064,17 +1064,21 @@ Use `IsConnected` for display. Set `FailIfNotConnected = true` to reject new com
 [Denbun.Emulator](./src/Denbun.Emulator/README.md) supports `net10.0` and `netstandard2.0`. It can drop, delay or replace a reply, or close the connection after the device has processed a command. Run the [switcher sample](./samples/Denbun.Sample.Emulator/README.en.md) on .NET 10.
 
 ```sh
-dotnet run --project samples/Denbun.Sample.Emulator
+dotnet run --project samples/Denbun.Sample.Emulator -- --en
 ```
 
-1. Open the [switcher](http://localhost:8081/#s0), select `映像切替器` and open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings** and close the dialog.
-2. Select `試験用クライアント` (test client), send `ROUTES` and check the first value (the input assigned to output 1). The fault does not apply to queries.
+1. Open the [monitor](http://localhost:8081/#s0). Choose **English** if needed. Select **Video Switcher** and open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings** and close the dialog.
+2. Select **Test Client**, send `ROUTES` and check the first value (the input assigned to output 1). The fault does not apply to queries.
 3. Keep **Wait for one response** checked and send `PATCH 7 TO 1`, or `PATCH 3 TO 1` if the first value was already 7. The switcher applies the change without replying, so the client reports an unknown outcome.
 4. After reconnection, send `ROUTES` and check that the first value matches the selected input.
 
 ### Monitoring page (Web UI)
 
 `Denbun.WebUI` is an optional package for viewing connections and traffic in a browser.
+
+To try the monitor with a simulated switcher, run `dotnet run --project samples/Denbun.Sample.WebUI -- --en` and open http://localhost:8080/. Select **Video Switcher**, send `SLEEP` and wait for the client to reconnect. Then send `PATCH 7 TO 2` and check the next `ROUTES` reply for `1,7,3,4`.
+
+The Web UI, terminal and emulator samples use `--en` for English names and console output. Omit it for Japanese. This choice is independent of the browser language.
 
 The language selector defaults to **Auto**. The page uses Japanese if the browser language (`navigator.language`) is `ja` or starts with `ja-`. Otherwise it uses English. Select **English** or **日本語** to switch without reconnecting. Choose **Auto** to follow the browser again.
 
@@ -1110,9 +1114,9 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 Clients registered with `AddDenbun` and unkeyed `DenbunServer` singletons appear automatically. If you mix server lifetimes or call `BuildServiceProvider` directly, register the singletons to monitor before `AddDenbunWebUI`. Each request and its response share one row, with the elapsed time, the failure reason, and whether the message may have reached the device.
 By default only the local machine can open the page, and sending from the page is off. See the [Denbun.WebUI guide](./src/Denbun.WebUI/README.en.md) for hosting it inside an ASP.NET Core application and for the options.
 
-Select `映像切替器` in the [Web UI sample](./samples/Denbun.Sample.WebUI) to see [the last success and consecutive failures](./docs/images/webui-en.png) for routing and temperature queries. Poll names are visible even with `RecordMessages = false`, so keep secrets out of names.
+Select **Video Switcher** in the [Web UI sample](./samples/Denbun.Sample.WebUI) to see [the last success and consecutive failures](./docs/images/webui-en.png) for routing and temperature queries. Poll names are visible even with `RecordMessages = false`, so keep secrets out of names.
 
-In the [terminal sample](#operator-terminals-and-control-server), select `制御サーバー` to see each terminal’s status, address, connection or disconnection time, last activity and message counts. Select a terminal to filter the history.
+In the [terminal sample](#operator-terminals-and-control-server), select **Control Server** to see each terminal’s status, address, connection or disconnection time, last activity and message counts. Select a terminal to filter the history.
 
 ![Terminal B disconnecting and reconnecting](./docs/images/webui-terminals-en.png)
 
@@ -1162,7 +1166,7 @@ The application controls log destinations, levels and retention. Supply a logger
 - [Denbun.Sample.Monitor](./samples/Denbun.Sample.Monitor): Binary messages with a length and a BCC, adding the settings a device needs to a connection read from the configuration file, registering two devices of the same model, and keeping the device state. Run it without a device using `dotnet run --project samples/Denbun.Sample.Monitor`. Run `dotnet run --project samples/Denbun.Sample.Monitor -- --batch` to handle four independent outcomes with at most two operations in parallel. The sample queries the current state after a lost reply without repeating the change.
 - [Denbun.Guide](./samples/Denbun.Guide): Examples from the [device class guide](./docs/device-guide.md), including a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
 - [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): A switcher with persistent routing, fault controls and per-connection disconnection from the monitoring page.
-- [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI` and open http://localhost:8080/.
+- [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI -- --en` and open http://localhost:8080/.
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): A .NET Framework 4.8 console application.
 
 The design is described in [docs/design.md](./docs/design.md), and the direction and order of future work in [docs/roadmap.md](./docs/roadmap.md) (both in Japanese).

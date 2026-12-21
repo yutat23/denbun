@@ -4,7 +4,7 @@ English | [日本語](README.md)
 
 Monitor TCP connections and traffic in a browser. You can inspect requests, replies, elapsed times and failures together, switch between text and hex, and save a text report. The page uses only local assets. It requires .NET 10 and the ASP.NET Core runtime.
 
-[Install `Denbun.WebUI` from NuGet.org](../../README.md#monitoring-page-web-ui). NuGet installs `Denbun` and `Denbun.Emulator` as dependencies. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI` from the repository root and visit http://localhost:8080/.
+[Install `Denbun.WebUI` from NuGet.org](../../README.md#monitoring-page-web-ui). NuGet installs `Denbun` and `Denbun.Emulator` as dependencies. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI -- --en` from the repository root and visit http://localhost:8080/.
 
 ![A request times out and the client reconnects](../../docs/images/webui-en.png)
 
@@ -19,7 +19,7 @@ Use the selector above the target list. Switching languages keeps your connectio
 
 The page saves a manual choice as `denbun.language` in local storage for that browser and origin (scheme, host and port). **Auto** removes the saved choice. If storage is blocked, switching still works until you reload the page. Two browsers can monitor the same server in different languages.
 
-The setting applies to the interface, operation traces and text downloaded with **Save log** and **Save operation**. The sample's Japanese target and poll names come from the application. Names, terminal IDs, device messages and user descriptions retain their original text. Diagnostic details can include the original exception message.
+The setting applies to the interface, operation traces and text downloaded with **Save log** and **Save operation**. Start the Web UI, terminal and emulator samples with `--en` for English target and poll names. Omit it for Japanese. Names, terminal IDs, device messages and user descriptions retain their original text. Diagnostic details can include the original exception message.
 
 denbun writes its own logs and exception messages in English. Use the exception type, `DenbunException.Reason` and `Delivery` for program logic.
 
@@ -92,7 +92,7 @@ Totals survive reconnection. Statistics and warnings remain available with `Reco
 
 ## Check polling
 
-Select `映像切替器` in the sample. The routing and temperature polls have delays of three and ten seconds respectively. Each delay starts after the previous result handler finishes. Send `PATCH 3 TO 1` and watch the next `ROUTES` response change. The switch reply contains only the terminator `:OK\n`. Expand the row to see it.
+Select **Video Switcher** in the sample. The routing and temperature polls have delays of three and ten seconds respectively. Each delay starts after the previous result handler finishes. Send `PATCH 3 TO 1` and watch the next `ROUTES` response change. The switch reply contains only the terminator `:OK\n`. Expand the row to see it.
 
 - **OK** means the latest completed poll on this connection succeeded, including its result handler. Check **Last success** for the time the handler finished and the traffic log for the response time. An active poll shows its phase and elapsed time. Querying includes time in the send queue.
 - **Update delayed** appears in the poll table and target list when `onResult` or `onError` takes at least `WebUIOptions.PollProcessingWarningAfter` (10 seconds by default, minimum 1 ms, `null` disables warnings). The tab flags affected devices until processing finishes. If the device disconnects, the UI shows both the connection state and the delay. A delay alone does not count as a failure, abort the handler, reconnect or start an overlapping poll.
@@ -114,7 +114,7 @@ Counts cover sends started and messages received by the server since monitoring 
 
 ## Trace an operation
 
-In the [three-tier sample](../../README.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select `制御サーバー` and terminal B, then click **Trace #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
+In the [three-tier sample](../../README.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select **Control Server** and terminal B, then click **Trace #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
 
 ![A lost reply leaves the outcome unknown](../../docs/images/webui-trace-en.png)
 
