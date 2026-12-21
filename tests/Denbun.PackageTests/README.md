@@ -12,9 +12,24 @@ dotnet run --project tests/Denbun.PackageTests -c Release --no-restore
 
 `--packages` には毎回新しいフォルダを指定してください。同じバージョンで再ビルドした際に以前のパッケージを参照するのを防ぎます。Denbun の 3 パッケージはローカルから、外部の依存パッケージは NuGet.org から復元します。WebUI のパッケージ参照 1 つで、本体、エミュレータ、監視画面が動くことを確認します。照会の本文と終端、HTML・JavaScript・CSS の取得、機器とクライアントの状態配信を検査します。
 
+## Chromium で標準画面と Studio A を確認する
+
+上で作成した 3 パッケージと PowerShell 7 を使います。ブラウザ試験もソリューションから独立しています。`artifacts/browser-packages` は試験ごとに空のディレクトリを指定します。
+
+```bash
+dotnet restore tests/Denbun.BrowserTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/browser-packages
+dotnet build tests/Denbun.BrowserTests -c Release --no-restore
+pwsh tests/Denbun.BrowserTests/bin/Release/net10.0/playwright.ps1 install --only-shell chromium
+dotnet run --project tests/Denbun.BrowserTests -c Release --no-build
+```
+
+Linux でブラウザの依存ライブラリも導入する場合は `install` の後に `--with-deps` を追加します。CI は Ubuntu で実行します。
+
+試験用ホストはループバックの空きポートで標準画面と Studio A の静的ファイルを配信します。Playwright で標準画面の言語切替、定期照会、操作用トークンを使う手動送信、履歴検索を確認します。Studio A の表示を一時停止して模擬機器との接続を切り、標準画面で新しい接続の応答を確認します。Studio A ではページの非表示・復元イベントを発生させ、配信再開後も履歴が止まっていること、表示を再開すると新しい応答が見えることを確認します。
+
 ## CI で確認したパッケージの取得
 
-CI は Linux で 3 パッケージを作成し、同一のファイルを Linux と Windows の両方で復元して試験します。`main` への push で両方が成功した場合だけ、検証済みのファイルを再ビルドせず、GitHub Actions の `verified-nuget-<コミット>-<実行回数>` に 30 日間保存します。`candidate-*` はジョブ間で受け渡すための一時ファイルで、試験が失敗しても残ります。この CI では NuGet.org への公開は行いません。配布には[公開用の手動ワークフロー](../../.github/PUBLISHING.md)を使います。
+CI は Linux で 3 パッケージを作成し、同一のファイルを Linux と Windows の両方で復元して試験します。`main` への push で両 OS の試験とブラウザ試験がすべて成功した場合だけ、検証済みのファイルを再ビルドせず、GitHub Actions の `verified-nuget-<コミット>-<実行回数>` に 30 日間保存します。`candidate-*` はジョブ間で受け渡すための一時ファイルで、試験が失敗しても残ります。この CI では NuGet.org への公開は行いません。配布には[公開用の手動ワークフロー](../../.github/PUBLISHING.md)を使います。
 
 `candidate-*` の保存期間は 7 日間です。期限が切れた場合、初回実行から 30 日以内なら全ジョブを再実行してパッケージを作り直します。再実行できない場合は[公開手順の復旧方法](../../.github/PUBLISHING.md#失敗した場合)を参照してください。
 

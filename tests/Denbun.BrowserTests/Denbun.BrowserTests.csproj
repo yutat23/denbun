@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- 配布候補の WebUI を使うため、ソリューションのビルドとは別に復元する。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Denbun.WebUI" Version="[$(Version)]" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
+    <Content Include="../../samples/Denbun.Sample.CustomWebUI/wwwroot/**"
+             Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../assets/logo-dark.svg" Link="wwwroot/logo.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

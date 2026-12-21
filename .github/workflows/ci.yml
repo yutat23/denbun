@@ -62,9 +62,31 @@ jobs:
       - name: Verify and exercise the packaged libraries
         run: dotnet run --project tests/Denbun.PackageTests -c Release --no-restore -- --verify-packages ${{ github.sha }}
 
+  browser:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
+          path: artifacts/packages
+      - name: Build the browser tests against the candidate packages
+        run: |
+          dotnet restore tests/Denbun.BrowserTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/browser-packages -p:NuGetAuditMode=all -warnaserror
+          dotnet build tests/Denbun.BrowserTests -c Release --no-restore
+      - name: Install Chromium for Playwright
+        run: pwsh tests/Denbun.BrowserTests/bin/Release/net10.0/playwright.ps1 install --with-deps --only-shell chromium
+      - name: Exercise the built-in dashboard and Studio A
+        run: dotnet run --project tests/Denbun.BrowserTests -c Release --no-build
+
   archive:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [pack, test]
+    needs: [pack, test, browser]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
