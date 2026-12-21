@@ -5,10 +5,8 @@
     <RootNamespace>Denbun</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Denbun.WebUI</PackageId>
-    <Authors>yutat23</Authors>
-    <Description>denbun の接続状態と電文のやり取りを、ブラウザで見るための画面</Description>
-    <PackageTags>tcp;device-control;monitoring;denbun</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Monitor Denbun TCP connections, messages, requests and polling in a browser. Inspect each connected device and control simulated faults in English or Japanese. Requires ASP.NET Core 10.</Description>
+    <PackageTags>denbun tcp device-control monitoring diagnostics aspnetcore webui</PackageTags>
     <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
   </PropertyGroup>
 

@@ -5,10 +5,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <WarningsAsErrors>$(WarningsAsErrors);CA2007</WarningsAsErrors>
     <PackageId>Denbun.Emulator</PackageId>
-    <Authors>yutat23</Authors>
-    <Description>denbun の TCP サーバーで機器の応答異常を再現し、機器の状態を保存・復元する</Description>
-    <PackageTags>tcp;device-control;emulator;denbun</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Simulate TCP devices with Denbun. Test how an application handles missing, delayed or invalid replies and unexpected disconnects. Save and restore device state between runs.</Description>
+    <PackageTags>denbun tcp device-control emulator simulator fault-injection testing</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 

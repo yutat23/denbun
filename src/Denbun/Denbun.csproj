@@ -5,10 +5,8 @@
     <RootNamespace>Denbun</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Denbun</PackageId>
-    <Authors>yutat23</Authors>
-    <Description>機器の制御やアプリ間の通信で、TCP 接続を保ちながら短い電文をやり取りするためのライブラリ</Description>
-    <PackageTags>tcp;socket;device-control;protocol</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Exchange text and binary messages with devices and applications over TCP. Includes a client and server, request and response handling, notifications, polling and automatic reconnection.</Description>
+    <PackageTags>denbun tcp tcp-client tcp-server device-control protocol framing polling</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
