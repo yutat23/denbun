@@ -38,6 +38,8 @@ internal static class Endpoints
   {
     var group = endpoints.MapGroup(pattern);
     group.MapGet(monitorOnly ? "stream" : "api/stream", (RequestDelegate)(context => StreamAsync(context, ui, isLocal, monitorOnly)));
+    group.MapGet("client.js", (RequestDelegate)(context => WriteAssetAsync(context, "client.js", "text/javascript; charset=utf-8")));
+    group.MapGet("client.d.ts", (RequestDelegate)(context => WriteAssetAsync(context, "client.d.ts", "text/plain; charset=utf-8")));
     if (monitorOnly)
     {
       return group;

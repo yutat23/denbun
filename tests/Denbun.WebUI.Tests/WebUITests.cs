@@ -943,6 +943,10 @@ public class WebUITests
     await app.StartAsync();
     using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/tools/monitor/") };
 
+    using var script = await http.GetAsync("client.js");
+    Assert.Equal("text/javascript", script.Content.Headers.ContentType?.MediaType);
+    Assert.Contains("createMonitor", await script.Content.ReadAsStringAsync());
+    Assert.Contains("interface Monitor", await http.GetStringAsync("client.d.ts"));
     using var stream = await Updates.OpenAsync(http, path: "stream");
     var (id, data) = await stream.ReadAsync();
     Assert.True(data.GetProperty("reset").GetBoolean());
@@ -969,6 +973,25 @@ public class WebUITests
     {
       using var response = await http.PostAsJsonAsync(path, new { });
       Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+  }
+
+  [Fact]
+  public async Task 監視データとクライアントの全経路にホストの認可を適用する()
+  {
+    var builder = WebApplication.CreateSlimBuilder();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    builder.Services.AddAuthentication("test").AddCookie("test");
+    builder.Services.AddAuthorization();
+    builder.Services.AddDenbunWebUI();
+    await using var app = builder.Build();
+    app.MapDenbunMonitor().RequireAuthorization();
+    await app.StartAsync();
+    using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(app.Urls.Single()) };
+    foreach (var path in new[] { "/monitor/stream", "/monitor/client.js", "/monitor/client.d.ts" })
+    {
+      using var response = await http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
+      Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
     }
   }
 
