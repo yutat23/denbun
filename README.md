@@ -78,7 +78,9 @@ dotnet pack src/Denbun.WebUI -c Release -o artifacts/packages
 dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
 ```
 
-Save this as `artifacts/FirstDevice/NuGet.Config`. This example uses the local folder for denbun and NuGet.org for its dependencies. Use a fresh cache folder for each build of the same version. Change `first-device-cache` below if it already exists.
+Save this as `artifacts/FirstDevice/NuGet.Config`. This example uses the local folder for denbun and NuGet.org for its dependencies.
+
+Use a fresh cache folder when testing different builds of the same version, including in existing applications. Change `first-device-cache` below if it already exists. The `NUGET_PACKAGES` environment variable overrides `globalPackagesFolder`. If set, point it to a new empty directory or unset it in the current shell before installing.
 
 ```xml
 <configuration>
@@ -107,7 +109,7 @@ cd artifacts/FirstDevice
 dotnet add package Denbun --version 0.4.0-preview.1
 ```
 
-For an existing application, add the absolute path of `artifacts/packages` as a package source and run `dotnet add package` in your application directory. Use the version of the package you built. Run subsequent commands that reference `samples/` from the repository root.
+For an existing application, merge the local source and the denbun source mapping into your NuGet configuration. Use the absolute path of `artifacts/packages` and keep your other sources. Run `dotnet add package` in the application directory with the version you built. Run subsequent commands that reference `samples/` from the repository root.
 
 To simulate a device in your own application, install the emulator from the same folder. Skip this step if you only need the core library.
 
@@ -758,11 +760,12 @@ All addresses are 127.0.0.1. To customize ports, use the argument order shown in
 
 #### Connection limits and disconnection
 
-For a server that operator terminals connect to, you can limit connections and close connections that have gone quiet.
+You can limit simultaneous connections and disconnect idle terminals. This example accepts connections only from the same machine. For remote terminals, set `Address` to the IP address of the intended local network interface. Omitting it binds the server to all IPv4 interfaces.
 
 ```csharp
 var options = new ServerOptions
 {
+    Address = System.Net.IPAddress.Loopback,
     Port = 10200,
     Framing = Framing.Delimited(Encoding.ASCII, "\r"),
     MaxConnections = 1,                              // One terminal per port

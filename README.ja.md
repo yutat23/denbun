@@ -78,7 +78,9 @@ dotnet pack src/Denbun.WebUI -c Release -o artifacts/packages
 dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
 ```
 
-`artifacts/FirstDevice/NuGet.Config` に次の内容を保存します。この例では denbun をローカルのフォルダから、依存パッケージを NuGet.org から取得します。同じバージョンの古いパッケージを参照しないように、下の `first-device-cache` がすでにある場合は新しいフォルダ名に変更してください。
+`artifacts/FirstDevice/NuGet.Config` に次の内容を保存します。この例では denbun をローカルのフォルダから、依存パッケージを NuGet.org から取得します。
+
+既存のアプリも含め、同じバージョンでビルドし直したパッケージを試すときは新しいキャッシュを使います。下の `first-device-cache` がすでにある場合はフォルダ名を変更してください。環境変数 `NUGET_PACKAGES` は `globalPackagesFolder` より優先されます。設定済みの場合は、インストール前に現在のシェルで空のフォルダを指定するか、変数を解除してください。
 
 ```xml
 <configuration>
@@ -107,7 +109,7 @@ cd artifacts/FirstDevice
 dotnet add package Denbun --version 0.4.0-preview.1
 ```
 
-既存のアプリでは `artifacts/packages` の絶対パスをパッケージソースに追加し、アプリのフォルダで `dotnet add package` を実行します。バージョンは使うパッケージに合わせてください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
+既存のアプリでは他のソースを残し、`artifacts/packages` の絶対パスと denbun 用の取得元の割り当てを NuGet 設定に追加します。アプリのフォルダで、使うバージョンを指定して `dotnet add package` を実行してください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
 
 アプリで機器の動作を模擬する場合は、同じフォルダからエミュレータを追加します。本体だけ使う場合は不要です。
 
@@ -759,11 +761,12 @@ http://localhost:8080/ で「制御サーバー」を選ぶと端末側の通信
 
 #### 接続数と切断
 
-サーバーでは、同時接続数の上限や、一定時間受信がない端末を切断する条件を設定できます。
+サーバーでは、同時接続数の上限や、一定時間受信がない端末を切断する条件を設定できます。この例では同じ PC からの接続だけを受け付けます。別の PC から接続する場合は、`Address` に待ち受けに使うサーバー側の IP アドレスを指定します。省略すると、すべての IPv4 インターフェイスで待ち受けます。
 
 ```csharp
 var options = new ServerOptions
 {
+    Address = System.Net.IPAddress.Loopback,
     Port = 10200,
     Framing = Framing.Delimited(Encoding.ASCII, "\r"),
     MaxConnections = 1,                              // 1 ポートに端末 1 台
