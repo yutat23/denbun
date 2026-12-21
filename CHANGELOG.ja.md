@@ -2,9 +2,9 @@
 
 [English](./CHANGELOG.md) | 日本語
 
-## 0.4.0-preview.1（未リリース）
+## 0.4.0-preview.1（2026-12-21）
 
-3 パッケージ共通の初回プレビュー候補です。正式版（1.0）までに公開 API が変わる可能性があります。通信試験は模擬機器で行い、実機での確認は今後実施します。
+NuGet.org で [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1)、[`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1)、[`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) の初回プレビュー版を公開しました。正式版（1.0）までに公開 API が変わる可能性があります。通信試験は模擬機器で行いました。実機での動作は未確認です。
 
 ### Denbun
 

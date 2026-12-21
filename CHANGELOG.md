@@ -2,9 +2,9 @@
 
 English | [日本語](./CHANGELOG.ja.md)
 
-## 0.4.0-preview.1 (unreleased)
+## 0.4.0-preview.1 (2026-12-21)
 
-First preview candidate for all three packages. The public API may change before 1.0. Communication tests have used simulated devices. Verification with physical devices is still pending.
+Published the first preview of [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1), [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1) and [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) on NuGet.org. The public API may change before 1.0. We tested communication with simulated devices. Testing with physical devices is still pending.
 
 ### Denbun
 
