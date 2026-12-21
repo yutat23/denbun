@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="denbun">
+  <rect x="3" y="3" width="122" height="122" rx="30" fill="#112c53"/>
+  <g transform="translate(9.6 9.6) scale(.85)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#ffffff" stroke-width="8.4" d="M103 53Q93 37 80 50L60 72C50 83 36 70 45 61C56 49 71 74 87 66L107 56Q94 63 91 72Q81 94 50 91L17 111 23 93 8 89Q26 79 37 68Q21 55 13 21C31 35 59 25 67.8 48.3"/>
+    <path stroke="#b6e873" stroke-width="6.35" d="M106 62Q106 50 112 40Q120 28 115 17C98 23 98 35 108 46"/>
+    <circle cx="92" cy="53" r="2.4" fill="#ffffff"/>
+  </g>
+</svg>

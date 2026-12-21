@@ -1,4 +1,9 @@
-# denbun
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.svg">
+    <img src="./assets/logo.svg" alt="denbun" width="218" height="64">
+  </picture>
+</h1>
 
 English | [日本語](./README.ja.md) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
 

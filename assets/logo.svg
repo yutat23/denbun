@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="436" height="128" viewBox="0 0 436 128" role="img" aria-label="denbun">
+  <rect x="3" y="3" width="122" height="122" rx="30" fill="#112c53"/>
+  <g transform="translate(9.6 9.6) scale(.85)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#ffffff" stroke-width="8.4" d="M103 53Q93 37 80 50L60 72C50 83 36 70 45 61C56 49 71 74 87 66L107 56Q94 63 91 72Q81 94 50 91L17 111 23 93 8 89Q26 79 37 68Q21 55 13 21C31 35 59 25 67.8 48.3"/>
+    <path stroke="#b6e873" stroke-width="6.35" d="M106 62Q106 50 112 40Q120 28 115 17C98 23 98 35 108 46"/>
+    <circle cx="92" cy="53" r="2.4" fill="#ffffff"/>
+  </g>
+  <g transform="translate(141 33)" stroke="#112c53" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="10.4">
+    <path d="M40 6V55M40 38A17 17 0 1 1 6 38A17 17 0 1 1 40 38"/>
+    <path d="M58 38H89C89 14 56 16 56 38C56 54 73 60 85 51"/>
+    <path d="M105 55V22M105 37C105 17 136 14 136 37V55"/>
+    <path d="M153 6V55M153 38A17 17 0 1 0 187 38A17 17 0 1 0 153 38"/>
+    <path d="M203 22V40C203 62 234 60 234 39M234 22V55"/>
+    <path d="M251 55V22M251 37C251 17 282 14 282 37V55"/>
+  </g>
+</svg>
