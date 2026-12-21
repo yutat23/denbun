@@ -7,25 +7,33 @@
 
 English | [日本語](./README.ja.md) | [Quick start](#quick-start) | [Installation](#installation) | [Guides](#guides) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
 
-denbun is a .NET library for exchanging short messages over persistent TCP connections. Use it to communicate with devices such as video switchers, power controllers, and measuring instruments, or between applications.
+denbun is a .NET library for TCP device control and application-to-application messaging. `DenbunClient` and `DenbunServer` keep TCP connections open to exchange short text or binary messages using the device’s own protocol. Messages can be delimited by a terminator or framed using a length field.
 
-`DenbunClient` and `DenbunServer` handle requests, replies, and notifications in text or binary format using delimiter or length-field framing. The client reconnects automatically by default. You can configure timeouts and add a login step after connecting.
+It reduces the risk of accidental resends and mismatched replies when connections fail. Optional packages let you test without hardware using a [device emulator](#simulate-communication-failures-without-hardware) and [investigate communication issues in a browser](#monitoring-page-web-ui).
 
-Monitor connections and traffic in the [built-in Web UI](#monitoring-page-web-ui) or [build your own dashboard](#build-your-own-dashboard).
+This example queries the state of a fictional video switcher using a `DenbunClient` (`client`) already [configured with its endpoint and message format](#connecting-and-querying).
 
-## Monitoring page (Web UI)
+```csharp
+client.Start();
+var reply = await client.RequestAsync("ROUTES");
+Console.WriteLine(reply.Text);
+```
 
-The standard monitoring UI in [`Denbun.WebUI`](./src/Denbun.WebUI/README.en.md) displays each device's connection status and communication history in a browser. You can switch between English and Japanese while connected. The screenshot shows the [Web UI sample](./samples/Denbun.Sample.WebUI).
+When the response is `1,2,3,4:OK\n`, this outputs the message body `1,2,3,4` without the `:OK\n` terminator.
 
-![Monitoring page](./docs/images/webui-en.png)
+## Key features
 
-## Build your own dashboard
+If the connection drops right after an input switch, the switch may have succeeded without the reply arriving.
 
-To show device status in an existing web app or build a custom monitoring UI, use [`MapDenbunMonitor`](./src/Denbun.WebUI/README.en.md#build-your-own-monitoring-page-preview) to expose the read-only monitoring API in `Denbun.WebUI`. On the frontend, the `createMonitor` JavaScript client handles reconnection to the monitoring server and communication history updates, with TypeScript type definitions included.
+**Once sending starts, denbun does not automatically retry the request.** On failure, [`DenbunException.Delivery`](./docs/recovery.md#communication-errors-and-retries) distinguishes `NotSent` from `PossiblySent`. With `PossiblySent`, the outcome is unknown. After reconnecting, the application can send `ROUTES` to check the current routing.
 
-[Studio A](./samples/Denbun.Sample.CustomWebUI/README.en.md) is a custom monitoring UI sample built with HTML, CSS, and JavaScript that updates the response-time chart, polling results, and communication history when you select a device. Studio A is not included in the NuGet packages.
-
-![Studio A showing four simulated devices and the selected video switcher’s response times, polls and message history](./docs/images/webui-custom-en.png)
+| Feature | Behavior |
+|---|---|
+| [Automatic reconnection](./docs/recovery.md#choosing-a-queue-timeout-and-connection-policy) | Clients reconnect automatically by default. Set a policy per request to limit manual switches to the current connection or let queued queries wait for reconnection until their deadline. |
+| [Cancellation after sending](./docs/recovery.md#communication-errors-and-retries) | Canceling after sending ends only the caller's wait. The next request is not sent on that connection until reply handling finishes. Reply timeouts close the connection to avoid mismatched late replies. |
+| [Commands and polling](./docs/client.md#polling) | Commands and polls run one at a time on the same connection, which suits devices without request IDs. Queued commands take priority over queued polls. |
+| [Two-way communication](./docs/client.md#replying-to-requests-from-the-device) | [`Classify`](./docs/client.md#notifications-from-the-device) separates incoming messages into notifications, replies, and device requests. With `OnRequest`, the client can reply to device requests while waiting for its own reply. |
+| [Connection health](./docs/glossary.md#polling-and-connection-health) | [TCP KeepAlive](./docs/settings.md#tcpkeepaliveoptions) is enabled by default so the OS checks the TCP connection. Use `Poll` to check whether the device answers queries and `ReceiveIdleTimeout` to detect periods with no incoming data. |
 
 ## Installation
 
@@ -102,7 +110,7 @@ The console prints `1,2,3,4:OK\n` followed by the monitoring UI URL. Here `1,2,3
 **4.** Keep the app running and open the printed URL in a browser on the same PC. **All traffic** shows the request `→ROUTES` and reply body `←1,2,3,4`. Select **Switcher** to check the sent and received counts. Press Enter in the console to stop the app.
 
 - For a console-only example, see the [core package quick start](./src/Denbun/README.md#quick-start).
-- Use the [emulator included in the repository](./samples/Denbun.Sample.Emulator/README.en.md) to test input switching or fault scenarios.
+- Use the [switcher emulator](#simulate-communication-failures-without-hardware) to try input switching and missing replies.
 
 ## Connecting and querying
 
@@ -136,7 +144,29 @@ Console.WriteLine(frame.Terminator.Replace("\n", @"\n")); // ":OK\n"
 
 Run the project with `dotnet run`. When the [sample switcher](./docs/client.md#switcher-protocol) replies with `1,2,3,4:OK\n`, the returned `Frame` contains the body `1,2,3,4` in `Frame.Text` and the `:OK\n` terminator in `Frame.Terminator`. Create one `DenbunClient` per device and reuse the same instance across requests while keeping the connection open.
 
-Once transmission starts, denbun does not automatically retry the request. If a [communication error](./docs/recovery.md) leaves the outcome unknown, query the device state before retrying. For devices that send unsolicited notifications during a response wait, configure `Classify` to separate notifications from responses.
+## Simulate communication failures without hardware
+
+After a simulated device processes a request, [`Denbun.Emulator`](./src/Denbun.Emulator/README.md) can delay, drop, or replace the reply, or close the connection before replying.
+
+Use the [sample switcher emulator](./samples/Denbun.Sample.Emulator/README.en.md) to see what happens when a switch succeeds but the reply never arrives.
+
+1. Follow the [fault simulation instructions](./docs/samples.md#device-emulator) to drop the reply to the next switch command only.
+2. Starting from the default routing, send `PATCH 7 TO 1` from the test client. The switcher routes input 7 to output 1, but the client times out waiting for a reply.
+3. Wait for the client to reconnect, then send `ROUTES`. The reply body has changed from `1,2,3,4` to `7,2,3,4`.
+
+## Monitoring page (Web UI)
+
+Adding the optional [`Denbun.WebUI`](./src/Denbun.WebUI/README.en.md) package lets you inspect connection states and message history in a browser. Within a control server process, a shared [correlation ID](./src/Denbun.WebUI/README.en.md#trace-an-operation) links an incoming terminal request to the device traffic it triggers and the reply to the terminal.
+
+The image below shows the standard [Web UI sample](./samples/Denbun.Sample.WebUI).
+
+![Monitoring page](./docs/images/webui-en.png)
+
+### Build your own dashboard
+
+Use [`MapDenbunMonitor`](./src/Denbun.WebUI/README.en.md#build-your-own-monitoring-page-preview) to expose a read-only monitoring API and build your own dashboard with the JavaScript client. TypeScript declarations are included. [Studio A](./samples/Denbun.Sample.CustomWebUI/README.en.md) is a sample in the repository and is not included in the NuGet package.
+
+![Studio A showing four simulated devices and the selected video switcher’s response times, polls and message history](./docs/images/webui-custom-en.png)
 
 ## Guides
 
