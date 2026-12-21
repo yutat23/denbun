@@ -65,7 +65,9 @@ dotnet run --project samples/Denbun.Sample
 
 ## インストール
 
-配布済みのパッケージが手元にない場合は、リポジトリのルートでパッケージを作ります。本体だけ使う場合は 2、3 行目を省略できます。最後の行で、次の例を試すための新しいプロジェクトを作ります。
+**初回プレビュー候補（`0.4.0-preview.1`）** は NuGet.org への公開前です。正式版（1.0）までに公開 API が変わる可能性があります。現時点では模擬機器で動作を確認しています。
+
+.NET 10 SDK を使い、リポジトリのルートで実行します。最初の 3 行でパッケージを作ります。本体だけ使う場合は 2、3 行目を省略できます。最後の行で、次の例を試すためのコンソールプロジェクトを作ります。
 
 ```bash
 dotnet pack src/Denbun -c Release -o artifacts/packages
@@ -74,22 +76,42 @@ dotnet pack src/Denbun.WebUI -c Release -o artifacts/packages
 dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
 ```
 
-`artifacts/FirstDevice/NuGet.Config` に次の内容を保存します。依存パッケージを取得できる既存のソース（NuGet.org など）に、作成したパッケージの置き場所を追加します。
+`artifacts/FirstDevice/NuGet.Config` に次の内容を保存します。この例では denbun をローカルのフォルダから、依存パッケージを NuGet.org から取得します。同じバージョンの古いパッケージを参照しないように、下の `first-device-cache` がすでにある場合は新しいフォルダ名に変更してください。
 
 ```xml
 <configuration>
+  <config>
+    <add key="globalPackagesFolder" value="../first-device-cache" />
+  </config>
   <packageSources>
+    <clear />
     <add key="denbun-local" value="../packages" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
+  <packageSourceMapping>
+    <packageSource key="denbun-local">
+      <package pattern="Denbun" />
+      <package pattern="Denbun.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
 </configuration>
 ```
 
 ```bash
 cd artifacts/FirstDevice
-dotnet add package Denbun --version 0.2.0
+dotnet add package Denbun --version 0.4.0-preview.1
 ```
 
 既存のアプリでは `artifacts/packages` の絶対パスをパッケージソースに追加し、アプリのフォルダで `dotnet add package` を実行します。バージョンは使うパッケージに合わせてください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
+
+アプリで機器の動作を模擬する場合は、同じフォルダからエミュレータを追加します。本体だけ使う場合は不要です。
+
+```bash
+dotnet add package Denbun.Emulator --version 0.4.0-preview.1
+```
 
 ## 使い方
 
@@ -926,7 +948,7 @@ dotnet run --project samples/Denbun.Sample.Emulator
 [インストール](#インストール)で作った 3 つのパッケージを同じソースに置き、アプリのフォルダで実行します。
 
 ```bash
-dotnet add package Denbun.WebUI --version 0.2.0
+dotnet add package Denbun.WebUI --version 0.4.0-preview.1
 ```
 
 ```csharp

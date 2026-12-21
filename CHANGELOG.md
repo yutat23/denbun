@@ -2,7 +2,9 @@
 
 English | [日本語](./CHANGELOG.ja.md)
 
-## Unreleased
+## 0.4.0-preview.1 (unreleased)
+
+First preview candidate for all three packages. The public API may change before 1.0. Communication tests have used simulated devices. Verification with physical devices is still pending.
 
 ### Denbun
 

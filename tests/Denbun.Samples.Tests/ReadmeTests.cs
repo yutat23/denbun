@@ -100,13 +100,19 @@ public sealed class ReadmeTests
       var command = pack.Split('\n').Single(line => line.StartsWith($"dotnet pack src/{name} ", StringComparison.Ordinal));
       Assert.True(File.Exists(Path.Combine(Root, "src", name, name + ".csproj")));
       Assert.Equal(packageFolder, Path.GetFullPath(command.Split(" -o ").Last(), Root));
-    }
-
-    foreach (var name in new[] { "Denbun", "Denbun.WebUI" })
-    {
       var add = Find("README.md", "bash", c => c.Contains($"dotnet add package {name} "));
       Assert.Contains($"dotnet add package {name} --version {version}", add.Split('\n'));
     }
+  }
+
+  [Theory]
+  [InlineData("CHANGELOG.md")]
+  [InlineData("CHANGELOG.ja.md")]
+  public void 変更履歴に配布候補のバージョンがある(string file)
+  {
+    var version = XDocument.Load(Path.Combine(Root, "Directory.Build.props")).Descendants("Version").Single().Value;
+    Assert.Contains(File.ReadLines(Path.Combine(Root, file)), line =>
+      Regex.IsMatch(line, $@"^## {Regex.Escape(version)}(?:\s|（|$)"));
   }
 
   [Fact]

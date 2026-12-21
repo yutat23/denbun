@@ -65,7 +65,9 @@ You can [query a device directly](#connecting-and-querying) with `DenbunClient` 
 
 ## Installation
 
-If you do not have a package feed for denbun, build the packages from the repository root. Skip the second and third lines if you only need the core library. The last command creates a fresh console project for the examples below.
+**First preview candidate (`0.4.0-preview.1`).** This version has not been published to NuGet.org. The public API may change before 1.0. Testing so far uses simulated devices.
+
+Run these commands from the repository root with the .NET 10 SDK. The first three commands build the packages. For the core library alone, skip the second and third commands. The last command creates a console project for the examples.
 
 ```bash
 dotnet pack src/Denbun -c Release -o artifacts/packages
@@ -74,22 +76,42 @@ dotnet pack src/Denbun.WebUI -c Release -o artifacts/packages
 dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
 ```
 
-Save this as `artifacts/FirstDevice/NuGet.Config`. It adds the local packages alongside your existing sources for dependencies, such as NuGet.org.
+Save this as `artifacts/FirstDevice/NuGet.Config`. This example uses the local folder for denbun and NuGet.org for its dependencies. Use a fresh cache folder for each build of the same version. Change `first-device-cache` below if it already exists.
 
 ```xml
 <configuration>
+  <config>
+    <add key="globalPackagesFolder" value="../first-device-cache" />
+  </config>
   <packageSources>
+    <clear />
     <add key="denbun-local" value="../packages" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
+  <packageSourceMapping>
+    <packageSource key="denbun-local">
+      <package pattern="Denbun" />
+      <package pattern="Denbun.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
 </configuration>
 ```
 
 ```bash
 cd artifacts/FirstDevice
-dotnet add package Denbun --version 0.2.0
+dotnet add package Denbun --version 0.4.0-preview.1
 ```
 
 For an existing application, add the absolute path of `artifacts/packages` as a package source and run `dotnet add package` in your application directory. Use the version of the package you built. Run subsequent commands that reference `samples/` from the repository root.
+
+To simulate a device in your own application, install the emulator from the same folder. Skip this step if you only need the core library.
+
+```bash
+dotnet add package Denbun.Emulator --version 0.4.0-preview.1
+```
 
 ## Usage
 
@@ -923,7 +945,7 @@ Select a client or server and click [Active settings](./docs/images/webui-settin
 Put all three packages from [Installation](#installation) in the same feed and run this in the application directory.
 
 ```bash
-dotnet add package Denbun.WebUI --version 0.2.0
+dotnet add package Denbun.WebUI --version 0.4.0-preview.1
 ```
 
 ```csharp
