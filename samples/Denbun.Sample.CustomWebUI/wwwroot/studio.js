@@ -153,8 +153,7 @@ function renderHistory() {
   }));
 }
 
-function render() {
-  // 表示を止めていても監視サーバーとの接続状態は更新する。
+function renderConnection() {
   const live = monitor.getSnapshot();
   status($('#stream'), live.connection);
   const offline = live.connection === 'offline';
@@ -164,6 +163,10 @@ function render() {
   $('#pause span').textContent = t(paused ? 'resume' : 'pause');
   $('#pause').setAttribute('aria-pressed', String(paused));
   $('#pause-icon').setAttribute('d', paused ? 'M6 4L19 12 6 20Z' : 'M8 5V19M16 5V19');
+}
+
+function render() {
+  renderConnection();
   const targets = snapshot.targets.filter(t => t.kind === 'client');
   const target = targets.find(t => t.id === selected) ?? targets[0];
   selected = target?.id;
@@ -223,8 +226,13 @@ monitor.subscribe((state, change) => {
     selected = undefined;
     rows = 12;
   }
-  if (!paused) snapshot = state;
-  if (!paused || change.type === 'connection' || change.interrupted) render();
+  // ページを復元すると最初の配信で「接続中」から「監視中」に戻る。
+  if (paused) {
+    renderConnection();
+    return;
+  }
+  snapshot = state;
+  render();
 });
 language();
 window.addEventListener('pageshow', () => monitor.start());

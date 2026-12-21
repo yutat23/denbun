@@ -10,6 +10,8 @@ dotnet run --project samples/Denbun.Sample.CustomWebUI
 
 [Open the dashboard](http://127.0.0.1:8081/). To change the port, append `-- --port 8082` to the command.
 
+The sample listens on the loopback interface, accepts `127.0.0.1` and `localhost` as hosts, and has no viewer authentication. In your app, configure authentication and authorization and restrict access to monitoring data with `app.MapDenbunMonitor().RequireAuthorization()`.
+
 ![Studio A showing four simulated devices and the selected video switcher’s response times, polls and message history](../../docs/images/webui-custom-en.png)
 
 1. Select a device to see its response times, polls and traffic. The graph plots successful polls in sequence and shows the average and maximum for the same sample.

@@ -62,7 +62,19 @@ builder.Services.AddDenbun(denbun =>
 
 // 既存のアプリに組み込む場合も、監視用にはこの登録と MapDenbunMonitor だけでよい。
 builder.Services.AddDenbunWebUI();
+// ループバックで動かすサンプル。実際のアプリでは閲覧者の認証と認可も設定する。
+builder.Services.AddHostFiltering(options =>
+{
+  options.AllowedHosts = ["127.0.0.1", "localhost"];
+  options.AllowEmptyHosts = false;
+});
 await using var app = builder.Build();
+app.Use(async (context, next) =>
+{
+  context.Response.Headers.ContentSecurityPolicy =
+      "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+  await next(context);
+});
 app.MapDenbunMonitor();
 app.MapGet("/logo.svg", () => Results.Stream(typeof(Program).Assembly.GetManifestResourceStream("logo.svg")!, "image/svg+xml"));
 app.UseDefaultFiles();

@@ -8,6 +8,12 @@ The web interface shows TCP connections, traffic for each connected device or ap
 
 **Auto** uses Japanese for Japanese browsers and English otherwise. The browser remembers a manual choice of **日本語** or **English** for the same origin when local storage is available. denbun logs and exception messages are in English.
 
+## Custom dashboards / 独自の監視画面
+
+`MapDenbunMonitor()` で読み取り専用の監視 API を公開し、JavaScript の `createMonitor()` で監視データを受け取れます。TypeScript 用の `client.d.ts` も配信します。これらの機能は `0.4.0-preview.1` には含まれません。[Studio A](https://github.com/yutat23/denbun/tree/main/samples/Denbun.Sample.CustomWebUI) はリポジトリ内のサンプルです。
+
+Use `MapDenbunMonitor()` to expose read-only monitoring endpoints and `createMonitor()` to subscribe from JavaScript. The endpoints also serve TypeScript declarations in `client.d.ts`. These features are unavailable in `0.4.0-preview.1`. See the [Studio A sample](https://github.com/yutat23/denbun/blob/main/samples/Denbun.Sample.CustomWebUI/README.en.md) in the repository.
+
 ## Quick start
 
 Create a project with the .NET 10 SDK. / .NET 10 SDK でプロジェクトを作成します。
