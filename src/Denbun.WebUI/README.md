@@ -73,6 +73,8 @@ app.MapDenbunWebUI("/denbun").RequireAuthorization();
 
 ## 独自の監視画面を作る（プレビュー）
 
+[Studio A のサンプル](../../samples/Denbun.Sample.CustomWebUI/README.md) では、機器を選ぶと応答時間のグラフと通信履歴が切り替わります。
+
 独自の画面には `MapDenbunMonitor` を使えます。標準画面、手動送信、エミュレータ操作の URL は登録されません。別ポートの標準画面も不要なら `Port` は指定しません。以下はホストで認証・認可を設定済みの例です。監視データには電文が含まれる場合があるため、閲覧者を制限してください。
 
 ```csharp

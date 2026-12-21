@@ -9,6 +9,8 @@
 
 denbun は、機器制御やアプリ間通信で TCP 接続を維持しながら、短いメッセージ（電文）を送受信するための .NET ライブラリです。
 
+機器の接続状態や通信履歴は、[標準の監視画面](#監視画面web-ui)でも、[自分でデザインした画面](#独自の監視画面を作る)でも確認できます。
+
 ## クイックスタート
 
 模擬機器（映像切替器）と TCP クライアントを 1 つのコンソールアプリで起動し、電文の送受信をブラウザで確認します。**.NET 10 SDK** があれば、実機もリポジトリのダウンロードも不要です。
@@ -86,6 +88,22 @@ dotnet run
 - UDP やシリアル通信などの TCP 以外の通信方式、および TLS などによる暗号化通信には対応していません。
 
 denbun が出力するログと例外メッセージは英語です。[監視画面](#監視画面web-ui)は日本語と英語を切り替えられます。
+
+## 独自の監視画面を作る
+
+既存の Web アプリに機器の状態を表示したり、用途に合わせて画面全体を設計したりできます。標準画面と同じ [JavaScript クライアント](./src/Denbun.WebUI/README.md#独自の監視画面を作るプレビュー)が、監視サーバーへの再接続や通信履歴の更新を処理します。TypeScript の型定義も利用できます。
+
+[Studio A](./samples/Denbun.Sample.CustomWebUI/README.md) は、HTML、CSS、JavaScript で作ったサンプルです。機器を選ぶと、応答時間のグラフ、定期照会の結果、通信履歴が切り替わります。
+
+![Studio A で模擬機器 4 台の接続状態と、映像切替器の応答時間、定期照会、通信履歴を表示した画面](./docs/images/webui-custom.png)
+
+**実機なしで試す**には、リポジトリのルートで次のコマンドを実行し、[Studio A を開きます](http://127.0.0.1:8081/)。
+
+```bash
+dotnet run --project samples/Denbun.Sample.CustomWebUI
+```
+
+Studio A はリポジトリ内のサンプルです。独自画面向けの監視 API と JavaScript クライアントは開発中で、NuGet 版 `0.4.0-preview.1` には含まれません。
 
 ## 対応環境
 
@@ -1125,7 +1143,7 @@ builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://local
 
 この例では、端末 B の接続番号が再接続によって #2 から #3 に変わりました。「すべての接続」で前後を続けて見たり、#2 だけを選んで切断前の記録を保存したりできます。端末登録を使わない場合や `RecordMessages = false` の場合は、接続番号ごとに表示します。
 
-独自の記録や画面を作る場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ通信記録を受け取れます。通信の処理の中で呼ばれるため、処理はすぐに終え、その中で送信や停止の完了を待たないでください。複数のスレッドから同時に呼ばれることがあります。操作の結果は、操作を受け付けた順に届くとは限りません(切断時は、送信を待っていた操作の失敗が、送信中だった操作の失敗より先に届くことがあります)。同じ操作の記録は 操作番号（`OperationId`）で対応付けてください。
+C# で通信記録を直接処理する場合は、`DenbunClient` と `DenbunServer` の `Traced` イベントで同じ通信記録を受け取れます。通信の処理の中で呼ばれるため、処理はすぐに終え、その中で送信や停止の完了を待たないでください。複数のスレッドから同時に呼ばれることがあります。操作の結果は、操作を受け付けた順に届くとは限りません(切断時は、送信を待っていた操作の失敗が、送信中だった操作の失敗より先に届くことがあります)。同じ操作の記録は 操作番号（`OperationId`）で対応付けてください。
 
 端末からの要求を起点に複数の通信をまとめるには、追跡番号（`CorrelationId`）を使います。サーバーが受けた要求と、同じプロセスの `Handle` 内で開始した通信、返信に同じ番号が付きます。`Classify` を指定した場合は `FrameKind.Request`、省略した場合は `Handle` に届くすべての電文が対象です。番号は電文には入りません。独立した定期照会にも引き継ぎません。
 
@@ -1170,6 +1188,7 @@ denbun が生成するログ、例外メッセージ、トレースの診断文�
 - [Denbun.Guide](./samples/Denbun.Guide): [機器クラスの書き方](./docs/device-guide.ja.md)に載せたコード。ログイン、通知、機器からの要求を扱う架空のミキサー。テストは [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests) にあります。
 - [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): 映像切替器。Web 画面で異常設定と端末ごとの切断を試せます。切替結果は再起動後も保持します。
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): 監視画面。`dotnet run --project samples/Denbun.Sample.WebUI` で起動し、http://localhost:8080/ を開きます。
+- [Denbun.Sample.CustomWebUI](./samples/Denbun.Sample.CustomWebUI/README.md) では、[独自の監視画面](#独自の監視画面を作る)で模擬機器 4 台の通信を確認できます。
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): .NET Framework 4.8 のコンソールアプリ。
 
 設計の考え方は [docs/design.md](./docs/design.md)、これからの方針と順番は [docs/roadmap.md](./docs/roadmap.md) にあります。

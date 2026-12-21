@@ -59,6 +59,8 @@ app.MapDenbunWebUI("/denbun").RequireAuthorization();
 
 ### Build your own monitoring page (preview)
 
+In the [Studio A sample](../../samples/Denbun.Sample.CustomWebUI/README.en.md), selecting a device updates the response time graph and message history.
+
 `MapDenbunMonitor` exposes a read-only stream, a JavaScript module and TypeScript declarations. It registers no dashboard, manual send or emulator control routes. Leave `Port` unset to avoid starting the dashboard on a separate port. The example assumes the host has configured authentication and authorization. Restrict access because the stream can include message contents.
 
 ```csharp

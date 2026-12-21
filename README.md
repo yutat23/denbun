@@ -9,6 +9,8 @@ English | [日本語](./README.ja.md) | [Quick start](#quick-start) | [Installat
 
 A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
 
+Monitor connections and traffic in the [built-in Web UI](#monitoring-page-web-ui) or [build your own dashboard](#build-your-own-dashboard).
+
 ## Quick start
 
 Run a simulated video switcher and a TCP client in one console app, then inspect their messages in a browser. You need the **.NET 10 SDK**. No physical device or repository checkout is required.
@@ -86,6 +88,22 @@ A **terminator** marks the end of a message. For this switcher, denbun appends L
 - denbun supports TCP only. It does not support UDP, serial communication or encrypted connections such as TLS.
 
 denbun writes logs and exception messages in English. The [monitoring page](#monitoring-page-web-ui) supports English and Japanese. XML documentation comments are in Japanese.
+
+## Build your own dashboard
+
+Show device status in an existing web app or design a dedicated monitoring page. The [JavaScript client](./src/Denbun.WebUI/README.en.md#build-your-own-monitoring-page-preview) used by the built-in Web UI handles reconnection to the monitoring server and keeps the message history up to date. TypeScript declarations are included.
+
+[Studio A](./samples/Denbun.Sample.CustomWebUI/README.en.md) is a sample dashboard built with HTML, CSS and JavaScript. Select a device to see its response time graph, poll results and message history.
+
+![Studio A showing four simulated devices and the selected video switcher’s response times, polls and message history](./docs/images/webui-custom-en.png)
+
+**Try it without hardware.** Run this command from the repository root, then [open Studio A](http://127.0.0.1:8081/).
+
+```bash
+dotnet run --project samples/Denbun.Sample.CustomWebUI
+```
+
+Studio A is a sample in this repository. The monitoring API and JavaScript client for custom dashboards are in development and are not included in NuGet version `0.4.0-preview.1`.
 
 ## Supported frameworks
 
@@ -1122,7 +1140,7 @@ In the [terminal sample](#operator-terminals-and-control-server), select **Contr
 
 Here, B disconnected from session #2 and reconnected as #3. Use `All connections` to follow both sessions, or select just #2 to save the traffic before the disconnect. Without terminal registration or with `RecordMessages = false`, the page lists each session separately.
 
-To build your own log or page, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete. Handlers may be called from several threads at once. Operation results do not necessarily arrive in the order the operations were accepted (when the connection drops, failures of operations waiting to be sent can arrive before the failure of the operation being sent). Match the events of one operation by `OperationId`.
+To process traffic directly in C#, subscribe to `Traced` on `DenbunClient` and `DenbunServer`. Handlers run inside the communication loop, so return quickly and never wait inside a handler for a send or a stop to complete. Handlers may be called from several threads at once. Operation results do not necessarily arrive in the order the operations were accepted (when the connection drops, failures of operations waiting to be sent can arrive before the failure of the operation being sent). Match the events of one operation by `OperationId`.
 
 Use `CorrelationId` to group several operations by the incoming server request. The request, communications started in its `Handle` callback in the same process, and the reply share this ID. With `Classify`, tracing starts for `FrameKind.Request` only. Without it, tracing starts for every message passed to `Handle`. The ID stays off the wire. Independent polls do not inherit it.
 
@@ -1167,6 +1185,7 @@ The application controls log destinations, levels and retention. Supply a logger
 - [Denbun.Guide](./samples/Denbun.Guide): Examples from the [device class guide](./docs/device-guide.md), including a made-up mixer with login, notifications and device requests. Its tests are in [tests/Denbun.Samples.Tests](./tests/Denbun.Samples.Tests).
 - [Denbun.Sample.Emulator](./samples/Denbun.Sample.Emulator): A switcher with persistent routing, fault controls and per-connection disconnection from the monitoring page.
 - [Denbun.Sample.WebUI](./samples/Denbun.Sample.WebUI): The monitoring page. Run `dotnet run --project samples/Denbun.Sample.WebUI -- --en` and open http://localhost:8080/.
+- [Denbun.Sample.CustomWebUI](./samples/Denbun.Sample.CustomWebUI/README.en.md) shows traffic from four simulated devices in a [custom dashboard](#build-your-own-dashboard).
 - [Denbun.Sample.NetFramework](./samples/Denbun.Sample.NetFramework): A .NET Framework 4.8 console application.
 
 The design is described in [docs/design.md](./docs/design.md), and the direction and order of future work in [docs/roadmap.md](./docs/roadmap.md) (both in Japanese).

@@ -10,6 +10,8 @@ dotnet run --project samples/Denbun.Sample.CustomWebUI
 
 [Open the dashboard](http://127.0.0.1:8081/). To change the port, append `-- --port 8082` to the command.
 
+![Studio A showing four simulated devices and the selected video switcher’s response times, polls and message history](../../docs/images/webui-custom-en.png)
+
 1. Select a device to see its response times, polls and traffic. The graph plots successful polls in sequence and shows the average and maximum for the same sample.
 2. The recorder skips every sixth reply to `MEDIA`. Select **Errors** to find the timeout and disconnect. Select **Connections** to see it reconnect automatically.
 3. Choose **Pause display** to search a stable view of the history. Polling and recording continue. Resume to see the latest data.
