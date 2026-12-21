@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Studio A · denbun</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="studio.css">
+  <script type="module" src="studio.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <img src="logo.svg" alt="denbun" width="112" height="33">
+      <span class="studio">Studio A</span>
+      <span id="stream" role="status"></span>
+      <time id="clock"></time>
+      <button id="language" title="English / 日本語">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+        <span></span>
+      </button>
+      <button id="fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15"/></svg>
+      </button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <h1 data-label="title"></h1>
+      <span class="demo" data-label="demo"></span>
+      <button id="pause">
+        <svg viewBox="0 0 24 24"><path id="pause-icon" d="M8 5V19M16 5V19"/></svg>
+        <span></span>
+      </button>
+    </div>
+    <p id="banner" hidden></p>
+    <div id="devices" role="group"></div>
+    <template id="device">
+      <button class="device">
+        <svg class="hardware" aria-hidden="true"><use/></svg>
+        <span class="status"></span>
+        <strong></strong>
+        <span class="address"></span>
+        <span class="counts">
+          <svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg><span></span>
+          <svg viewBox="0 0 24 24"><path d="M12 4V20M5 13l7 7 7-7"/></svg><span></span>
+        </span>
+      </button>
+    </template>
+
+    <div id="detail" hidden>
+      <div class="panels">
+        <section id="latency">
+          <div class="row">
+            <h2>
+              <svg viewBox="0 0 24 24"><path d="M2 12H7L10 4 14 20 17 12H22"/></svg>
+              <span data-label="latency"></span>
+            </h2>
+            <span id="selected"></span>
+            <div class="range">
+              <button data-limit="15">15</button>
+              <button data-limit="30" aria-pressed="true">30</button>
+              <button data-limit="60">60</button>
+            </div>
+          </div>
+          <div class="metrics">
+            <span><b id="latest"></b> ms</span>
+            <span><span data-label="avg"></span> <b id="mean"></b> ms</span>
+            <span><span data-label="max"></span> <b id="max"></b> ms</span>
+          </div>
+          <div id="plot">
+            <svg id="chart" role="img">
+              <defs>
+                <linearGradient id="fade" x2="0" y2="1">
+                  <stop stop-color="currentColor" stop-opacity=".32"/>
+                  <stop offset="1" stop-color="currentColor" stop-opacity=".01"/>
+                </linearGradient>
+              </defs>
+              <g id="grid"></g>
+              <path id="area" fill="url(#fade)"/>
+              <path id="curve" fill="none" stroke="currentColor" stroke-width="2.2"/>
+              <circle id="tip" r="4.5" fill="currentColor"/>
+              <g id="marker" visibility="hidden">
+                <line stroke="currentColor" stroke-dasharray="3 3"/>
+                <circle r="4" fill="currentColor"/>
+              </g>
+            </svg>
+            <span class="empty" data-label="waiting"></span>
+            <output hidden></output>
+          </div>
+        </section>
+        <section id="polls">
+          <h2>
+            <svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4V9H15M20 13a8 8 0 0 1-14 4l-2-2M4 20V15H9"/></svg>
+            <span data-label="polls"></span>
+          </h2>
+          <div id="poll-list"></div>
+        </section>
+      </div>
+
+      <section id="history">
+        <div class="row">
+          <h2>
+            <svg viewBox="0 0 24 24"><path d="M3 6H5M9 6H21M3 12H5M9 12H21M3 18H5M9 18H21"/></svg>
+            <span data-label="history"></span>
+          </h2>
+          <label class="search">
+            <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="M15 15 21 21"/></svg>
+            <input id="search" type="search" autocomplete="off">
+          </label>
+          <select id="filter">
+            <option value="all" data-label="all"></option>
+            <option value="errors" data-label="errors"></option>
+            <option value="events" data-label="events"></option>
+          </select>
+        </div>
+        <table>
+          <thead><tr>
+            <th data-label="time"></th><th data-label="sent"></th><th data-label="received"></th>
+            <th data-label="latency"></th><th data-label="result"></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="empty" hidden data-label="empty"></p>
+        <button hidden id="more" data-label="more"></button>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

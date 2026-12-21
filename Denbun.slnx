@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/samples/">
     <Project Path="samples/Denbun.Guide/Denbun.Guide.csproj" />
+    <Project Path="samples/Denbun.Sample.CustomWebUI/Denbun.Sample.CustomWebUI.csproj" />
     <Project Path="samples/Denbun.Sample.Emulator/Denbun.Sample.Emulator.csproj" />
     <Project Path="samples/Denbun.Sample.Monitor/Denbun.Sample.Monitor.csproj" />
     <Project Path="samples/Denbun.Sample.NetFramework/Denbun.Sample.NetFramework.csproj" />
