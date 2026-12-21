@@ -65,7 +65,10 @@ public sealed class DenbunBuilder
   /// </remarks>
   /// <param name="section"><c>Clients</c> を含むセクション(例: <c>Denbun</c>)。</param>
   /// <exception cref="FormatException">
-  /// <c>Clients</c> がないか空の場合、<c>Clients</c> の中に <c>Name</c> がある場合、項目や値に誤りがある場合。
+  /// <c>Clients</c> がないか空の場合、クライアントに <c>Name</c> を指定した場合、設定のキーや値の変換に誤りがある場合。
+  /// </exception>
+  /// <exception cref="ArgumentException">
+  /// 名前が登録済みの場合や、読み込んだ設定が登録時の検証に失敗した場合（<c>Framing</c> の未指定など）。
   /// </exception>
   public DenbunBuilder AddFromConfiguration(IConfigurationSection section)
   {

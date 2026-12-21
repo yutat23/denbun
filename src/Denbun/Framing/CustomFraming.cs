@@ -8,7 +8,8 @@ namespace Denbun;
 /// <param name="received">まだ電文として切り出していない受信データ(<c>ReadOnlySpan&lt;byte&gt;</c>)。先頭が、次の電文の始まり。</param>
 /// <returns>先頭の電文の全長(バイト数)。ヘッダーや検査値も含める。</returns>
 /// <remarks>
-/// 受信処理の中で呼ばれるため、すぐに返すこと。長さが不正なら例外を投げる。どちらの場合も、接続を作り直す。
+/// 受信処理の中で呼ばれるため、すぐに返すこと。受信バイト数が上限未満のときに null を返すと追加の受信を待つ。
+/// 例外を投げた場合、全長が 1 バイト未満または上限を超えた場合、上限まで受信しても null の場合は接続を閉じる。
 /// </remarks>
 public delegate int? FrameLengthReader(ReadOnlySpan<byte> received);
 

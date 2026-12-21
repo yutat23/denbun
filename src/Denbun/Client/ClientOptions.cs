@@ -148,7 +148,7 @@ public sealed class ClientOptions
 
   /// <summary>
   /// 何も受信しないままこの時間が過ぎたら接続を閉じ、再接続の設定に従う。null(既定)は無効。
-  /// こちらから照会せず、機器が一定の間隔で送ってくる電文(生存確認の要求や通知)で、機器が動いていることを確かめる場合に使う。
+  /// こちらから照会せず、機器が一定の間隔で送ってくる電文(ヘルスチェックの要求や通知)で、機器が動いていることを確かめる場合に使う。
   /// </summary>
   /// <remarks>
   /// <para>
@@ -173,7 +173,7 @@ public sealed class ClientOptions
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
-  /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
+  /// <summary>通常の送受信を Information で記録する。false の場合は Debug。警告にも電文の内容が含まれる場合がある。内容を伏せるには <see cref="SuppressMessageContent"/> を使う。</summary>
   public bool LogMessages { get; set; }
 
   /// <summary>電文の内容を本体ログと監視画面に残さない。警告や例外にも適用し、LogMessages より優先する。</summary>
@@ -207,7 +207,7 @@ public sealed class ClientOptions
   /// </remarks>
   public Func<Frame, FrameKind>? Classify { get; set; }
 
-  /// <summary>設定ファイルから読み込む。不明な項目や値の誤りは例外にする。</summary>
+  /// <summary>設定を読み込み、不明な項目や値の変換失敗を検出する。クライアントの作成時や DI 登録時に、設定の範囲や組み合わせも検証する。</summary>
   public static ClientOptions FromConfiguration(IConfigurationSection section)
       => ConfigurationReader.ReadClient(section);
 

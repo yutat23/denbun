@@ -224,7 +224,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   }
 
   /// <param name="operation">機器が拒否した操作。</param>
-  /// <param name="exception">呼び出し側に伝えた例外。</param>
+  /// <param name="exception">操作の結果を記録するための例外。</param>
   /// <param name="elapsed">送信を始めてからの時間。</param>
   public void Rejected(Operation operation, DeviceException exception, TimeSpan elapsed)
   {
@@ -239,11 +239,11 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   /// <summary>仕様書と見比べられるよう、解釈できなかった応答をそのまま残す。例外は、続く切断の記録に残る。</summary>
   public void Uninterpretable(Response response)
       => logger.LogWarning(
-          "{Name}: Could not parse the response. Reconnecting: {Response}",
+          "{Name}: Could not parse the response. Closing connection: {Response}",
           options.Name, string.Join(" ", response.Frames.Select(static f => ControlText.Escape(f.ToString()))));
 
   /// <param name="operation">失敗した操作。</param>
-  /// <param name="exception">呼び出し側に伝えた例外。</param>
+  /// <param name="exception">操作の結果を記録するための例外。</param>
   /// <param name="elapsed">送信を始めてからの時間。始めていなければ null。</param>
   public void Failed(Operation operation, Exception exception, TimeSpan? elapsed = null)
   {

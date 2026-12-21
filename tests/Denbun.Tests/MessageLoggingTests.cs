@@ -39,6 +39,27 @@ public class MessageLoggingTests
   }
 
   [Fact]
+  public async Task 通常のログがDebugでも解析失敗は応答を警告に含め自動再接続を前提にしない()
+  {
+    var log = new ListLogger<DenbunClient>();
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = IPAddress.Loopback,
+      Framing = Create.CrFraming,
+    });
+    server.Handle((_, _, _) => Task.FromResult(Reply.Text("BAD_REPLY")));
+    await server.StartAsync();
+    await using var client = Create.Started(server.Port, o => o.AutoReconnect = false, log);
+    await client.WaitForConnectionAsync();
+    var invalid = Request.Create("QUERY").Parse<bool>(_ => throw new FormatException());
+    var error = await Create.FailureAsync(client.RequestAsync(invalid));
+    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
+    Assert.Contains(log.Entries, e => e.Level == LogLevel.Warning
+        && e.Message.Contains("Closing connection", StringComparison.Ordinal)
+        && e.Message.Contains("BAD_REPLY", StringComparison.Ordinal));
+  }
+
+  [Fact]
   public void 破棄と接続拒否の件数は残す()
   {
     var log = new ListLogger<DenbunServer>();

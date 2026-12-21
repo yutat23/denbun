@@ -119,7 +119,7 @@ public sealed partial class Session
 
   private async Task AcquireWriterAsync(bool isReply, CancellationToken token)
   {
-    // 返信は受信処理で直列化され、要求は別の待ち行列に上限がある。
+    // 返信は受信処理で直列化され、要求は別のキューに上限がある。
     if (isReply)
     {
       await _sending.WaitAsync(token).ConfigureAwait(false);

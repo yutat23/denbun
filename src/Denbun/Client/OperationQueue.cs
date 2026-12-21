@@ -237,7 +237,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   }
 
   /// <summary>
-  /// 接続の終わりを確定し、その時点で送信を待っている操作を同じ待ち行列のロックの中で取り出す。
+  /// 接続の終わりを確定し、その時点で送信を待っている操作を同じキューのロックの中で取り出す。
   /// 確定より前に並んだ操作だけが失敗し、後に並んだ操作は次の接続を待つ。
   /// </summary>
   /// <param name="end">

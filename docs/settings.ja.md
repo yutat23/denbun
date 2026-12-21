@@ -14,9 +14,9 @@
 | 切断時に送信待ちの指示を破棄 | `FailPendingOnDisconnect = true` |
 | 手動切替だけを今の接続に限定し、照会は復旧まで待たせる | [要求ごとに接続条件を選ぶ](#要求ごとの上書きと-poll) |
 | 接続直後に照会せず、最初の 1 回も登録間隔を待つ | `PollOnConnect = false` |
-| TCP の生存確認を無効化 | JSON で `"TcpKeepAlive": false`、C# で `TcpKeepAlive = null` |
+| TCP KeepAliveを無効化 | JSON で `"TcpKeepAlive": false`、C# で `TcpKeepAlive = null` |
 
-表の既定値は設定を省略した場合の値です。`null` は C# での未指定を表します。JSON では省略してください。時間は `"時:分:秒"` で、500 ミリ秒なら `"00:00:00.500"` と書きます。通常の期限と待ち時間は 1～2,147,483,647 ミリ秒。`SendInterval` は 0 も指定できます。TCP KeepAlive の時間は秒単位です。
+表の既定値は設定を省略した場合の値です。`null` は C# での未指定を表します。JSON では省略してください。時間は `"時:分:秒"` で、500 ミリ秒なら `"00:00:00.500"` と書きます。通常の期限と待ち時間は 1～2,147,483,647 ミリ秒。`SendInterval` と `ReconnectJitter` は 0 で無効にできます。WebUI の処理時間の警告設定は 1 ミリ秒以上または `null` で、通信の期限と同じ上限はありません。TCP KeepAlive の時間は秒単位です。
 
 ## 設定例
 
@@ -64,6 +64,8 @@ builder.Services.AddSingleton(_ => new DenbunServer(
 builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 ```
 
+この例は `FailIfNotConnected = true` のため、接続が完了する前の要求は失敗します。起動直後に操作する場合は、ホストまたは `client.Start()` で接続を開始した後、`await client.WaitForConnectionAsync(ct)` で接続を待ちます。接続完了後も送信までに切断される可能性があります。
+
 `AddFromConfiguration` は `Clients` のキーを名前として使います。各クライアントの中に `Name` を書くとエラーです。単独で読み込む場合は `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:switcher"))` を使います。サーバーの `Handle` の登録と開始・停止はアプリで行います。[3 階層サンプル](../samples/Denbun.Sample.Terminals/Program.cs)の `ServerLifetime` が一例です。
 
 クライアントごとの設定、サーバー設定、監視画面の設定を読み込むとき、未知の項目や変換できない値を検出します。`AddFromConfiguration` は `Clients` と同じ階層の項目のうち、`StartWithHost` だけを誤設定として検出します。手動で接続を開始する場合は、`AddDenbun` のコールバックで `d.AddFromConfiguration(...)` の前に `d.StartWithHost = false;` を指定します。ほかの同階層の項目は読み取りません。
@@ -94,7 +96,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `PollOnConnect` | `true` | 接続・再接続・接続中の登録直後に初回の Poll を実行する。 |
 | `FrameAssemblyTimeout` | `null` | 未完の電文を検出してから完成までの期限。省略で無効。追加受信では延長しない。 |
 | `ReceiveIdleTimeout` | `null` | 無受信で接続を閉じるまでの時間。省略で無効。 |
-| `TcpKeepAlive` | `true` | TCP の生存確認。詳細は下の表。C# では既定で設定オブジェクトを生成する。 |
+| `TcpKeepAlive` | `true` | TCP KeepAlive。詳細は下の表。C# では既定で設定オブジェクトを生成する。 |
 | `QueueTimeout` | `00:00:10` | 通常操作の受付から送信開始まで。接続待ちを含み、再接続でも延長しない。 |
 | `ResponseTimeout` | `00:00:05` | 送信開始から応答がそろうまで。片道送信では書き込み期限。電文間の送信間隔を除き、書き込み時間を含む。期限後に後続電文の送信は開始しない。 |
 | `SendInterval` | `00:00:00` | 前回の書き込み完了と応答受信の遅い方から次の書き込みまで。0 は間隔なし。 |
@@ -103,7 +105,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `NotificationOverflow` | `DropIncoming` | 満杯時の動作。`DropOldest` または `Disconnect` に変更可能。 |
 | `MaxResponseFrames` | `1000` | 1 要求に対する応答の最大電文数。1 以上。 |
 | `Classify` | `null` | コードのみ。応答・通知・要求・無視を分類。省略すると応答待ち中の受信は応答扱い。 |
-| `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
+| `LogMessages` | `false` | 通常の送受信ログは `true` で Information、`false` で Debug。警告には電文の内容が含まれる場合がある。内容を伏せるには `SuppressMessageContent` を使う。 |
 | `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
 
 ### 通知キュー
@@ -113,7 +115,7 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 - 同じ機器の現在値が繰り返し届く場合は、`options.MaxQueuedNotifications = 1;` と `options.NotificationOverflow = NotificationOverflowPolicy.DropOldest;` を指定すると、処理待ちには最新の 1 件だけが残ります。通知種別が複数あってもキューは共通です。
 - 再接続後に履歴を取得できる機器では、`Disconnect` を選ぶと、新着通知を破棄して接続を閉じます。応答待ちの操作は通常の切断と同様に扱います。再接続する場合、処理が追いつかない間に接続を繰り返さないよう、少なくとも `ReconnectInitialDelay` を待ち、送信待ちの操作があっても短縮しません。満杯が続けば再び切断するため、履歴取得と通知処理の負荷を確認してください。処理中と処理待ちの通知は接続をまたぐため、`Frame.ConnectionNumber` で区別してください。
 
-`GetSnapshot().DroppedNotifications` は満杯で破棄した件数です。切断で未読のまま失った通知は含みません。どの方式でも欠落した警報の復元には、機器側の履歴取得や再配信が必要です。`StateChanged` の待ち行列やサーバーの受信処理には適用しません。
+`GetSnapshot().DroppedNotifications` は満杯で破棄した件数です。切断で未読のまま失った通知は含みません。どの方式でも欠落した警報の復元には、機器側の履歴取得や再配信が必要です。`StateChanged` のキューやサーバーの受信処理には適用しません。
 
 ### 再接続と停止
 
@@ -172,15 +174,15 @@ builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 | `MaxConnections` | `null` | 同時接続数。省略で無制限。1 以上を指定。登録中も数え、超えた新規接続を閉じる。 |
 | `FrameAssemblyTimeout` | `null` | 未完の電文を検出してから完成までの期限。省略で無効。追加受信では延長しない。 |
 | `ReceiveIdleTimeout` | `null` | 無受信で切断。省略で無効。処理待ちで受信を止めている時間を除く。 |
-| `TcpKeepAlive` | `true` | 受け付けた接続に適用する TCP の生存確認。 |
+| `TcpKeepAlive` | `true` | 受け付けた接続に適用する TCP KeepAlive。 |
 | `MaxQueuedSends` | `1000` | 1 接続で書き込みを待てる片道送信の上限（1 以上）。個別・一斉送信、文字列・バイト列で共有。超過はその接続だけ `QueueFull` / `NotSent`。一斉送信では `Failures` に入る。書き込み中の 1 件と返信は除き、応答を待つ要求には `MaxQueuedOperations` が適用される。 |
 | `SendTimeout` | `00:00:10` | 返信・通知などの書き込み期限。超えるとその接続を閉じる。 |
 | `QueueTimeout` | `00:00:10` | サーバーからの要求が送信の順番を待てる時間。 |
 | `ResponseTimeout` | `00:00:05` | サーバーからの要求を送信し始めてから応答がそろうまで。 |
 | `MaxQueuedOperations` | `1000` | 接続ごとに送信待ちにできる要求数。1 以上。 |
 | `MaxResponseFrames` | `1000` | サーバーからの 1 要求に対する応答電文数の上限。1 以上。 |
-| `DisconnectGracePeriod` | `00:00:05` | `Classify` 省略時、相手の切断後に受信済みの電文を処理する猶予時間。経過後は実行中の処理にキャンセルを通知する。処理は強制終了しない。 |
-| `LogMessages` | `false` | 電文ログを Information で出す。false は Debug。 |
+| `DisconnectGracePeriod` | `00:00:05` | `Classify` 省略時、相手が正常に送信を終了した後（EOF）に受信済みの電文を処理する猶予時間。通信例外での切断には適用しない。経過後は実行中の処理にキャンセルを通知する。処理は強制終了しない。 |
+| `LogMessages` | `false` | 通常の送受信ログは `true` で Information、`false` で Debug。警告には電文の内容が含まれる場合がある。内容を伏せるには `SuppressMessageContent` を使う。 |
 | `SuppressMessageContent` | `false` | 本体ログと監視画面で電文を伏せる。警告・エラーを含め、ログに例外や電文の値を渡さない。 |
 
 サーバーは接続を受け付けます。再接続はクライアント側で指定します。切断したセッションの未送信要求は新しい接続に引き継ぎません。端末の登録と認証の判定、`Handle`、`Reply.WithOutcome` による操作結果の指定はコードで行います。
@@ -238,6 +240,6 @@ TCP KeepAlive は無通信時に OS が接続を確認します。設定値か�
 
 ![監視画面の切替器に適用中の設定](images/webui-settings.png)
 
-`RecordMessages` は監視画面の表示・記録と手動送信のログに適用されます。本体の `LogMessages` は送受信電文のログレベルを指定します（`true` で Information、`false` で Debug）。接続先ごとに `SuppressMessageContent = true` を指定すると、両方の設定に優先して、その接続先の電文内容を非表示にします。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。
+`RecordMessages` は監視画面の表示・記録と手動送信のログに適用されます。応答の解析に失敗すると、`LogMessages = false` でも警告に電文の内容が含まれる場合があります。本体の `LogMessages` は通常の送受信のログレベルを指定します（`true` で Information、`false` で Debug）。接続先ごとに `SuppressMessageContent = true` を指定すると、両方の設定に優先して、その接続先の電文内容を非表示にします。アプリが受け取る電文、例外、`Traced`、独自のログには適用されません。
 
 定期照会の表示名は常に表示されるため、機密情報を含めないでください。成功した定期照会の履歴は接続先ごとに直近 60 回まで保持します。アプリの終了時に履歴は消去されます。[監視画面の公開範囲と送信の制限](../src/Denbun.WebUI/README.md#他の-pc-から開くとき)

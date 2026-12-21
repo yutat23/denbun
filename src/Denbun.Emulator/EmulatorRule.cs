@@ -20,7 +20,7 @@ public enum EmulatorFault
 }
 
 /// <summary>機器 1 台で共有する設定。対象になるのは、機器の処理が返信を返した要求だけ。</summary>
-/// <param name="Fault">再現する異常。既定は正常。</param>
+/// <param name="Fault">再現する異常。既定の None を使う場合、ほかの項目もすべて既定値にする。</param>
 /// <param name="Once">異常が発生したら正常に戻す。複数の接続を通じて 1 回だけ。</param>
 /// <param name="ProbabilityPercent">対象の要求ごとに異常を起こす確率。1～100%。</param>
 /// <param name="DelayMilliseconds">Delay の場合だけ 1～600000 ミリ秒を指定する。</param>

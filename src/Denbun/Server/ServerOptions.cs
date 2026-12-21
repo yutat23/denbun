@@ -55,7 +55,8 @@ public sealed class ServerOptions
   public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
   /// <summary>
-  /// <see cref="Classify"/> を省略した場合に、相手が切断してから届いている電文の処理を続ける時間。
+  /// <see cref="Classify"/> を省略した場合に、相手が正常に送信を終了した後（EOF）も受信済みの電文の処理を続ける時間。
+  /// 通信例外で切断した場合はこの猶予を設けない。
   /// 過ぎると、受信処理に渡した <see cref="CancellationToken"/> をキャンセルする。
   /// </summary>
   public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(5);
@@ -86,7 +87,7 @@ public sealed class ServerOptions
   /// <summary>TCP レベルの KeepAlive。null にすると無効。</summary>
   public TcpKeepAliveOptions? TcpKeepAlive { get; set; } = new();
 
-  /// <summary>電文の内容を Information で記録する。false の場合は Debug。</summary>
+  /// <summary>通常の送受信を Information で記録する。false の場合は Debug。警告にも電文の内容が含まれる場合がある。内容を伏せるには <see cref="SuppressMessageContent"/> を使う。</summary>
   public bool LogMessages { get; set; }
 
   /// <summary>電文の内容を本体ログと監視画面に残さない。警告や例外にも適用し、LogMessages より優先する。</summary>
@@ -99,7 +100,7 @@ public sealed class ServerOptions
   /// <summary>受信を止めたまま、処理が 1 件も進まない場合に切断するまでの時間。</summary>
   internal TimeSpan BacklogTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
-  /// <summary>設定ファイルから読み込む。不明な項目や値の誤りは例外にする。</summary>
+  /// <summary>設定を読み込み、不明な項目や値の変換失敗を検出する。サーバーの作成時に、設定の範囲や組み合わせも検証する。</summary>
   public static ServerOptions FromConfiguration(IConfigurationSection section)
       => ConfigurationReader.ReadServer(section);
 

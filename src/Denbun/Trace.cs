@@ -8,7 +8,7 @@ public enum TraceKind
   /// <summary>接続した。クライアントでは機器に、サーバーでは相手から。</summary>
   Connected,
 
-  /// <summary>クライアントが接続に失敗した。成功するまで繰り返される。</summary>
+  /// <summary>接続または初期化に失敗した。再試行の有無は再接続設定と初期化処理に従う。</summary>
   ConnectFailed,
 
   /// <summary>接続が終わった。理由は <see cref="TraceEventArgs.Error"/>。</summary>
@@ -23,7 +23,7 @@ public enum TraceKind
   /// <summary>クライアントまたはセッションの操作が成功した。</summary>
   Completed,
 
-  /// <summary>機器が要求を拒否した。<see cref="DeviceException"/> が呼び出し側に届いた。</summary>
+  /// <summary>応答の解析で <see cref="DeviceException"/> が発生した。送信後に呼び出し側がキャンセル済みでも記録される。</summary>
   Rejected,
 
   /// <summary>クライアントまたはセッションの操作が失敗した。送信する前の失敗も含むが、開始していないクライアントへの要求は含まない。</summary>

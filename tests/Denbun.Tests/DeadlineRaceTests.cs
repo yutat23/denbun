@@ -43,7 +43,7 @@ public class DeadlineRaceTests
       return r.Last.Text;
     }));
 
-    // 期限切れの判定は、待ち行列のロックを取ってから応答がそろったかを確かめる。そのロックを試験の側で持ち続ける
+    // 期限切れの判定は、キューのロックを取ってから応答がそろったかを確かめる。そのロックを試験の側で持ち続ける
     var entered = new ManualResetEventSlim();
     using var release = new ManualResetEventSlim();
     Task? holding = null;
@@ -63,7 +63,7 @@ public class DeadlineRaceTests
       locked.Set();
       Assert.Equal("P", await link.ReadAsync());
 
-      // 期限を十分に過ぎてから正常な応答を返す。応答の受け付けは待ち行列のロックを使わないので、判定より先に済む
+      // 期限を十分に過ぎてから正常な応答を返す。応答の受け付けはキューのロックを使わないので、判定より先に済む
       await Task.Delay(Timeout * 2);
       await link.WriteAsync("ok\r");
       await received.Task.WaitAsync(Wait.Limit);

@@ -118,10 +118,11 @@ public sealed class Request
   /// <remarks>
   /// 例外の種類で、その後の動きが変わる。
   /// <list type="bullet">
-  /// <item><see cref="DeviceException"/>: 機器が拒否した。そのまま呼び出し側に届き、接続は維持される。</item>
-  /// <item>それ以外: 応答を解釈できない。呼び出し側には <see cref="DenbunException"/>(<see cref="DenbunFailure.ProtocolViolation"/>)が届き、
-  /// 応答の取り違えを次の操作に持ち越さないよう、接続を作り直す。</item>
+  /// <item><see cref="DeviceException"/> は機器の拒否を表す。接続を維持し、この例外を返す。</item>
+  /// <item>その他の例外は <see cref="DenbunException"/>（<see cref="DenbunFailure.ProtocolViolation"/>）に変換する。
+  /// 応答の取り違えを防ぐため接続を閉じ、再接続の設定に従う。</item>
   /// </list>
+  /// 送信後に呼び出し側の待機がキャンセルされた場合も応答の解析は続く。記録には解析結果が残り、呼び出し側のキャンセル結果は変わらない。
   /// 値を返すと、操作は成功として記録される。機器の拒否や予想外の応答も、この処理の中で判定する。
   /// 本文だけを返して呼び出し側で判定すると、拒否でもトレースと監視画面では成功のままになり、予想外の応答でも接続は作り直されない。
   /// </remarks>
@@ -194,7 +195,7 @@ public sealed class Response
     Frames = Array.AsReadOnly(frames.ToArray());
   }
 
-  /// <summary>操作中に届いた電文。届いた順に並ぶ。</summary>
+  /// <summary>この操作の応答に分類された電文を受信順に並べたもの。先行電文への応答を含み、通知や機器からの要求は含まない。</summary>
   public IReadOnlyList<Frame> Frames { get; }
 
   /// <summary>応答の最後の電文。先行電文への応答も含めた一覧は <see cref="Frames"/>。</summary>

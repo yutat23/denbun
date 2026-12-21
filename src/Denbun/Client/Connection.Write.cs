@@ -91,7 +91,7 @@ internal sealed partial class Connection
 
         if (exchange is not null)
         {
-          // 期限の監視側が待ち行列のロックを待っていても、次の電文は書き始めない。
+          // 期限の監視側がキューのロックを待っていても、次の電文は書き始めない。
           if (exchange.DeadlineElapsed)
           {
             throw new TimeoutException("The response deadline elapsed before the next message.");
@@ -130,7 +130,7 @@ internal sealed partial class Connection
         }
         else
         {
-          // 最初の送信の記録は、待ち行列のロックを抜けた ExecuteAsync で残す
+          // 最初の送信の記録は、キューのロックを抜けた ExecuteAsync で残す
           await exchange.Logged.Task.ConfigureAwait(false);
           write = await StartWriteAsync(parts[i], exchange, isLast).ConfigureAwait(false);
           _monitor.Sending(exchange.Operation, i);

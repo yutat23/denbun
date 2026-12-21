@@ -16,7 +16,7 @@
 | Wait one interval before polling after each connection | `PollOnConnect = false` |
 | Disable TCP probes | `"TcpKeepAlive": false` in JSON, `TcpKeepAlive = null` in C# |
 
-Defaults apply when you omit a setting. `null` in the tables describes an unset C# property. Omit that key in JSON. Write durations as `"hh:mm:ss"`, for example `"00:00:00.500"` for 500 milliseconds. Ordinary timeouts and intervals accept 1 to 2,147,483,647 milliseconds. `SendInterval` also accepts zero. TCP probe settings use whole seconds.
+Defaults apply when you omit a setting. `null` in the tables describes an unset C# property. Omit that key in JSON. Write durations as `"hh:mm:ss"`, for example `"00:00:00.500"` for 500 milliseconds. Ordinary timeouts and intervals accept 1 to 2,147,483,647 milliseconds. Zero disables `SendInterval` and `ReconnectJitter`. WebUI processing warning thresholds accept `null` or at least one millisecond without the timeout upper limit. TCP probe settings use whole seconds.
 
 ## Example
 
@@ -64,6 +64,8 @@ builder.Services.AddSingleton(_ => new DenbunServer(
 builder.Services.AddDenbunWebUI(builder.Configuration.GetSection("WebUI"));
 ```
 
+With `FailIfNotConnected = true` in this example, requests fail before the connection is ready. For startup requests, start the host or call `client.Start()`, then use `await client.WaitForConnectionAsync(ct)` before sending. The connection can still drop before the send.
+
 `AddFromConfiguration` uses each key under `Clients` as the name. A `Name` inside a client section is an error. To load just one client, use `ClientOptions.FromConfiguration(builder.Configuration.GetSection("Denbun:Clients:switcher"))`. The application registers a handler and starts and stops the server. See `ServerLifetime` in the [three-tier sample](../samples/Denbun.Sample.Terminals/Program.cs).
 
 Unknown keys and unreadable values are checked within each client, server and Web UI configuration section. Among siblings of `Clients`, `AddFromConfiguration` rejects `StartWithHost` and ignores other keys. For manual startup, set `d.StartWithHost = false;` inside the `AddDenbun` callback before calling `d.AddFromConfiguration(...)`.
@@ -103,7 +105,7 @@ To apply file changes, reload the options and create a new instance. `client.Get
 | `NotificationOverflow` | `DropIncoming` | Use `DropOldest` or `Disconnect` to change how the client handles a full queue. |
 | `MaxResponseFrames` | `1000` | Maximum response frames per request, at least 1. |
 | `Classify` | `null` | Code only. Identify responses, notifications, requests and ignored frames. Otherwise all frames arriving while awaiting a response count toward it. |
-| `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
+| `LogMessages` | `false` | Log normal traffic at Information when true, Debug when false. Warnings can still include message content. Use `SuppressMessageContent` to hide it. |
 | `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
 
 ### Notification queue
@@ -179,8 +181,8 @@ These failures all have delivery state `NotSent`. Before checking a terminal ID 
 | `ResponseTimeout` | `00:00:05` | Deadline from the start of a server request to its complete response. |
 | `MaxQueuedOperations` | `1000` | Maximum queued requests per connection, at least 1. |
 | `MaxResponseFrames` | `1000` | Maximum response frames per server request, at least 1. |
-| `DisconnectGracePeriod` | `00:00:05` | With `Classify` omitted, the time allowed to handle received frames after the peer disconnects. On expiry, denbun signals cancellation without forcibly terminating the handler. |
-| `LogMessages` | `false` | Log messages at Information when true, Debug when false. |
+| `DisconnectGracePeriod` | `00:00:05` | With `Classify` omitted, the time allowed to handle received frames after the peer finishes sending normally (EOF). Transport errors bypass this grace period. On expiry, denbun signals cancellation without forcibly terminating the handler. |
+| `LogMessages` | `false` | Log normal traffic at Information when true, Debug when false. Warnings can still include message content. Use `SuppressMessageContent` to hide it. |
 | `SuppressMessageContent` | `false` | Hide message content in library logs and the monitoring page. Omit exceptions and message fields even for warnings and errors. |
 
 Servers accept connections. Configure reconnection on the client. Unsent requests never carry over from a disconnected server session to a new one. Use code for terminal identity and authentication, `Handle`, and outcomes set with `Reply.WithOutcome`.
@@ -236,6 +238,6 @@ Select a target and click **Active settings** to view its settings and the monit
 
 ![Settings for the switcher in the monitoring page](images/webui-settings-en.png)
 
-`RecordMessages` controls what the monitoring page displays and records, including the content of manual send logs. The library uses `LogMessages` to set the log level for message content (Information for `true`, Debug for `false`). Setting `SuppressMessageContent = true` for a target hides its message content in both places regardless of those settings. Application code still receives the original messages, exceptions and `Traced` events. Configure application logging separately.
+`RecordMessages` controls what the monitoring page displays and records, including the content of manual send logs. Warnings about unparseable replies can include the reply even with `LogMessages = false`. The library uses `LogMessages` to set the log level for normal traffic (Information for `true`, Debug for `false`). Setting `SuppressMessageContent = true` for a target hides its message content in both places regardless of those settings. Application code still receives the original messages, exceptions and `Traced` events. Configure application logging separately.
 
 Poll names remain visible, so keep secrets out of them. The page retains up to 60 successful polls per target. History is lost when the application exits. [Remote access and sending restrictions](../src/Denbun.WebUI/README.en.md#remote-access)
