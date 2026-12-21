@@ -72,11 +72,11 @@ Here `StartAsync` propagates an `IOException` if the port is busy. Handle it if 
 
 ## Inspect a connection
 
-Select a target and open **Active settings** to inspect the [configured defaults](../../docs/settings.md#webuioptions). This read-only view shows connection settings, including reconnection, TCP keepalive, timeouts, polling on connect, terminal registration and connection limits where applicable. Per-request overrides and OS adjustments are outside its scope. The passphrase is always hidden.
+Select a target and open **Active settings** to inspect the [client](../../docs/settings.md#clientoptions) or [server](../../docs/settings.md#serveroptions) settings. This read-only view shows connection settings, including reconnection, TCP keepalive, timeouts, polling on connect, terminal registration and connection limits where applicable. Per-request overrides and OS adjustments are outside its scope. The operation token (`SendToken`) used for manual sends and emulator controls is always hidden.
 
 ![Active settings](../../docs/images/webui-settings-en.png)
 
-- **Stopped · restart required** indicates that reconnection was disabled or retries ran out. If you call `ui.Add(client)` after an automatic stop, the monitor shows the reason subject to the message visibility settings. History begins when you add the client. After resolving the problem, call `client.Start()` in your application.
+- **Stopped · restart required** indicates that reconnection was disabled, retries ran out or initialization stopped retries with `session.StopReconnect()`. If you call `ui.Add(client)` after an automatic stop, the monitor shows the reason subject to the message visibility settings. History begins when you add the client. After resolving the problem, call `client.Start()` in your application.
 - Consecutive connection failures with the same cause share one row. Distinct causes or hidden device explanations that cannot be compared stay separate.
 - For a partial message, check the byte count, elapsed time and terminator. For example, sending `ROUTES` followed by CR to the [sample switcher](../../samples/Denbun.Sample.Emulator/README.en.md) leaves `ROUTES<CR>` pending because the device expects LF. Set your TCP client to LF and reconnect to clear the partial message.
 - Previews contain up to 64 bytes and disappear on completion or disconnect. Brief waits may fall between updates, which occur about every half second. See also `client.GetSnapshot().Pending` and `session.Pending`.
@@ -146,15 +146,17 @@ For an audit trail, configure the host logger or pass a configured `ILoggerFacto
 ## Remote access
 
 - The dedicated port has no viewer authentication or encryption. Limit access to trusted viewers. For HTTPS and authentication, host the page in your ASP.NET Core app.
-- `AllowSend` and `AllowEmulatorControl` both default to `false`. Enabling either on a non-loopback dedicated listener requires `SendToken`. A passphrase authorizes actions, not viewing.
-- With `MapDenbunWebUI`, actions also require a configured passphrase or a user authenticated by the application.
+- `AllowSend` and `AllowEmulatorControl` both default to `false`. Enabling either on a non-loopback dedicated listener requires `SendToken`. The operation token authorizes actions. Restrict access to the page separately. Empty or whitespace-only tokens are invalid.
+- With `MapDenbunWebUI`, actions also require a configured operation token or a user authenticated by the application.
 - Behind a reverse proxy, set `SendToken` even for a loopback listener. Authenticate viewers at the proxy, serve over HTTPS and forward the upstream `Host` as `localhost`.
 
 ## Send messages
 
-Select a text client. Leave **Wait for response** checked unless the command never produces a reply, even on error. A late reply can be mistaken for the next response. The checkbox resets when you change targets or the application restarts. `Framing.Custom` targets have no text send control.
+Select a text client. **Wait for one response** advances to the next line after the first response frame, even if the device rejected the command. For multi-frame replies, [define a completion condition with `Until`](../../README.md#receiving-multiple-response-messages) in your application. Sending those commands manually risks matching a remaining frame to another request or poll.
 
-Each line uses the original destination, connection number, passphrase and response setting. The page waits for one result before sending the next line. A change of connection cancels the remaining lines. If the monitoring stream disconnects or the page receives no update or heartbeat for 45 seconds, sending is disabled until the page receives the latest state. An interrupted batch stops permanently. The page does not send the remaining lines when monitoring resumes or automatically retry earlier lines.
+Leave **Wait for one response** checked unless the command never produces a reply, even on error. A late reply can be mistaken for the next response. The checkbox resets when you change targets or the application restarts. `Framing.Custom` targets have no text send control.
+
+Each line uses the original destination, connection number, operation token and response setting. The page waits for one result before sending the next line. A change of connection cancels the remaining lines. If the monitoring stream disconnects or the page receives no update or heartbeat for 45 seconds, sending is disabled until the page receives the latest state. An interrupted batch stops permanently. The page does not send the remaining lines when monitoring resumes or automatically retry earlier lines.
 
 | Result | Meaning |
 |---|---|

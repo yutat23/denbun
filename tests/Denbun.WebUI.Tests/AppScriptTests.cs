@@ -203,11 +203,17 @@ public class AppScriptTests
     engine.Execute("const full = {kind:'failed', reason:'QueueFull', error:'Queue capacity 10'};");
     Assert.Contains("待ちが多すぎる", engine.Evaluate("sendResultText(full)").AsString());
     Assert.Contains("待ちが多すぎる (Queue capacity 10)", engine.Evaluate("exportLines(full)[0]").AsString());
-    Assert.Contains("合言葉", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
+    Assert.Contains("操作用トークン", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
+    Assert.Equal("操作用トークン", engine.Evaluate("msg('token')").AsString());
+    Assert.Equal("応答を1件待つ", engine.Evaluate("msg('wait')").AsString());
+    Assert.Contains("CorrelationId", engine.Evaluate("msg('traceTitle')").AsString());
     Assert.Contains("失敗", engine.Evaluate("exportLines(timeout)[0]").AsString());
     engine.Execute("locale = 'en';");
     Assert.Contains("Response timed out after 0.45 s", engine.Evaluate("sendResultText(timeout)").AsString());
-    Assert.Contains("passphrase", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
+    Assert.Contains("operation token", engine.Evaluate("sendResultText({code:'wrongToken'})").AsString());
+    Assert.Equal("Operation token", engine.Evaluate("msg('token')").AsString());
+    Assert.Equal("Wait for one response", engine.Evaluate("msg('wait')").AsString());
+    Assert.Contains("CorrelationId", engine.Evaluate("msg('traceTitle')").AsString());
     Assert.Contains("Failed", engine.Evaluate("exportLines(timeout)[0]").AsString());
     Assert.Contains("機器{0}$&", engine.Evaluate("exportLines(raw)[0]").AsString());
     Assert.Contains("説明{0}$&", engine.Evaluate("exportLines({kind:'rejected',error:'説明{0}$&'})[0]").AsString());
@@ -531,7 +537,7 @@ public class AppScriptTests
     { "3 行とも応答があった", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "answered" } }"""], 3, "good", "機器A: 3 行を送信しました。" },
     { "2 行目が、届いたかどうか分からない", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "unknown", "error": "応答がありません。" } }"""], 2, "warn", "機器A(2 行目): 結果が分かりません: 応答がありません。" },
     { "2 行目を送れなかった", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": { "outcome": "notSent", "error": "接続していません。" } }"""], 2, "bad", "機器A(2 行目): 送信できませんでした: 接続していません。" },
-    { "2 行目を、アプリが断った", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": false, "body": { "outcome": "notSent", "error": "合言葉が違います。" } }"""], 2, "bad", "機器A(2 行目): 送信できませんでした: 合言葉が違います。" },
+    { "2 行目を、アプリが断った", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": false, "body": { "outcome": "notSent", "error": "操作用トークンが違います。" } }"""], 2, "bad", "機器A(2 行目): 送信できませんでした: 操作用トークンが違います。" },
     { "2 行目で、画面とアプリの間の通信が失敗した", ["""{ "ok": true, "body": { "outcome": "answered" } }""", "throw"], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
     { "2 行目で、結果の種類のない返事が届いた", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": {} }"""], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
     { "2 行目で、null が届いた", ["""{ "ok": true, "body": { "outcome": "answered" } }""", """{ "ok": true, "body": null }"""], 2, "warn", "機器A(2 行目): 結果が分かりません(画面とアプリの間" },
@@ -565,7 +571,7 @@ public class AppScriptTests
         async function fetch(url, init) {
           calls.push({ token: init.headers['X-Denbun-Send'], body: JSON.parse(init.body) });
           if (calls.length === 1) {
-            // 1 行目の結果を待つ間に、アプリの再起動を知り、送信先、合言葉、応答を待つか、電文を変える
+            // 1 行目の結果を待つ間に、アプリの再起動を知り、送信先、操作用トークン、応答を待つか、電文を変える
             targets[0].connections++;
             instance = 'i2';
             selected = 'c1';

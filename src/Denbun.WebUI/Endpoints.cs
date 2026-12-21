@@ -15,7 +15,7 @@ internal static class Endpoints
 {
   /// <summary>
   /// 送信時に付けさせるヘッダー。ブラウザは、独自のヘッダーが付いた要求を他のサイトから送らせないため、
-  /// 他のサイトを開いただけで機器が操作されることを防ぐ。合言葉を使う場合は、その値を入れる。
+  /// 他のサイトを開いただけで機器が操作されることを防ぐ。操作用トークンを使う場合は、その値を入れる。
   /// </summary>
   public const string SendHeader = "X-Denbun-Send";
 
@@ -423,7 +423,7 @@ internal static class Endpoints
 
   private static bool IsSameToken(string actual, string expected)
   {
-    // 合言葉に日本語を使えるよう、画面側は URL エンコードして送る
+    // 操作用トークンに日本語を使えるよう、画面側は URL エンコードして送る
     return CryptographicOperations.FixedTimeEquals(
         SHA256.HashData(Encoding.UTF8.GetBytes(Uri.UnescapeDataString(actual))),
         SHA256.HashData(Encoding.UTF8.GetBytes(expected)));

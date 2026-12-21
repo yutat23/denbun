@@ -45,7 +45,7 @@ public class WebUITests
   [Theory]
   [InlineData(true)]
   [InlineData(false)]
-  public async Task 適用中の設定を初回と接続先追加時に送り_合言葉と初期化内容は送らない(bool record)
+  public async Task 適用中の設定を初回と接続先追加時に送り_操作用トークンと初期化内容は送らない(bool record)
   {
     await using var site = await Site.StartAsync(o =>
     {
@@ -808,8 +808,8 @@ public class WebUITests
   [InlineData(false, null, "1", HttpStatusCode.Forbidden)]
   [InlineData(true, null, null, HttpStatusCode.Forbidden)]
   [InlineData(true, null, "1", HttpStatusCode.OK)]
-  [InlineData(true, "合言葉", "1", HttpStatusCode.Forbidden)]
-  [InlineData(true, "合言葉", "%E5%90%88%E8%A8%80%E8%91%89", HttpStatusCode.OK)]
+  [InlineData(true, "操作用トークン", "1", HttpStatusCode.Forbidden)]
+  [InlineData(true, "操作用トークン", "%E6%93%8D%E4%BD%9C%E7%94%A8%E3%83%88%E3%83%BC%E3%82%AF%E3%83%B3", HttpStatusCode.OK)]
   public async Task 送信は_許可されていてヘッダーが正しいときだけできる(bool allow, string? token, string? header, HttpStatusCode expected)
   {
     await using var site = await Site.StartAsync(o => (o.AllowSend, o.SendToken) = (allow, token));
@@ -835,7 +835,7 @@ public class WebUITests
   [InlineData("Origin", "https://evil.example", HttpStatusCode.Forbidden)]
   [InlineData("Origin", "null", HttpStatusCode.Forbidden)]
   [InlineData("X-Forwarded-For", "192.0.2.1", HttpStatusCode.Forbidden)]
-  public async Task 他のサイトや中継サーバーからは_合言葉なしで送信できない(string name, string value, HttpStatusCode expected)
+  public async Task 他のサイトや中継サーバーからは_操作用トークンなしで送信できない(string name, string value, HttpStatusCode expected)
   {
     await using var site = await Site.StartAsync(o => o.AllowSend = true);
     using var http = site.CreateHttp();
@@ -930,7 +930,7 @@ public class WebUITests
   [Theory]
   [InlineData(false, "off")]
   [InlineData(true, "on")]
-  public async Task アプリの中で公開した画面からは_認証された人だけが合言葉なしで送信できる(bool isAuthenticated, string expected)
+  public async Task アプリの中で公開した画面からは_認証された人だけが操作用トークンなしで送信できる(bool isAuthenticated, string expected)
   {
     var builder = WebApplication.CreateSlimBuilder();
     builder.WebHost.UseUrls("http://127.0.0.1:0");

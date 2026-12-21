@@ -521,7 +521,7 @@ dialog footer { border-top: 1px solid var(--line); background: var(--panel); }
 .send textarea { font-family: var(--mono); resize: none; field-sizing: content; min-height: 2.25rem; max-height: 9rem; }
 .send textarea::placeholder { font-family: var(--text); }
 .send-side { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; align-self: end; }
-.send-side input[type=password] { width: 8rem; }
+.send-side input[type=password] { width: 10rem; max-width: 100%; }
 #send-warning { grid-column: 1 / -1; margin: 0; color: var(--warn); }
 .send-result { margin: 0; padding: .5rem 1.25rem; border-top: 1px solid var(--line); background: var(--ground); overflow-wrap: anywhere; }
 .send-result.bad { color: var(--bad); }

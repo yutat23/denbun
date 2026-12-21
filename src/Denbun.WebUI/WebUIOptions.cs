@@ -47,7 +47,8 @@ public sealed class WebUIOptions
   /// <summary>AddEmulator で登録した機器の異常設定と個別切断を許可する。認証の条件は AllowSend と同じ。</summary>
   public bool AllowEmulatorControl { get; set; }
 
-  /// <summary>画面から送信、またはエミュレータを操作するときに入力させる合言葉。</summary>
+  /// <summary>手動送信やエミュレータ操作の際に入力する操作用トークン。空文字や空白のみの値は不可。
+  /// ループバック以外の専用ポートでいずれかの操作を許可する場合は必須。閲覧者の認証は別途行う。</summary>
   public string? SendToken { get; set; }
 
   internal WebUIOptions ValidatedCopy()

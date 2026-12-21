@@ -1058,7 +1058,7 @@ dotnet run --project samples/Denbun.Sample.Emulator
 
 1. Open the [switcher](http://localhost:8081/#s0), select `映像切替器` and open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings** and close the dialog.
 2. Select `試験用クライアント` (test client), send `ROUTES` and check the first value (the input assigned to output 1). The fault does not apply to queries.
-3. Keep **Wait for response** checked and send `PATCH 7 TO 1`, or `PATCH 3 TO 1` if the first value was already 7. The switcher applies the change without replying, so the client reports an unknown outcome.
+3. Keep **Wait for one response** checked and send `PATCH 7 TO 1`, or `PATCH 3 TO 1` if the first value was already 7. The switcher applies the change without replying, so the client reports an unknown outcome.
 4. After reconnection, send `ROUTES` and check that the first value matches the selected input.
 
 ### Monitoring page (Web UI)

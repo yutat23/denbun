@@ -15,7 +15,7 @@ dotnet run --project samples/Denbun.Sample.Emulator
 1. Select `映像切替器` (switcher). Check its current routing.
 2. Open **Faults & disconnect**. Choose **No reply**, **Operations only**, **Next occurrence only** and 100%. Select **Apply settings**, then close the dialog.
 3. Select `試験用クライアント` (test client) and send `ROUTES`. The first value is the input assigned to output 1. The fault applies only to switch commands, so the query receives a normal reply.
-4. Keep **Wait for response** checked and send `PATCH 7 TO 1`. If the first value was already 7, send `PATCH 3 TO 1` instead. After about two seconds the client reports **Unknown outcome** and reconnects.
+4. Keep **Wait for one response** checked and send `PATCH 7 TO 1`. If the first value was already 7, send `PATCH 3 TO 1` instead. After about two seconds the client reports **Unknown outcome** and reconnects.
 5. Once **Connected** appears, send `ROUTES` and check that the first value matches the selected input. The device changed state before dropping the reply. The next switch receives a normal reply. Stop the sample with Ctrl+C.
 
 ![Set a one-time fault on switch commands](../../docs/images/webui-emulator-en.png)

@@ -1078,7 +1078,7 @@ function renderSend() {
 async function send(event) {
   event.preventDefault();
   if (ui.sendButton.disabled || isOffline()) return;
-  // 送り始めた時点の設定で最後まで送る。途中で送信先や合言葉、応答を待つかどうかを変えても、残りの行の送り方は変えない。
+  // 送り始めた時点の設定で最後まで送る。途中で送信先や操作用トークン、応答を待つかどうかを変えても、残りの行の送り方は変えない。
   // アプリが再起動したら、番号が別の機器を指すかもしれないので、アプリ側で断られる
   const plan = {
     streamEpoch,
