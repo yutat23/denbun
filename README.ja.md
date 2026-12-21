@@ -577,6 +577,8 @@ var options = new ClientOptions
 
 通知は、機器が自発的に送信する、返信が不要な電文です。返信が必要な場合は[機器からの要求](#機器からの要求に返信する)として扱います。
 
+以下はアプリの実行中に通知を受け取る例です。アプリの終了時にキャンセルされる `CancellationToken stoppingToken` と、警報を記録する `RecordAlarmAsync` を用意します。
+
 ```csharp
 // 通知の判別はクライアントを作る前に、処理は Start の前に設定する
 await using var client = new DenbunClient(new ClientOptions
@@ -590,11 +592,18 @@ client.OnNotification((frame, token) => frame.Text.StartsWith("ALARM ", StringCo
     ? RecordAlarmAsync(frame.Text, token)
     : Task.CompletedTask);
 client.Start();
+try
+{
+    await Task.Delay(Timeout.Infinite, stoppingToken);
+}
+catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+{
+}
 ```
 
 機器が自発的に電文を送る場合は、必ず `Classify` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
 `Notification` とした電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。空行のような意味のない電文は `FrameKind.Ignore` にすると破棄します。
-クライアントでは、応答待ちの要求がないときに届いた `Response` も `OnNotification` に渡されます。この例は `ALARM 1` のような警報だけを記録するため、ハンドラー内でも接頭辞を確認します。`RecordAlarmAsync` はアプリ側で用意します。
+クライアントでは、応答待ちの要求がないときに届いた `Response` も `OnNotification` に渡されます。この例は `ALARM 1` のような警報だけを記録するため、ハンドラー内でも接頭辞を確認します。
 通常の受信処理では電文ごとに `Classify` が呼び出されます。例外が発生すると、denbun は該当する電文を破棄して接続を閉じ、設定に従って再接続します。
 
 `client.GetSnapshot().Notifications` で、処理待ち件数（`Queued`）、処理開始時刻と経過時間（`ProcessingStartedAt`、`ProcessingElapsed`）、成功・失敗の累計（`SuccessCount`、`FailureCount`）、連続失敗数（`ConsecutiveFailures`）、最終成功・失敗時刻（`LastSuccessAt`、`LastFailureAt`）を取得できます。`IsDelayed(TimeSpan.FromSeconds(10))` は取得時点で処理が 10 秒以上続いているときに `true` を返します。ハンドラーが例外を投げると失敗に数え、次の通知を処理します。ハンドラー未登録やクライアント破棄時のトークンによるキャンセルは成功にも失敗にも数えません。累計は再接続後も維持します。[監視画面](src/Denbun.WebUI/README.md#通知処理を確認する)でも確認できます。
@@ -639,7 +648,7 @@ var getPower = Request.Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
 byte power = await client.RequestAsync(getPower);
 ```
 
-正常時も異常時も応答しない機器に、組み立て済みの電文を送信する場合は `SendRawAsync` を使います。終端は追加されません。
+正常時も異常時も応答が返らない別の命令を、組み立て済みのバイト列で送信する場合は `SendRawAsync` を使います。終端は追加されません。
 
 ```csharp
 byte[] data = [0xAA, 0x02, 0x00, 0x00, 0x56];
@@ -695,7 +704,7 @@ client.Start();
 
 接続するたびにログインが必要な機器では、接続直後の処理（初期化）を `InitializeAsync` に設定します。通常の要求や定期照会を送る前に実行します。
 
-この例では `password:` だけが届いたときにパスワードを送ります。認証拒否（`NG`）のときだけ自動再接続を停止し、認証情報を修正した後で `Start()` を呼んで再開します。既定では初期化に失敗しても再試行回数に上限はありません。
+この例では `password:` だけが届いたときにパスワードを送ります。認証拒否（`NG`）のときだけ自動再接続を停止します。クライアントの停止を確認し、認証情報を修正してから `Start()` を呼んで再開します。既定では初期化に失敗しても再試行回数に上限はありません。
 
 ```csharp
 var options = new ClientOptions
@@ -768,11 +777,13 @@ Console.ReadLine();
 
 `Reply.Text` は終端を自動で付けます。`"1,2,3,4:OK\n"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
 
-複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。 クライアントも `Request.Create("LIST").Until(frame => frame.Text == "END")` のように最後の行まで待つ条件を指定します。
+複数行の応答を試すには、上のスタブの `server.Handle(...)` を次のコードに置き換えてから起動します。`LIST` を受信すると、`session.SendAsync` で `A` と `B` を送り、最後に `END` を返します。クライアントも `Request.Create("LIST").Until(frame => frame.Text == "END")` のように最後の行まで待つ条件を指定します。
 
 ```csharp
 server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 {
+    if (frame.Text != "LIST") return Reply.Text("", ":CMD\n");
+    var lines = new[] { "A", "B" };
     foreach (var line in lines)
     {
         await session.SendAsync(line, token);
@@ -869,7 +880,7 @@ http://localhost:8080/ で「制御サーバー」を選ぶと端末側の通信
 
 1. 両端末に `現在 INPUT 1` が出たら、A に `3` を入力します。サーバーは A に ID を照会し、切替器に `PATCH 3 TO 1` を送ります。切替器が `:OK\n` を返すと、両端末に `!INPUT 3`、A に `切替完了` が表示されます。同じ入力への切替では変更通知を省きます。
 2. 切替器のコンソールで `lose` と入力し、B で `8` を入力します。切替器は操作を実行し、応答だけを返しません。2 秒で応答期限が切れると B に結果不明、両端末に `!OFFLINE` が出ます。結果と通知の表示順は前後します。切替を再送せず、再接続後に `ROUTES` で状態を照会し、両端末に `!INPUT 8` を通知します。
-3. 制御サーバーを再起動する前に履歴を確認します。監視画面で端末 B の `?SET 8` に付いた「操作 #番号」を押すと、[切替器から応答がなかったときの記録](./docs/images/webui-trace.png)を確認できます。端末 B で絞り込んだままでも、切替器への送信、端末 A・B への通知、B への返信が時系列で並びます。「この操作を保存」でその操作だけを書き出せます。再起動すると履歴は消えます。
+3. 制御サーバーを再起動する前に履歴を確認します。監視画面で端末 B の `?SET 8` に付いた「追跡 #番号」を押すと、[切替器から応答がなかったときの記録](./docs/images/webui-trace.png)を確認できます。端末 B で絞り込んだままでも、切替器への送信、端末 A・B への通知、B への返信が時系列で並びます。「この操作を保存」でその操作だけを書き出せます。再起動すると履歴は消えます。
 4. 制御サーバーだけを `quit` で終了して再起動すると、端末は再接続し、切替器が保持している入力 8 を取得します。端末だけを起動し直したときも現在の状態を照会します。
 5. 切替器を `quit` で終了すると、両端末に `!OFFLINE` が届きます。この間の操作は未送信と表示されます。切替器を起動し直すと、初期値の `!INPUT 1` が届きます。
 
@@ -939,7 +950,7 @@ Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 
 ASP.NET Core や Generic Host のアプリ(パッケージ `Microsoft.Extensions.Hosting` の `Host.CreateApplicationBuilder(args)`)では、クライアントを `AddDenbun` で登録します。
 
-次は既存のホストに登録する例です。`Switcher` と、アプリのサービスとして登録した `AlarmLog`、`ScreenState` を使います。ホスト起動時の自動接続を止めるには、`AddFromConfiguration` の前で `denbun.StartWithHost = false;` を指定します。JSON の `Clients` と同じ階層に `StartWithHost` を書くと例外になります。
+次は既存のホストに登録する例です。この機種は警報にも照会と同じ終端を付け、`ALARM 1:OK\n` のように送信します。`Switcher` と、アプリのサービスとして登録した `AlarmLog`、`ScreenState` を使います。ホスト起動時の自動接続を止めるには、`AddFromConfiguration` の前で `denbun.StartWithHost = false;` を指定します。JSON の `Clients` と同じ階層に `StartWithHost` を書くと例外になります。
 
 ```csharp
 using Denbun;

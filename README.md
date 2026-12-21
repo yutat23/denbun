@@ -576,6 +576,8 @@ var options = new ClientOptions
 
 A notification is a message the device sends on its own without expecting a reply. If it needs a reply, handle it as a [request from the device](#replying-to-requests-from-the-device).
 
+Supply a `CancellationToken stoppingToken` that is canceled when the application stops, and a `RecordAlarmAsync` callback to log alarms.
+
 ```csharp
 // Set the filter before creating the client, and the handler before Start
 await using var client = new DenbunClient(new ClientOptions
@@ -589,6 +591,13 @@ client.OnNotification((frame, token) => frame.Text.StartsWith("ALARM ", StringCo
     ? RecordAlarmAsync(frame.Text, token)
     : Task.CompletedTask);
 client.Start();
+try
+{
+    await Task.Delay(Timeout.Infinite, stoppingToken);
+}
+catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+{
+}
 ```
 
 Always set `Classify` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
@@ -767,11 +776,13 @@ The local stub listens until you press Enter. Use `Reply.None` for no reply and 
 
 `Reply.Text` adds the terminator. To return a string that already includes it, such as `"1,2,3,4:OK\n"`, or a broken response without one, use `Reply.Raw`.
 
-To return several lines, send all but the last with `session.SendAsync`. On the client, wait for the last line with a request such as `Request.Create("LIST").Until(frame => frame.Text == "END")`.
+To try a multi-line response, replace the `server.Handle(...)` call above with this block before starting the stub. On `LIST`, it sends `A` and `B` with `session.SendAsync` and returns `END` as the last line. On the client, wait for the last line with a request such as `Request.Create("LIST").Until(frame => frame.Text == "END")`.
 
 ```csharp
 server.Handle(async (Session session, Frame frame, CancellationToken token) =>
 {
+    if (frame.Text != "LIST") return Reply.Text("", ":CMD\n");
+    var lines = new[] { "A", "B" };
     foreach (var line in lines)
     {
         await session.SendAsync(line, token);
@@ -868,7 +879,7 @@ Open http://localhost:8080/ and select `制御サーバー` for terminal traffic
 
 1. When both terminals show `現在 INPUT 1`, enter `3` on A. The controller asks A for its ID and sends `PATCH 3 TO 1` to the switcher. Once the switcher replies with `:OK\n`, both terminals see `!INPUT 3` and A prints `切替完了`. Selecting the same input again produces no change notification.
 2. Enter `lose` on the switcher, then `8` on B. The switcher changes the input and drops the reply. After two seconds B reports an unknown outcome and both terminals see `!OFFLINE`. The result and notification may appear in either order. On reconnection the controller queries the switcher with `ROUTES` and sends `!INPUT 8` to both terminals. It never retries the switch.
-3. Inspect the history before restarting the controller. Click the `Operation #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace-en.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `Save operation` to export just this request and its related traffic. Restarting clears the history.
+3. Inspect the history before restarting the controller. Click the `Trace #` button next to B's `?SET 8` to [trace the missing reply](./docs/images/webui-trace-en.png). Even with the terminal filter set to B, the timeline includes the command to the switcher, notifications to A and B, and the reply to B. Select `Save operation` to export just this request and its related traffic. Restarting clears the history.
 4. Exit just the controller with `quit` and restart it. Both terminals reconnect and recover input 8 from the switcher. Restarting a terminal also triggers a fresh query.
 5. Exit the switcher with `quit`. Both terminals see `!OFFLINE` and the controller reports any switch attempt as unsent. Restarting the switcher restores its initial state and both terminals see `!INPUT 1`.
 
@@ -938,7 +949,7 @@ If the file omits `Framing` and you use `Framing.Custom`, save the result of `Cl
 
 In ASP.NET Core or Generic Host applications (`Host.CreateApplicationBuilder(args)` from the `Microsoft.Extensions.Hosting` package), register clients with `AddDenbun`.
 
-This example assumes an existing host builder, the `Switcher` class and registered `AlarmLog` and `ScreenState` services. To disable automatic startup, set `denbun.StartWithHost = false;` before calling `AddFromConfiguration`. Putting `StartWithHost` next to `Clients` in JSON causes an exception.
+This device terminates alarms like query replies, for example `ALARM 1:OK\n`. This example assumes an existing host builder, the `Switcher` class and registered `AlarmLog` and `ScreenState` services. To disable automatic startup, set `denbun.StartWithHost = false;` before calling `AddFromConfiguration`. Putting `StartWithHost` next to `Clients` in JSON causes an exception.
 
 ```csharp
 using Denbun;

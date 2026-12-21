@@ -292,19 +292,43 @@ public sealed class ReadmeTests
     var program = $$"""
         using Denbun;
         using System.Text;
-        var recorded = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var stoppingToken = stop.Token;
         Task RecordAlarmAsync(string text, CancellationToken token)
         {
-            recorded.TrySetResult(text);
+            Console.WriteLine(text);
+            stop.Cancel();
             return Task.CompletedTask;
         }
         {{Connect(snippet, device.Port)}}
-        Console.WriteLine(await recorded.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         """;
     var run = RunAsync(Compile(("Program.cs", program)));
     using var link = await device.AcceptAsync();
     await link.WriteAsync("extra\rALARM 1\r");
     Assert.Equal(["ALARM 1"], Lines(await run));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task スタブのハンドラーを置き換えるとLISTの応答を最後まで受信できる(string readme)
+  {
+    var handler = Find(readme, "csharp", c => c.Contains("foreach (var line in lines)"));
+    var stub = Find(readme, "csharp", c => c.Contains("\"SLEEP\"") && c.Contains("Reply.None"));
+    var setup = stub[..stub.IndexOf("server.Handle(", StringComparison.Ordinal)].Replace("Port = 5000,", "Port = 0,");
+    var program = $$"""
+        {{setup}}
+        {{handler}}
+        await server.StartAsync();
+        await using var client = new DenbunClient(new ClientOptions
+        {
+            Host = "127.0.0.1", Port = server.Port,
+            Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n"]),
+        });
+        client.Start();
+        var response = await client.RequestAsync(Request.Create("LIST").Until(frame => frame.Text == "END"));
+        Console.WriteLine(string.Join(",", response.Frames.Select(f => f.Text)));
+        """;
+    Assert.Equal(["A,B,END"], Lines(await RunAsync(Compile(("Program.cs", program)))));
   }
 
   [Theory]

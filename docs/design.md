@@ -212,10 +212,9 @@ await client.RequestAsync(GetStatus, ct);
 
 // 切替要求に応答しない機種では、切替と照会を 1 件の操作として連続送信する
 await client.RequestAsync(GetStatus.PrecededBy("PATCH 2 TO 1"), ct);
-
-// 切替は異常時だけ応答し、照会は必ず :OK で終わる機種。先行するエラーも Parse で検証する
-Request.Create("ROUTES").PrecededBy("PATCH 2 TO 1").Until(f => f.Terminator == ":OK\n");
 ```
+
+切替が異常時だけ応答する機種では、`Until` で照会の応答まで待ち、`Parse` で先行する拒否応答も検証する。[複数の応答電文を受け取る例](../README.ja.md#複数の応答電文を受け取る)の `QueryAfterSwitch` を参照。
 
 - 完了条件の既定は「最初の 1 件」。操作中に届いた電文は、応答に分類したものがすべて `Response.Frames` に残る。
 - 1 つの要求で待つのは、1 つの電文への応答だけ。`Create` は電文を 1 件しか受け取らない。`Create("PATCH 2 TO 1", "ROUTES")` と書けると、どちらの電文に応答があるのかが読み取れない。

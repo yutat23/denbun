@@ -2,7 +2,7 @@
 
 TCP 機器の動作を模擬するための `Denbun` の追加パッケージです。.NET 10 と .NET Standard 2.0 に対応します。機器固有の処理を実行してから、指定した条件に応じて無応答や応答遅延などを再現します。Web 画面なしでも利用できます。
 
-Simulate a TCP device with `DenbunServer` on .NET 10 or .NET Standard 2.0. The emulator processes a command before applying a fault to the reply. In the example, send `P`, `ON` and `P` with a carriage return (CR) after each command. The first query returns `0`, the power command gets no reply, and the last query returns `1`. The device changed state even though the reply was lost.
+Simulate a TCP device with `DenbunServer` on .NET 10 or .NET Standard 2.0. The emulator processes a command before applying a fault to the reply.
 
 denbun のログと例外メッセージは英語です。監視画面は日英を切り替えられます。アプリで指定した機器名、電文、`StateSummary` はそのまま表示します。
 
@@ -20,7 +20,9 @@ cd DenbunPower
 dotnet add package Denbun.Emulator --prerelease
 ```
 
-この例では電源状態の照会（`P`）と、電源オン操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。
+この例では電源状態の照会（`P`）と、電源オン操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。`isOperation` で `ON` だけを操作とし、`Silence` に `Once: true` と `OperationsOnly: true` を指定して、最初の `ON` の応答だけを破棄します。
+
+The client queries power (`P`), switches it on (`ON`), then queries it again. Each command ends with a carriage return (`\r`). `isOperation` identifies `ON` as the only operation. With `Once: true` and `OperationsOnly: true`, `Silence` drops only the first reply to `ON`.
 
 ```csharp
 using System.Net;
@@ -39,7 +41,7 @@ var device = new DeviceEmulator(server, (_, frame, _) =>
     else if (frame.Text != "P") return Task.FromResult(Reply.Text("ERROR").WithOutcome(RequestOutcome.Rejected));
     return Task.FromResult(Reply.Text(Volatile.Read(ref power).ToString())
         .WithOutcome(RequestOutcome.Succeeded));
-}, invalidReply: Reply.Raw("BAD"), isOperation: frame => frame.Text == "ON");
+}, isOperation: frame => frame.Text == "ON");
 device.Configure(new(EmulatorFault.Silence, Once: true, OperationsOnly: true));
 await server.StartAsync();
 
@@ -62,9 +64,9 @@ catch (DenbunException ex) when (ex.Reason == DenbunFailure.ResponseTimeout)
 Console.WriteLine((await client.RequestAsync("P")).Text);
 ```
 
-CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照会には `0`、最後の照会には `1` が返ります。`ON` に対する応答はありませんが、機器は電源オン操作を実行しています。画面には `0`、`ResponseTimeout`、`1` が順に表示されます。クライアントはタイムアウト後に自動で再接続し、`ON` を再送せずに状態を照会します。
+CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照会には `0`、最後の照会には `1` が返ります。`ON` に対する応答はありませんが、機器は電源オン操作を実行しています。画面には `0`、`ResponseTimeout`、`1` が順に表示されます。タイムアウト後、denbun は自動で再接続します。アプリは `ON` を再送せず、最後の `RequestAsync("P")` で現在の状態を照会します。
 
-Expect `0`, `ResponseTimeout` and `1` on separate lines. After the timeout the client reconnects automatically and checks the state without repeating `ON`.
+Expect `0`, `ResponseTimeout` and `1` on separate lines. The device switched on even though the reply was lost. After the timeout, denbun reconnects automatically. The application calls `RequestAsync("P")` to check the state without repeating `ON`.
 
 ## 設定と既定値
 
@@ -98,12 +100,13 @@ file.Save(inputs);
 
 ## ブラウザで操作する
 
-.NET 10 のアプリでは Denbun.WebUI を加え、サーバーの開始前に次のように登録します。画面を終了するときは ui も破棄します。
+.NET 10 のアプリでは Denbun.WebUI を加え、上の `await server.StartAsync();` の直前に次のコードを挿入します。最後の照会の後に `Console.ReadLine();` を追加すると、表示された URL を開いて Enter を押すまで操作できます。
 
 ```csharp
 await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8081, AllowEmulatorControl = true });
 ui.AddEmulator(device);
 await ui.StartAsync();
+Console.WriteLine(ui.Url);
 ```
 
 既定では監視画面にアクセスできるのは同じ PC からだけです。`AllowEmulatorControl` の既定は false です。通常のサーバーを `ui.Add(server)` しただけでは異常を設定できません。`RecordMessages = false` の場合は状態の要約も画面に送りません。
@@ -130,4 +133,4 @@ Use `Reply.Text` for an invalid reply with a terminator or `Reply.Raw` for exact
 
 The `EmulatorStateFile<int[]>` example above saves routing, excluding faults and counters. Give each device its own file. Use a reference type supported by `DataContractJsonSerializer`. `Load()` returns null for a missing file and throws on read or conversion failures. Validate the restored values in your device code. `Save` writes a temporary file in the same directory before replacing the destination.
 
-On .NET 10, add `Denbun.WebUI` and call `ui.AddEmulator(device)` before server startup, as shown above. Set `AllowEmulatorControl = true` to allow fault changes and disconnects. The default is false. Registering a server with `Add` alone does not provide these controls. The default listener is local. Setting `RecordMessages = false` also hides the state summary. Dispose the monitor when finished.
+On .NET 10, add `Denbun.WebUI` and call `ui.AddEmulator(device)` before `await server.StartAsync();` as shown above. Add `Console.ReadLine();` after the final query. Open the printed URL and press Enter in the console when you are done. Set `AllowEmulatorControl = true` to allow fault changes and disconnects. The default is false. Registering a server with `Add` alone does not provide these controls. The default listener is local. Setting `RecordMessages = false` also hides the state summary. Dispose the monitor when finished.
