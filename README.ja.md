@@ -109,7 +109,11 @@ cd artifacts/FirstDevice
 dotnet add package Denbun --version 0.4.0-preview.1
 ```
 
-既存のアプリでは他のソースを残し、`artifacts/packages` の絶対パスと denbun 用の取得元の割り当てを NuGet 設定に追加します。アプリのフォルダで、使うバージョンを指定して `dotnet add package` を実行してください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
+既存のアプリでは他のソースを残し、`artifacts/packages` の絶対パスと denbun 用の取得元の割り当てを NuGet 設定に追加します。
+
+`packageSourceMapping` を初めて有効にする場合は、間接的な依存関係も含め、すべてのパッケージに取得元を割り当ててください。たとえば、denbun 以外をすべて nuget.org から取得する場合は、上の例のように nuget.org に `*` を指定します。
+
+アプリのフォルダで、使うバージョンを指定して `dotnet add package` を実行してください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
 
 アプリで機器の動作を模擬する場合は、同じフォルダからエミュレータを追加します。本体だけ使う場合は不要です。
 

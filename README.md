@@ -109,7 +109,11 @@ cd artifacts/FirstDevice
 dotnet add package Denbun --version 0.4.0-preview.1
 ```
 
-For an existing application, merge the local source and the denbun source mapping into your NuGet configuration. Use the absolute path of `artifacts/packages` and keep your other sources. Run `dotnet add package` in the application directory with the version you built. Run subsequent commands that reference `samples/` from the repository root.
+For an existing application, merge the local source and the denbun source mapping into your NuGet configuration. Use the absolute path of `artifacts/packages` and keep your other sources.
+
+If you enable `packageSourceMapping` for the first time, map every package, including transitive dependencies. For example, if all packages except denbun come from nuget.org, use `*` for nuget.org as shown above.
+
+Run `dotnet add package` in the application directory with the version you built. Run subsequent commands that reference `samples/` from the repository root.
 
 To simulate a device in your own application, install the emulator from the same folder. Skip this step if you only need the core library.
 
