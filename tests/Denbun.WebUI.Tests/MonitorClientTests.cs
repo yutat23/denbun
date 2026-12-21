@@ -14,13 +14,14 @@ public class MonitorClientTests
     engine.Execute("""
         let time = 1000, tick, retry;
         Date.now = () => time;
+        const performance = { now: () => time };
         const setInterval = f => tick = f, clearInterval = () => tick = null;
         const setTimeout = f => retry = f, clearTimeout = () => retry = null;
         const streams = [], changes = [];
         class EventSource {
           static OPEN = 1;
           static CLOSED = 2;
-          constructor(url) { streams.push(this); this.url = url; this.readyState = 1; }
+          constructor(url, options) { streams.push(this); this.url = url; this.options = options; this.readyState = 1; }
           addEventListener(name, f) { this[name] = f; }
           close() { this.readyState = 2; }
           send(update, id = 'a:1') {
@@ -63,6 +64,23 @@ public class MonitorClientTests
   }
 
   [Fact]
+  public void 追跡で分割送信の先頭や失敗前の送信が消えた場合も欠落を検出する()
+  {
+    using var engine = Load();
+    engine.Execute("""
+        const origin = entry(1,'received',{op:null,target:'s1'});
+        const sending = entry(3,'sending',{messages:['B']});
+        const status = (kind, written, ...sent) => client.traceStatus([origin, ...sent, entry(4,kind,{written})]);
+        """);
+    Assert.Equal("partial", engine.Evaluate("status('completed',2,sending)").AsString());
+    Assert.Equal("partial", engine.Evaluate("status('failed',1)").AsString());
+    Assert.Equal("partial", engine.Evaluate("status('rejected',1)").AsString());
+    Assert.Equal("ok", engine.Evaluate("status('failed',0)").AsString());
+    Assert.Equal("ok", engine.Evaluate("status('completed',2,{...sending,messages:['A','B']})").AsString());
+    Assert.Equal("ok", engine.Evaluate("status('completed',2,entry(2,'sending'))").AsString());
+  }
+
+  [Fact]
   public void 途絶中は最新データまで待ち停止後は古いイベントや再接続を無視する()
   {
     using var engine = Load();
@@ -71,7 +89,7 @@ public class MonitorClientTests
     engine.Execute("stream.readyState=0; stream.onerror(); stream.readyState=1; stream.heartbeat();");
     Assert.False(engine.Evaluate("m.isOnline()").AsBoolean());
     engine.Execute("stream.send({}); time += 40000; stream.heartbeat(); time += 5000; tick();");
-    Assert.True(engine.Evaluate("m.isOnline()").AsBoolean());
+    Assert.True(engine.Evaluate("m.isOnline() && changes.at(-1)[1].interrupted").AsBoolean());
     engine.Execute("time += 40000; tick();");
     Assert.True(engine.Evaluate("!m.isOnline() && stream.readyState === 2 && !!retry").AsBoolean());
     engine.Execute("retry(); stream.send({title:'old'}); streams[1].send({title:'new',reset:true});");
@@ -80,6 +98,38 @@ public class MonitorClientTests
     Assert.True(engine.Evaluate("!retry && !tick && changes.length===count && snapshot().connection==='stopped'").AsBoolean());
     engine.Execute("m.start(); streams[2].send({reset:true});");
     Assert.True(engine.Evaluate("m.isOnline()").AsBoolean());
+  }
+
+  [Fact]
+  public void 通知中の解除は指定した購読にだけ即時反映し認証情報は明示したときだけ別オリジンにも渡す()
+  {
+    using var engine = Load();
+    engine.Execute("""
+        let calls = 0;
+        const receive = () => calls++;
+        m.subscribe(() => detach());
+        const detach = m.subscribe(receive);
+        const other = m.subscribe(receive);
+        stream.send({reset:true});
+        other();
+        stream.send({});
+        const second = client.createMonitor({url:'https://example.invalid/stream',withCredentials:true});
+        second.start();
+        """);
+    Assert.Equal(1, engine.Evaluate("calls").AsNumber());
+    Assert.False(engine.Evaluate("stream.options.withCredentials").AsBoolean());
+    Assert.True(engine.Evaluate("streams[1].options.withCredentials").AsBoolean());
+  }
+
+  [Fact]
+  public void 時計が戻ったときもスリープで単調時計が止まったときも配信の途絶を検出する()
+  {
+    using var engine = Load();
+    engine.Execute("stream.send({reset:true}); Date.now = () => time - 3600000; time += 45000;");
+    Assert.False(engine.Evaluate("m.isOnline()").AsBoolean());
+    Assert.Equal(51000, engine.Evaluate("+m.now()").AsNumber());
+    engine.Execute("m.stop(); m.start(); streams[1].send({reset:true}); performance.now = () => 46000; time += 45000;");
+    Assert.False(engine.Evaluate("m.isOnline()").AsBoolean());
   }
 
   [Fact]

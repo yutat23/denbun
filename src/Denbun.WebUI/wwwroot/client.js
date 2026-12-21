@@ -159,18 +159,20 @@ function traceEntries(logs, id) {
 
 // 欠けた履歴を操作番号だけで判定すると別の接続先の応答を数えてしまう。
 function traceStatus(entries) {
-  const sent = new Set();
+  const sent = new Map();
   const received = new Map();
   let partial = !entries.some((e) => e.kind === 'received' && !e.op);
   for (const e of entries) {
     if (!e.op) continue;
     const key = `${e.target}/${e.op}`;
-    if (e.kind === 'sending') sent.add(key);
-    if (e.kind === 'received') received.set(key, (received.get(key) ?? 0) + 1);
-    if (e.kind === 'completed') {
-      if (e.responseFrames > (received.get(key) ?? 0)) return 'missingResponses';
-      if (!sent.has(key)) partial = true;
+    if (e.kind === 'sending') {
+      // 本文を記録していない場合、まとめて書いた電文の件数は分からない。
+      const count = sent.get(key) ?? 0;
+      sent.set(key, count + (e.messages?.length ?? Infinity));
     }
+    if (e.kind === 'received') received.set(key, (received.get(key) ?? 0) + 1);
+    if (e.responseFrames > (received.get(key) ?? 0)) return 'missingResponses';
+    if (e.written > (sent.get(key) ?? 0) || (e.kind === 'completed' && !sent.has(key))) partial = true;
   }
   return partial ? 'partial' : 'ok';
 }
@@ -235,7 +237,7 @@ function refreshWarnings(targets, time) {
 }
 
 /** SSE の接続と履歴を監視画面ごとに管理する。描画や翻訳は呼び出し側に任せる。 */
-function createMonitor({ url }) {
+function createMonitor({ url, withCredentials = false }) {
   if (!url) throw new TypeError('A monitoring stream URL is required.');
   const listeners = new Set();
   let logs = new Map();
@@ -247,18 +249,25 @@ function createMonitor({ url }) {
   let retry = null;
   let timer = null;
   let lastStreamAt;
-  let offset = 0;
-  const now = () => new Date(Date.now() + offset);
+  let lastWallTime;
+  let serverOrigin;
+  const now = () => serverOrigin == null ? new Date() : new Date(serverOrigin + performance.now());
+  function markActivity() {
+    lastStreamAt = performance.now();
+    lastWallTime = Date.now();
+  }
+  // 時刻の巻き戻しには単調時計、スリープ中に単調時計が止まる環境には実時間を使う。
   // 15 秒ごとの heartbeat が 3 回途絶えたら、ブラウザが接続中でも作り直す。
-  const stalled = () => Date.now() - lastStreamAt >= 45000;
+  const stalled = () => performance.now() - lastStreamAt >= 45000 || Date.now() - lastWallTime >= 45000;
   const isOnline = () => state.connection === 'online' && source?.readyState === EventSource.OPEN && !stalled();
 
   function publish(next, change) {
     state = next;
-    for (const listener of [...listeners]) {
+    for (const subscription of [...listeners]) {
       if (state !== next) break; // 購読中に停止した場合は古い状態を通知しない。
+      if (!listeners.has(subscription)) continue;
       try {
-        listener(next, change);
+        subscription.listener(next, change);
       } catch (error) {
         // 一つの画面の例外で、他の購読者の描画や再接続を止めない。
         queueMicrotask(() => { throw error; });
@@ -267,7 +276,7 @@ function createMonitor({ url }) {
   }
 
   function interrupt(replace) {
-    lastStreamAt = Date.now();
+    markActivity();
     if (replace) {
       source.close();
       source = null;
@@ -280,11 +289,11 @@ function createMonitor({ url }) {
 
   function connect() {
     retry = null;
-    lastStreamAt = Date.now();
-    const stream = new EventSource(url);
+    markActivity();
+    const stream = new EventSource(url, { withCredentials });
     source = stream;
     stream.addEventListener('heartbeat', () => {
-      if (source === stream && state.connection === 'online' && !stalled()) lastStreamAt = Date.now();
+      if (source === stream && state.connection === 'online' && !stalled()) markActivity();
     });
     stream.onerror = () => {
       // ブラウザの自動再接続なら Last-Event-ID を使って配信を再開できる。
@@ -303,9 +312,9 @@ function createMonitor({ url }) {
       const instance = event.lastEventId.split(':')[0];
       const restarted = !!state.instance && state.instance !== instance;
       const reset = restarted || !!update.reset;
-      const interrupted = stalled();
-      lastStreamAt = Date.now();
-      offset = Date.parse(update.now) - lastStreamAt;
+      const interrupted = state.connection === 'offline' || stalled();
+      markActivity();
+      serverOrigin = Date.parse(update.now) - lastStreamAt;
       const targets = refreshWarnings(update.targets?.map(normalizeTarget) ?? state.targets, now());
       const entries = (update.entries ?? []).map((e) => {
         if (e.closedSession) e.closedSession = normalizeSession(e.closedSession);
@@ -351,8 +360,9 @@ function createMonitor({ url }) {
   }
 
   function subscribe(listener) {
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
+    const subscription = { listener };
+    listeners.add(subscription);
+    return () => { listeners.delete(subscription); };
   }
 
   return { start, stop, subscribe, isOnline, now, getSnapshot: () => state };

@@ -1,5 +1,5 @@
 /** Preview. Use the declaration and module served by the same Denbun.WebUI version. */
-export function createMonitor(options: { url: string | URL }): Monitor;
+export function createMonitor(options: { url: string | URL; withCredentials?: boolean }): Monitor;
 
 export interface Monitor {
   start(): void;
@@ -19,6 +19,7 @@ export type Change =
       type: 'data';
       reset: boolean;
       restarted: boolean;
+      /** First data after a stream interruption or heartbeat timeout. */
       interrupted: boolean;
       /** On reset this contains the retained history, not just new entries. */
       entries: readonly Entry[];
