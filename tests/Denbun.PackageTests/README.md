@@ -43,7 +43,9 @@ dotnet run --project tests/Denbun.PackageTests -c Release --no-restore -- --veri
 
 ## 全台の一斉切断・復旧試験
 
-上のパッケージ試験に続けて、次のコマンドを実行します。台数は 1～256 です。
+CI では Windows と Ubuntu で 32 台の模擬機器を使い、再接続の待ち時間を分散する幅を 0 ミリ秒と 500 ミリ秒に設定して順に試験します。結果は `recovery-<OS>-<実行回数>` に `jitter-0.csv` と `jitter-500.csv` として 30 日間保存します。失敗時はその時点までに出力されたファイルのみが残ります。
+
+手元では上のパッケージ試験に続けて、次のコマンドを実行します。台数は 1～256 です。
 
 ```bash
 dotnet run --project tests/Denbun.PackageTests -c Release --no-build -- --recovery 32

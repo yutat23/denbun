@@ -61,6 +61,22 @@ jobs:
         run: dotnet restore tests/Denbun.PackageTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/consumer-packages -p:NuGetAuditMode=all -warnaserror
       - name: Verify and exercise the packaged libraries
         run: dotnet run --project tests/Denbun.PackageTests -c Release --no-restore -- --verify-packages ${{ github.sha }}
+      - name: Check simultaneous recovery of 32 devices with and without reconnect jitter
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/recovery
+          for jitter in 0 500; do
+            dotnet run --project tests/Denbun.PackageTests -c Release --no-build -- --recovery 32 "$jitter" | tee "artifacts/recovery/jitter-$jitter.csv"
+          done
+      - name: Save recovery timings
+        if: always() && hashFiles('artifacts/recovery/*.csv') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: recovery-${{ matrix.os }}-${{ github.run_attempt }}
+          path: artifacts/recovery/*.csv
+          if-no-files-found: error
+          retention-days: 30
 
   browser:
     needs: pack
