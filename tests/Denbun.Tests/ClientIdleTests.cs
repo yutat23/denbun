@@ -62,9 +62,11 @@ public class ClientIdleTests
     using var device = new FakeDevice();
     using var release = new ManualResetEventSlim();
     var recording = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var timeout = TimeSpan.FromSeconds(3);
+    var receivedB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     await using var client = new DenbunClient(Create.Options(device.Port, o =>
     {
-      o.ReceiveIdleTimeout = TimeSpan.FromSeconds(1);
+      o.ReceiveIdleTimeout = timeout;
       o.AutoReconnect = false;
     }));
     client.Traced += (_, e) =>
@@ -74,6 +76,10 @@ public class ClientIdleTests
         recording.TrySetResult();
         release.Wait(Wait.Limit);
       }
+      else if (e.Frame?.Text == "B")
+      {
+        receivedB.TrySetResult();
+      }
     };
     client.Start();
     using var peer = await device.AcceptAsync();
@@ -82,10 +88,14 @@ public class ClientIdleTests
       await peer.WriteAsync("A\r");
       await recording.Task.WaitAsync(Wait.Limit);
       await peer.WriteAsync("B\r");
-      await Task.Delay(1550);
+      // 約 3 秒で未読の B を検知し、約 6 秒で切断する。4.5 秒で読み取りを再開し、
+      // B を読み取った時点からさらに 3 秒待つ実装では間に合わない期限を設ける。
+      await Task.Delay(timeout * 1.5);
       Assert.True(client.IsConnected);
+      var closed = peer.WaitForCloseAsync().WaitAsync(TimeSpan.FromMilliseconds(2500));
       release.Set();
-      await peer.WaitForCloseAsync().WaitAsync(TimeSpan.FromMilliseconds(800));
+      await closed;
+      await receivedB.Task.WaitAsync(Wait.Limit);
     }
     finally
     {

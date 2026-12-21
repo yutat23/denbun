@@ -6,8 +6,6 @@ namespace Denbun.Tests.Faults;
 /// </summary>
 public class CancelFaultTests
 {
-  private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(300);
-
   [Theory]
   [InlineData(FaultKind.Normal, 10, TraceKind.Completed, null, true)]
   [InlineData(FaultKind.Normal, -1, TraceKind.Rejected, null, true)]
@@ -17,7 +15,7 @@ public class CancelFaultTests
   public async Task 送信の後にキャンセルすると_呼び出し側にはキャンセルが返り_トレースには実際の結果が残る(
       FaultKind kind, int value, TraceKind recorded, DenbunFailure? reason, bool keepsConnection)
   {
-    await using var session = new FaultSession(options => options.ResponseTimeout = Timeout);
+    await using var session = new FaultSession();
     var number = session.Next();
     var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     session.Device.Inject(number, new Fault(kind, Hold: hold.Task));

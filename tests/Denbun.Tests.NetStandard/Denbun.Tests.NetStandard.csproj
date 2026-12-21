@@ -7,6 +7,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
+    <!-- 受信やログ出力を同期的に止める試験でも、少数コアの CI でタイマーと模擬機器を動かせるようにする。 -->
+    <ThreadPoolMinThreads>16</ThreadPoolMinThreads>
     <DefineConstants>$(DefineConstants);TEST_NETSTANDARD</DefineConstants>
   </PropertyGroup>
 
