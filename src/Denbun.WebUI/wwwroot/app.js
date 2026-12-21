@@ -1,4 +1,7 @@
-'use strict';
+import { createMonitor, entriesOf, entryOf, terminalRows, peerTotals, matchesPeer, traceStatus } from './client.js';
+
+const monitor = createMonitor({ url: 'api/stream' });
+let snapshot = monitor.getSnapshot();
 
 const PAGE = 400; // 一度に表示する行数
 const MAX_BARS = 80;
@@ -31,8 +34,6 @@ let sendMode = 'off';
 let targets = [];
 let settings = {};
 let webSettings;
-const logs = new Map(); // 接続先 → 1 行ずつの記録
-let clockOffset = 0; // アプリの時計 − この PC の時計
 let lastMessageAt = null;
 let selected = decodeURIComponent(location.hash.slice(1));
 let selectedPeer = '';
@@ -58,69 +59,6 @@ function h(tag, props, ...children) {
   return element;
 }
 
-/* ---- 受信した出来事を、1 行ずつの記録にまとめる ---- */
-
-function addEntry(entry) {
-  entry.date = new Date(entry.at);
-  let log = logs.get(entry.target);
-  if (!log) logs.set(entry.target, (log = { items: [], ops: new Map() }));
-  const last = log.items.at(-1);
-
-  // 受信した要求の行に最終結果を載せる。履歴の上限で要求が消えていれば、終了だけでも残す。
-  if (entry.kind === 'requestFinished') {
-    const start = log.items.findLast((i) => i.entry?.kind === 'received' && i.entry.correlationId === entry.correlationId);
-    if (start) {
-      start.finished = entry;
-      start.version = entry.seq;
-      return;
-    }
-  }
-  if (entry.op) {
-    let item = log.ops.get(entry.op);
-    if (!item) {
-      item = { type: 'op', op: entry.op, key: `${entry.target}/${entry.op}`, seq: entry.seq, target: entry.target, date: entry.date, poll: !!entry.poll, sent: [], received: [] };
-      log.ops.set(entry.op, item);
-      log.items.push(item);
-    }
-    item.version = entry.seq;
-    if (entry.kind === 'sending') item.sent.push(entry);
-    else if (entry.kind === 'received') item.received.push(entry);
-    else item.result = entry;
-  } else if (entry.kind === 'sending' || entry.kind === 'received') {
-    log.items.push({ type: 'message', key: `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry });
-  } else {
-    // 同じ失敗の集計が更新されたときだけ置き換える。理由が変わったら前の記録を残す。
-    const repeated = entry.firstSeq != null && entry.firstSeq === (last?.entry?.firstSeq ?? last?.seq);
-    if (repeated) log.items.pop();
-    log.items.push({
-      type: 'event', key: repeated ? last.key : `${entry.target}#${entry.seq}`, seq: entry.seq, version: entry.seq, target: entry.target, date: entry.date, entry,
-    });
-  }
-}
-
-/** 件数の上限や照会の間引きで消えた分だけを除く。操作の一部が残る場合はその行を組み直す。 */
-function removeEntries(removed) {
-  for (const [target, seqs] of Object.entries(removed)) {
-    const log = logs.get(target);
-    if (!log) continue;
-    const gone = new Set(seqs);
-    const remaining = [];
-    log.items = log.items.filter((item) => {
-      const entries = entriesOf(item);
-      if (!entries.some((e) => gone.has(e.seq))) return true;
-      if (item.op) log.ops.delete(item.op);
-      for (const e of entries) {
-        if (!gone.has(e.seq)) remaining.push(e);
-      }
-      return false;
-    });
-    if (remaining.length) {
-      for (const e of remaining.sort((a, b) => a.seq - b.seq)) addEntry(e);
-      log.items.sort((a, b) => a.seq - b.seq);
-    }
-  }
-}
-
 const isFailed = (item) => item.result?.kind === 'failed' || item.result?.kind === 'rejected';
 
 const failureOf = (result) => result.kind === 'rejected' ? msg('deviceRejected') : result.canceled ? msg('canceled') : REASONS[result.reason] ?? result.reason ?? msg('failed');
@@ -131,10 +69,6 @@ const isBadEvent = (entry) => entry.kind === 'failed' || (entry.kind === 'reques
 /** 送信した電文。送信する前に失敗したものは、結果のほうに入っている。 */
 const requestsOf = (item) => item.sent.length ? item.sent : item.result?.messages ? [item.result] : [];
 
-function entriesOf(item) {
-  return item.type === 'op' ? [...item.sent, ...item.received, item.result].filter(Boolean) : [item.entry, item.finished].filter(Boolean);
-}
-
 function searchText(item) {
   const entries = entriesOf(item);
   return entries.flatMap((e) => [e.text, ...(e.messages ?? []), e.error, errorText(e), e.correlationId && msg('operation', e.correlationId), e.incomplete, e.remote, e.terminalId, e.session && `#${e.session}`, e.hex?.replace(/../g, '$& ')]).filter(Boolean).join('\n').toLowerCase();
@@ -144,8 +78,7 @@ function searchText(item) {
 const hasRecord = (item) => item.type !== 'op' || item.sent.length > 0 || item.received.length > 0 || item.result?.responseFrames != null || isFailed(item);
 
 function visibleItems() {
-  const lists = selected ? [logs.get(selected)?.items ?? []] : [...logs.values()].map((log) => log.items);
-  let items = lists.length === 1 ? lists[0] : lists.flat().sort((x, y) => x.date - y.date || x.seq - y.seq);
+  let items = snapshot.getHistory(selected || undefined);
   const query = ui.search.value.trim().toLowerCase();
   items = items.filter((item) => hasRecord(item) && matchesPeer(entryOf(item), selectedPeer, selectedSession)
     // 終わっていない定期照会は、すぐに結果が出るので、出てから見せる
@@ -237,7 +170,7 @@ const formatTime = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}:
 const formatMs = (date) => `${formatTime(date)}.${pad(date.getMilliseconds(), 3)}`;
 const formatDay = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 const formatLongDay = (date) => date.toLocaleDateString(locale, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' });
-const now = () => new Date(Date.now() + clockOffset);
+const now = monitor.now;
 
 function formatSince(date) {
   return date.toDateString() === now().toDateString() ? formatTime(date) : `${date.getMonth() + 1}/${date.getDate()} ${formatTime(date)}`;
@@ -508,7 +441,7 @@ function renderLog() {
 
   ui.empty.hidden = rows.length > 0;
   if (!rows.length) {
-    ui.empty.textContent = (selected ? logs.get(selected)?.items.length : [...logs.values()].some((log) => log.items.length))
+    ui.empty.textContent = snapshot.getHistory(selected || undefined).length
       ? msg('noMatches') : msg('noTraffic');
   }
   if (following) ui.log.scrollTop = ui.log.scrollHeight;
@@ -535,44 +468,7 @@ function createNode() {
 
 /* ---- サーバーに接続した端末 ---- */
 
-// 端末 ID は接続をまたいで同一。ID のない相手を同じ IP アドレスでまとめない。
-const peerKey = (id, session) => id == null ? `s:${session}` : `t:${id}`;
 const peerLabel = (key) => key.startsWith('t:') ? msg('terminal', key.slice(2)) : msg('connection', key.slice(2));
-const entryOf = (item) => item.entry ?? item.sent[0] ?? item.received[0] ?? item.result;
-const matchesPeer = (entry, key, session) => !key || (peerKey(entry.terminalId, entry.session) === key && (!session || entry.session === session));
-
-/** 現在の接続はサーバーの一覧から、過去の接続は切断の記録から取る。古い切断が遅れても現行の接続を優先する。 */
-function terminalRows(sessions, items) {
-  const peers = new Map();
-  function add(connection, disconnectedAt) {
-    const key = peerKey(connection.terminalId, connection.id);
-    if (!peers.has(key)) peers.set(key, { key, connections: [] });
-    const peer = peers.get(key);
-    const row = { ...connection, disconnectedAt };
-    peer.connections.push(row);
-    if (!peer.latest || !disconnectedAt || (peer.latest.disconnectedAt && row.id > peer.latest.id)) peer.latest = row;
-  }
-  for (const session of sessions) add(session, null);
-  for (const item of items) {
-    if (item.entry?.closedSession) add(item.entry.closedSession, item.entry.at);
-  }
-  for (const peer of peers.values()) peer.connections.sort((a, b) => b.id - a.id);
-  return [...peers.values()].sort((a, b) => Number(!!a.latest.disconnectedAt) - Number(!!b.latest.disconnectedAt)
-    || a.key.localeCompare(b.key, locale));
-}
-
-/** 再接続前の集計は切断イベントに残っている分だけを合算する。 */
-function peerTotals(connections, session) {
-  const total = { connections: 0, sent: 0, received: 0 };
-  for (const c of connections) {
-    if (session && c.id !== session) continue;
-    total.connections++;
-    total.sent += c.sent ?? 0;
-    total.received += c.received ?? 0;
-  }
-  return total;
-}
-
 function choosePeer(key, session = null) {
   selectedPeer = key;
   selectedSession = session;
@@ -603,7 +499,7 @@ function renderTerminals(target, items) {
   const summary = admissionSummary(target.admission);
   ui.admissions.hidden = !summary;
   ui.admissions.textContent = summary;
-  const peers = terminalRows(target.sessions, items);
+  const peers = terminalRows(target.sessions, items, locale);
   const current = peers.find((peer) => peer.key === selectedPeer);
   ui.peerTitle.textContent = selectedPeer ? msg('terminalHistory', peerLabel(selectedPeer)) : msg('allHistory');
   ui.allPeers.hidden = !selectedPeer;
@@ -657,39 +553,21 @@ const POLL_STATES = {
 };
 
 const POLL_PHASES = {
-  querying: { label: 'pollRunning' },
-  processingResult: { label: 'pollProcessing', handler: true },
-  processingError: { label: 'pollErrorProcessing', handler: true },
+  querying: 'pollRunning',
+  processingResult: 'pollProcessing',
+  processingError: 'pollErrorProcessing',
 };
 
-function delayedPoll(p, target) {
-  return target.pollWarningMs != null && !!POLL_PHASES[p.phase]?.handler
-    && now() - new Date(p.phaseStartedAt) >= target.pollWarningMs;
-}
-
 function pollState(p, target) {
-  const { state, since, connections } = target;
   const phase = POLL_PHASES[p.phase];
-  if (phase && (phase.handler || state === 'connected')) {
-    const parts = [msg(phase.label), formatSpan(new Date(p.phaseStartedAt))];
-    if (p.activeConnection !== connections) parts.push(msg('pollOtherConnection', p.activeConnection));
-    if (p.isPaused) parts.push(msg('paused'));
-    if (p.phase === 'querying' && p.consecutiveFailures && p.lastFailureConnection === connections) {
-      return { ...POLL_STATES.failed, detail: parts.join(' · '), showFailure: true };
-    }
-    return delayedPoll(p, target)
-      ? { label: msg('pollDelayed'), tone: 'failing', detail: parts.join(' · ') }
-      : { label: parts.join(' · ') };
-  }
-  if (p.isPaused) return POLL_STATES.paused;
-  if (state === 'stopped' || state === 'reconnectStopped') return POLL_STATES.stopped;
-  if (state !== 'connected') return POLL_STATES.waiting;
-  // 処理完了の時刻だけでは、再接続をまたいで完了した結果を区別できない。
-  const source = p.consecutiveFailures ? p.lastFailureConnection : p.lastSuccessConnection;
-  if (source != null && source !== connections) return POLL_STATES.first;
-  if (p.consecutiveFailures) return POLL_STATES.failed;
-  if (!p.lastSuccessAt || (source == null && new Date(p.lastSuccessAt) < new Date(since))) return POLL_STATES.first;
-  return POLL_STATES.ok;
+  if (!phase || (p.phase === 'querying' && target.state !== 'connected')) return POLL_STATES[p.status];
+  const parts = [msg(phase), formatSpan(new Date(p.phaseStartedAt))];
+  if (p.activeConnection !== target.connections) parts.push(msg('pollOtherConnection', p.activeConnection));
+  if (p.isPaused) parts.push(msg('paused'));
+  const detail = parts.join(' · ');
+  if (p.status === 'failed') return { ...POLL_STATES.failed, detail, showFailure: true };
+  if (p.status === 'delayed') return { label: msg('pollDelayed'), tone: 'failing', detail };
+  return { label: detail };
 }
 
 function pollFailure(p) {
@@ -734,26 +612,21 @@ function targetNote(target) {
   if (target.kind === 'server' && target.state === 'running') return target.sessions?.length ? msg('connectedCount', target.sessions.length) : msg('listeningEmpty');
   const state = target.state === 'failing' ? msg('downFor', formatSpan(new Date(target.since))) : STATES[target.state];
   return [state, hasDelayedPoll(target) && msg('pollDelayed'),
-    delayedNotification(target) && msg('notificationDelayed'),
+    target.notificationDelayed && msg('notificationDelayed'),
     target.notifications?.consecutiveFailures && msg('notificationFailed')].filter(Boolean).join(' · ');
 }
 
-const hasDelayedPoll = (t) => !!t.polls?.some((p) => delayedPoll(p, t));
-function delayedNotification(t) {
-  return t.notificationWarningMs != null && t.notifications?.processingStartedAt != null
-    && now() - new Date(t.notifications.processingStartedAt) >= t.notificationWarningMs;
-}
-
-const handlerProblem = (t) => hasDelayedPoll(t) || delayedNotification(t) || !!t.notifications?.consecutiveFailures;
+const hasDelayedPoll = (t) => !!t.polls?.some((p) => p.status === 'delayed');
+const handlerProblem = (t) => hasDelayedPoll(t) || t.notificationDelayed || !!t.notifications?.consecutiveFailures;
 const needsAttention = (t) => t.state === 'failing' || t.state === 'reconnectStopped' || handlerProblem(t);
 
 function problemText(t) {
   const problems = [];
   if (t.state === 'reconnectStopped') problems.push(msg('manualRestart', errorText(t) ?? ''));
   if (t.state === 'failing') problems.push(msg('retrying', formatSince(new Date(t.since)), errorText(t) ?? ''));
-  if (delayedNotification(t)) problems.push(msg('notificationDelayNotice', t.notifications.queued ?? 0));
+  if (t.notificationDelayed) problems.push(msg('notificationDelayNotice', t.notifications.queued ?? 0));
   if (t.notifications?.consecutiveFailures) problems.push(msg('notificationFailureNotice', t.notifications.consecutiveFailures));
-  const delayed = t.polls?.filter((p) => delayedPoll(p, t));
+  const delayed = t.polls?.filter((p) => p.status === 'delayed');
   if (delayed?.length) problems.push(msg('pollDelayNotice', delayed.map((p) => p.name).join(', ')));
   return problems.join(' ');
 }
@@ -844,7 +717,7 @@ function notificationStats(target, count) {
   const started = n.processingStartedAt && new Date(n.processingStartedAt);
   return [
     [msg('notificationQueue'), count(n.queued)],
-    started && [msg('notificationStart'), `${formatSince(started)} (${formatSpan(started)})`, delayedNotification(target) && 'bad'],
+    started && [msg('notificationStart'), `${formatSince(started)} (${formatSpan(started)})`, target.notificationDelayed && 'bad'],
     [msg('notificationSuccess'), count(n.successCount)],
     [msg('notificationFailures'), count(n.failureCount), n.consecutiveFailures && 'bad'],
     n.lastSuccessAt && [msg('notificationLastSuccess'), formatSince(new Date(n.lastSuccessAt))],
@@ -869,7 +742,7 @@ function renderHead() {
         `${target ? '' : `${t.name}: `}${problemText(t)}`)));
   }
 
-  const items = logs.get(selected)?.items ?? [];
+  const items = snapshot.getHistory(selected);
   ui.hidePolls.parentElement.hidden = target?.kind === 'server';
   renderPolls(target);
   renderEmulator(target);
@@ -1213,17 +1086,6 @@ function traceButton(id) {
   }, msg('operation', id));
 }
 
-// 端末や接続先で絞った画面から開いても、他の端末への通知や機器への要求をたどれるようにする。
-function traceEntries(id) {
-  const entries = [];
-  for (const log of logs.values()) {
-    for (const item of log.items) {
-      if (entryOf(item).correlationId === id) entries.push(...entriesOf(item));
-    }
-  }
-  return entries.sort((a, b) => a.seq - b.seq);
-}
-
 function requestResult(e) {
   const outcome = { succeeded: msg('success'), rejected: msg('rejected'), notSent: msg('notSent'), unknown: msg('outcomeUnknown'), failed: msg('failed') }[e.outcome];
   const detail = errorText(e);
@@ -1258,20 +1120,13 @@ function traceStep(e, server) {
       h('span', null, data, e.truncated && h('small', null, msg('partial')))));
 }
 
-// 一つの追跡番号には複数の機器や操作が含まれる。応答数は送信先と操作番号の組ごとに確かめる。
 function traceHistoryNote(entries) {
-  let partial = !entries.some((e) => e.kind === 'received' && !e.op);
-  for (const e of entries) {
-    if (e.kind !== 'completed' || !e.op) continue;
-    const item = logs.get(e.target)?.ops.get(e.op);
-    if (missingResponses(item, e)) return msg('missingResponseHistory');
-    if (!item?.sent.length) partial = true;
-  }
-  return partial ? msg('partialHistory') : '';
+  const status = traceStatus(entries);
+  return status === 'missingResponses' ? msg('missingResponseHistory') : status === 'partial' ? msg('partialHistory') : '';
 }
 
 function renderTrace() {
-  const entries = traceEntries(traceId);
+  const entries = snapshot.trace(traceId);
   const start = entries.find((e) => e.kind === 'received' && !e.op);
   const end = entries.find((e) => e.kind === 'requestFinished');
   const server = nameOf(start?.target ?? end?.target) ?? msg('origin');
@@ -1340,16 +1195,10 @@ function exportLines(e) {
 
 // 再接続直後も、最新の機器と接続番号が届くまで操作を受け付けない。
 let streamEpoch = 0;
-let streamRequestedAt;
-let lastStreamAt = null;
-// 通信のない時間も15秒ごとに届く。3回分途絶えたら接続を作り直す。
-const streamStalled = () => Date.now() - (lastStreamAt ?? streamRequestedAt) >= 45000;
-const isOffline = () => lastStreamAt === null || source.readyState !== EventSource.OPEN || streamStalled();
+const isOffline = () => !monitor.isOnline();
 
 function streamInterrupted() {
   streamEpoch++;
-  streamRequestedAt = Date.now();
-  lastStreamAt = null;
   renderSend();
   renderOffline();
   renderTargets();
@@ -1443,7 +1292,6 @@ function renderOffline() {
 }
 
 function resetHistory() {
-  logs.clear();
   nodes.clear();
   runs = new WeakMap();
   rowCount = unseen = 0;
@@ -1457,56 +1305,47 @@ function resetHistory() {
   ui.tip.textContent = '';
 }
 
-let source;
-function connect() {
-  streamRequestedAt = Date.now();
-  source = new EventSource('api/stream');
-  source.addEventListener('heartbeat', () => {
-    if (lastStreamAt !== null && !streamStalled()) lastStreamAt = Date.now();
-  });
-  source.onerror = () => {
-    streamInterrupted();
-    // 中継サーバーのエラーなどで、ブラウザが再接続を中止した場合
-    if (source.readyState === EventSource.CLOSED) {
+monitor.subscribe((state, change) => {
+  snapshot = state;
+  if (change.type === 'connection') {
+    if (state.connection === 'offline') {
+      streamInterrupted();
       if (lastMessageAt === null) ui.appSummary.textContent = msg('unavailable');
-      setTimeout(connect, 3000);
     }
-  };
-  source.onmessage = (event) => {
-    const update = JSON.parse(event.data);
-    if (streamStalled()) streamEpoch++;
-    lastStreamAt = Date.now();
-    clockOffset = new Date(update.now) - Date.now();
-    lastMessageAt = update.now;
-    const nextInstance = event.lastEventId.split(':')[0];
-    const restarted = instance !== '' && instance !== nextInstance;
-    const previous = targets;
-    instance = nextInstance;
-    if (update.reset || restarted) resetHistory();
-    if (update.title) title = update.title;
-    if (update.send) sendMode = update.send;
-    if (update.emulatorControl) controlMode = update.emulatorControl;
-    if (update.targets) targets = update.targets;
-    if (restarted) {
-      ui.trace.close();
-      ui.settings.close();
-      ui.faults.close();
-    }
-    if (update.settings) settings = update.settings;
-    if (update.webSettings) webSettings = update.webSettings;
-    if (update.removed) removeEntries(update.removed);
-    for (const entry of update.entries ?? []) addEntry(entry);
-    if (restarted) {
-      setTarget(prepareDrafts(previous, targets), true);
-    } else if (selected && !targets.some((t) => t.id === selected)) {
-      setTarget('');
-    }
-    if (!restarted && update.targets) dropAmbiguousDrafts(targets);
-    if (!following && !update.reset) unseen += (update.entries ?? []).filter((e) => (!selected || e.target === selected) && matchesPeer(e, selectedPeer, selectedSession) && !e.poll && e.kind !== 'completed').length;
-    renderOffline();
-    render();
-  };
-}
+    return;
+  }
+
+  const previous = targets;
+  targets = state.targets;
+  if (change.type === 'warnings') {
+    renderTargets();
+    renderHead();
+    return;
+  }
+
+  ({ instance, title, lastMessageAt } = state);
+  if (change.interrupted || change.restarted) streamEpoch++;
+  if (change.reset) resetHistory();
+  if (change.send) sendMode = change.send;
+  if (change.emulatorControl) controlMode = change.emulatorControl;
+  if (change.settings) settings = change.settings;
+  if (change.webSettings) webSettings = change.webSettings;
+  if (change.restarted) {
+    ui.trace.close();
+    ui.settings.close();
+    ui.faults.close();
+    setTarget(prepareDrafts(previous, targets), true);
+  } else if (selected && !targets.some((t) => t.id === selected)) {
+    setTarget('');
+  }
+  if (!change.restarted && targets !== previous) dropAmbiguousDrafts(targets);
+  if (!following && !change.reset) {
+    unseen += change.entries.filter((e) => (!selected || e.target === selected)
+      && matchesPeer(e, selectedPeer, selectedSession) && !e.poll && e.kind !== 'completed').length;
+  }
+  renderOffline();
+  render();
+});
 
 ui.log.addEventListener('scroll', () => {
   const atEnd = ui.log.scrollHeight - ui.log.scrollTop - ui.log.clientHeight < 24;
@@ -1543,7 +1382,7 @@ ui.faultForm.addEventListener('submit', (event) => { event.preventDefault(); con
 ui.faultReset.addEventListener('click', () => controlEmulator('reset'));
 ui.faultDisconnect.addEventListener('click', () => controlEmulator('disconnect'));
 ui.showSettings.addEventListener('click', showSettings);
-ui.traceSave.addEventListener('click', () => saveEntries(traceEntries(traceId), traceId));
+ui.traceSave.addEventListener('click', () => saveEntries(snapshot.trace(traceId), traceId));
 ui.send.addEventListener('submit', send);
 ui.sendWait.addEventListener('change', renderSend);
 ui.restoreDraft.addEventListener('click', () => {
@@ -1556,11 +1395,7 @@ ui.sendText.addEventListener('input', () => {
 ui.sendText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); ui.send.requestSubmit(); } });
 addEventListener('hashchange', () => select(decodeURIComponent(location.hash.slice(1))));
 setInterval(() => {
-  if (source.readyState !== EventSource.CLOSED && streamStalled()) {
-    source.close();
-    streamInterrupted();
-    connect();
-  } else if (!isOffline()) {
+  if (!isOffline()) {
     renderTargets();
     renderHead();
   }
@@ -1578,7 +1413,7 @@ function applyLanguage() {
     const key = 'data-i18n-' + attr;
     document.querySelectorAll('[' + key + ']').forEach((el) => el.setAttribute(attr, msg(el.getAttribute(key))));
   }
-  if (!source) return;
+  if (snapshot.connection === 'stopped') return;
   // 入力中の電文や選択した接続は維持し、表示だけを作り直す。
   document.querySelectorAll('[data-signature]').forEach((el) => { delete el.dataset.signature; });
   hideTip();
@@ -1586,7 +1421,7 @@ function applyLanguage() {
   if (!ui.faultResult.hidden) ui.faultResult.textContent = msg(ui.faultResult.dataset.code, ui.faultResult.dataset.session);
   if (ui.settings.open) showSettings();
   if (lastMessageAt !== null) render();
-  else if (source.readyState !== EventSource.OPEN) ui.appSummary.textContent = msg('unavailable');
+  else if (snapshot.connection === 'offline') ui.appSummary.textContent = msg('unavailable');
   renderOffline();
 }
 
@@ -1607,4 +1442,4 @@ language.addEventListener('change', () => {
 });
 window.addEventListener('languagechange', () => { if (language.value === 'auto') applyLanguage(); });
 applyLanguage();
-connect();
+monitor.start();

@@ -4,7 +4,7 @@ using Jint;
 
 namespace Denbun.Tests;
 
-/// <summary>監視画面の判定の処理を、app.js から取り出して試す。画面の部品には触れない関数だけを対象にする。</summary>
+/// <summary>監視画面の判定の処理を、app.js と client.js から取り出して試す。画面の部品には触れない関数だけを対象にする。</summary>
 public class AppScriptTests
 {
   [Fact]
@@ -93,12 +93,12 @@ public class AppScriptTests
   [Fact]
   public void 履歴の削除を受け取ると集計と保存内容と操作の残りが再読込時と一致する()
   {
-    var engine = Load("addEntry", "entriesOf", "removeEntries", "peerKey", "terminalRows", "peerTotals",
+    var engine = Load("addEntry", "entriesOf", "indexOperations", "removeEntries", "peerKey", "terminalRows", "peerTotals",
         "formatElapsed", "exportLines", "deliveryText", "requestResult");
     engine.Execute("""
         const logs = new Map();
         const active = {id:2,terminalId:'A',received:1};
-        const add = (seq,kind,other={}) => addEntry({seq,kind,target:'s0',at:seq,...other});
+        const add = (seq,kind,other={}) => addEntry(logs, {seq,kind,target:'s0',at:seq,...other});
         const totals = () => peerTotals(terminalRows([active],logs.get('s0').items)[0].connections);
         const saved = () => logs.get('s0').items.flatMap(entriesOf).flatMap(exportLines).join('|');
         add(1,'disconnected',{closedSession:{id:1,terminalId:'A',sent:10,received:5}});
@@ -107,7 +107,7 @@ public class AppScriptTests
         add(4,'connected',{target:'s1'});
         """);
     Assert.Equal(2, engine.Evaluate("totals().connections").AsNumber());
-    engine.Execute("removeEntries({s0:[1]}); const live = saved();");
+    engine.Execute("removeEntries(logs, {s0:[1]}); const live = saved();");
     Assert.Equal("1/0/1", engine.Evaluate("Object.values(totals()).join('/')").AsString());
     Assert.Single(engine.Evaluate("logs.get('s1').items").AsArray());
     engine.Execute("""
@@ -122,7 +122,7 @@ public class AppScriptTests
         add(7,'received',{op:2});
         add(8,'requestFinished',{correlationId:1});
         add(9,'completed',{op:2});
-        removeEntries({s0:[2,3,5,6]});
+        removeEntries(logs, {s0:[2,3,5,6]});
         """);
     Assert.Equal("7,8,9", engine.Evaluate("logs.get('s0').items.flatMap(entriesOf).map(e=>e.seq).sort().join()").AsString());
     Assert.Equal("7,8", engine.Evaluate("logs.get('s0').items.map(e=>e.seq).join()").AsString());
@@ -153,7 +153,7 @@ public class AppScriptTests
     var engine = Load("addEntry", "deliveryText", "exportLines");
     engine.Execute("""
         const logs = new Map();
-        const fail = (seq, error, count, firstSeq) => addEntry({target:'c', kind:'connectFailed', at:seq, seq, error, count, firstSeq});
+        const fail = (seq, error, count, firstSeq) => addEntry(logs, {target:'c', kind:'connectFailed', at:seq, seq, error, count, firstSeq});
         fail(1, '接続拒否', 1);
         fail(2, '接続拒否', 2, 1);
         fail(5, '初期化失敗', 3, 3);
@@ -239,7 +239,11 @@ public class AppScriptTests
 
   internal static void AssertMessageKey(string key) => Assert.Contains(key, MessageKeys.Value);
 
-  private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot", "app.js")));
+  private static readonly Lazy<string> Source = new(() =>
+  {
+    var root = Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot");
+    return File.ReadAllText(Path.Combine(root, "app.js")) + "\n" + File.ReadAllText(Path.Combine(root, "client.js"));
+  });
 
   [Fact]
   public void 再試行を終えた機器は手動停止と区別し_タブに警告を残す()
@@ -269,10 +273,10 @@ public class AppScriptTests
   [Fact]
   public void 監視が途切れたら再接続後の更新まで送信を止める()
   {
-    var engine = Load("streamStalled", "isOffline", "nameOf", "canSendTo", "renderSend", "sendOne");
+    var engine = Load("isOffline", "nameOf", "canSendTo", "renderSend", "sendOne");
     engine.Execute("""
-        let streamRequestedAt = Date.now(), lastStreamAt = Date.now(), calls = 0, streamEpoch = 0;
-        const source = {readyState:1}, EventSource = {OPEN:1}, sending = false;
+        let online = true, calls = 0, streamEpoch = 0;
+        const monitor = {isOnline: () => online}, sending = false;
         const targets = [{id:'c0',kind:'client',canSendText:true,state:'connected',name:'A'}];
         const selected = 'c0', previousDrafts = new Map(), sendMode = 'local';
         const ui = {sendWait:{checked:false},sendWarning:{},sendButton:{},send:{},sendToken:{},restoreDraft:{}};
@@ -280,17 +284,11 @@ public class AppScriptTests
         renderSend();
         """);
     Assert.False(engine.Evaluate("ui.sendWarning.hidden || ui.sendButton.disabled").AsBoolean());
-    engine.Execute("source.readyState = 0; renderSend();");
+    engine.Execute("online = false; renderSend();");
     Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
     engine.Evaluate("sendOne({streamEpoch},'X')").UnwrapIfPromise();
     Assert.Equal(0, engine.Evaluate("calls").AsNumber());
-    engine.Execute("lastStreamAt = null; source.readyState = 1; renderSend();");
-    Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
-    Assert.False(engine.Evaluate("streamStalled()").AsBoolean());
-    Assert.True(engine.Evaluate("streamRequestedAt -= 45000; streamStalled()").AsBoolean());
-    engine.Execute("lastStreamAt = Date.now() - 45000; renderSend();");
-    Assert.True(engine.Evaluate("ui.sendButton.disabled").AsBoolean());
-    engine.Execute("lastStreamAt = Date.now(); ui.sendWait.checked = true; renderSend();");
+    engine.Execute("online = true; ui.sendWait.checked = true; renderSend();");
     Assert.True(engine.Evaluate("ui.sendWarning.hidden && !ui.sendButton.disabled").AsBoolean());
   }
 
@@ -299,15 +297,14 @@ public class AppScriptTests
   {
     var engine = Load("OUTCOMES", "isDelivered", "readSendResult", "sendOne", "sendAll", "streamInterrupted");
     engine.Execute("""
-        let streamEpoch = 0, streamRequestedAt, lastStreamAt = Date.now();
-        const calls = [], isOffline = () => lastStreamAt === null;
+        let streamEpoch = 0;
+        const calls = [], isOffline = () => false;
         function renderSend() {}
         function renderOffline() {}
         function renderTargets() {}
         async function fetch(url, init) {
           calls.push(JSON.parse(init.body).message);
           streamInterrupted();
-          lastStreamAt = Date.now();
           return {ok:true, json:async () => ({outcome:'answered'})};
         }
         """);
@@ -319,20 +316,22 @@ public class AppScriptTests
   [Fact]
   public void 通知の滞留と処理失敗の警告を区別し復旧後も累計は残す()
   {
-    var engine = LoadWarnings("notificationStats", "formatSpan");
+    var engine = LoadWarnings("notificationStats", "formatSpan", "refreshWarnings");
     engine.Execute("""
         let time = 10999;
         const now = () => new Date(time), formatSince = d => '10:30';
         const n = {processingStartedAt:1000, queued:2};
-        const t = {state:'connected', notifications:n, notificationWarningMs:10000};
+        let t = {kind:'client',state:'connected', notifications:n, notificationWarningMs:10000, polls:[]};
+        const refresh = () => [t] = refreshWarnings([t],time);
+        refresh();
         """);
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
-    engine.Execute("time++;");
+    engine.Execute("time++; refresh();");
     Assert.True(engine.Evaluate("needsAttention(t)").AsBoolean());
     Assert.Contains("通知処理遅延", engine.Evaluate("targetNote(t)").AsString());
     Assert.Contains("処理待ち 2 件", engine.Evaluate("problemText(t)").AsString());
     Assert.Contains("10:30", engine.Evaluate("notificationStats(t,String).flat().join()").AsString());
-    engine.Execute("t.notificationWarningMs = null;");
+    engine.Execute("t.notificationWarningMs = null; refresh();");
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
     engine.Execute("locale = 'en'; delete n.processingStartedAt; n.consecutiveFailures = n.failureCount = 1;");
     Assert.True(engine.Evaluate("needsAttention(t)").AsBoolean());
@@ -345,55 +344,58 @@ public class AppScriptTests
   [Fact]
   public void 結果処理の遅延は未接続と区別し処理完了後は警告を解除する()
   {
-    var engine = LoadWarnings("POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "formatSpan");
+    var engine = LoadWarnings("POLL_PHASES", "POLL_STATES", "pollState", "delayedPoll", "getPollState", "formatSpan", "refreshWarnings");
     engine.Execute("""
         let time = 10999;
         const now = () => new Date(time);
         const p = {name:'Routing', phase:'processingResult', phaseStartedAt:1000, activeConnection:1};
-        const t = {state:'connected', connections:2, polls:[p], pollWarningMs:10000};
+        let t = {kind:'client', state:'connected', connections:2, polls:[p], pollWarningMs:10000, notifications:{}};
+        const refresh = () => [t] = refreshWarnings([{...t,polls:[p]}],time);
+        const display = (poll,target) => pollState({...poll,status:getPollState(poll,target,time)},target);
+        refresh();
         """);
-    Assert.Contains("結果処理中", engine.Evaluate("pollState(p,t).label").AsString());
-    Assert.Contains("前の接続 #1", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.Contains("結果処理中", engine.Evaluate("display(p,t).label").AsString());
+    Assert.Contains("前の接続 #1", engine.Evaluate("display(p,t).label").AsString());
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
-    engine.Execute("time++;");
+    engine.Execute("time++; refresh();");
     Assert.True(engine.Evaluate("needsAttention(t)").AsBoolean());
     Assert.Contains("更新遅延", engine.Evaluate("targetNote(t)").AsString());
     Assert.Contains("Routing", engine.Evaluate("problemText(t)").AsString());
-    Assert.Equal("更新遅延", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.Equal("更新遅延", engine.Evaluate("display(p,t).label").AsString());
     engine.Execute("locale = 'en'; p.phase = 'processingError';");
-    Assert.Equal("Update delayed", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.Equal("Update delayed", engine.Evaluate("display(p,t).label").AsString());
     engine.Execute("const offline = {...t, state:'reconnectStopped', problem:'TCP'};");
-    Assert.Equal("Update delayed", engine.Evaluate("pollState(p,offline).label").AsString());
+    Assert.Equal("Update delayed", engine.Evaluate("display(p,offline).label").AsString());
     Assert.Contains("Update delayed", engine.Evaluate("targetNote(offline)").AsString());
     Assert.Contains("Routing", engine.Evaluate("problemText(offline)").AsString());
     Assert.Contains("TCP", engine.Evaluate("problemText(offline)").AsString());
-    Assert.False(engine.Evaluate("needsAttention({...t,pollWarningMs:null})").AsBoolean());
-    engine.Execute("p.phase = 'querying';");
+    Assert.False(engine.Evaluate("needsAttention(refreshWarnings([{...t,pollWarningMs:null}], time)[0])").AsBoolean());
+    engine.Execute("p.phase = 'querying'; refresh();");
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
     engine.Execute("const retry = {...p, consecutiveFailures:1, lastFailureConnection:2, activeConnection:2};");
-    Assert.True(engine.Evaluate("pollState(retry,t).showFailure").AsBoolean());
-    Assert.Contains("Query", engine.Evaluate("pollState(retry,t).detail").AsString());
-    Assert.True(engine.Evaluate("!pollState({...retry,lastFailureConnection:1},t).showFailure").AsBoolean());
-    engine.Execute("delete p.phase; p.lastSuccessAt = 12000; p.lastSuccessConnection = 2;");
+    Assert.True(engine.Evaluate("display(retry,t).showFailure").AsBoolean());
+    Assert.Contains("Query", engine.Evaluate("display(retry,t).detail").AsString());
+    Assert.True(engine.Evaluate("!display({...retry,lastFailureConnection:1},t).showFailure").AsBoolean());
+    engine.Execute("delete p.phase; p.lastSuccessAt = 12000; p.lastSuccessConnection = 2; refresh();");
     Assert.False(engine.Evaluate("needsAttention(t)").AsBoolean());
-    Assert.Equal("OK", engine.Evaluate("pollState(p,t).label").AsString());
+    Assert.Equal("OK", engine.Evaluate("display(p,t).label").AsString());
   }
 
   [Fact]
   public void 定期照会は接続待ちや再接続直後に前回の成功を正常と表示しない()
   {
-    var engine = Load("POLL_PHASES", "POLL_STATES", "pollState", "pollFailure", "pollInterval");
-    engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'};");
-    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastSuccessConnection:1}, {state:'connected', since:500, connections:2}).label").AsString());
-    Assert.Equal("初回待ち", engine.Evaluate("pollState({...p,lastFailureConnection:1,consecutiveFailures:1}, {state:'connected', since:500, connections:2}).label").AsString());
-    Assert.Equal("正常", engine.Evaluate("pollState({...p,lastSuccessConnection:2}, {state:'connected', since:2000, connections:2}).label").AsString());
-    Assert.Equal("初回待ち", engine.Evaluate("pollState({}, {state:'connected', since:500}).label").AsString());
-    Assert.Equal("正常", engine.Evaluate("pollState(p, {state:'connected', since:500}).label").AsString());
-    Assert.Equal("接続待ち", engine.Evaluate("pollState(p, {state:'failing', since:1500}).label").AsString());
-    Assert.Equal("停止中", engine.Evaluate("pollState(p, {state:'reconnectStopped'}).label").AsString());
-    Assert.Equal("初回待ち", engine.Evaluate("pollState(p, {state:'connected', since:2000}).label").AsString());
-    Assert.Equal("失敗", engine.Evaluate("pollState({...p, consecutiveFailures: 2}, {state:'connected', since:500}).label").AsString());
-    Assert.Equal("一時停止", engine.Evaluate("pollState({...p, isPaused: true}, {state:'connected', since:500}).label").AsString());
+    var engine = Load("POLL_PHASES", "POLL_STATES", "pollState", "pollFailure", "pollInterval", "getPollState");
+    engine.Execute("const p = {lastSuccessAt: 1000, lastFailure: 'resultHandler'}; const display = (poll,t) => pollState({...poll,status:getPollState(poll,t,0)},t);");
+    Assert.Equal("初回待ち", engine.Evaluate("display({...p,lastSuccessConnection:1}, {state:'connected', since:500, connections:2}).label").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("display({...p,lastFailureConnection:1,consecutiveFailures:1}, {state:'connected', since:500, connections:2}).label").AsString());
+    Assert.Equal("正常", engine.Evaluate("display({...p,lastSuccessConnection:2}, {state:'connected', since:2000, connections:2}).label").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("display({}, {state:'connected', since:500}).label").AsString());
+    Assert.Equal("正常", engine.Evaluate("display(p, {state:'connected', since:500}).label").AsString());
+    Assert.Equal("接続待ち", engine.Evaluate("display(p, {state:'failing', since:1500}).label").AsString());
+    Assert.Equal("停止中", engine.Evaluate("display(p, {state:'reconnectStopped'}).label").AsString());
+    Assert.Equal("初回待ち", engine.Evaluate("display(p, {state:'connected', since:2000}).label").AsString());
+    Assert.Equal("失敗", engine.Evaluate("display({...p, consecutiveFailures: 2}, {state:'connected', since:500}).label").AsString());
+    Assert.Equal("一時停止", engine.Evaluate("display({...p, isPaused: true}, {state:'connected', since:500}).label").AsString());
     Assert.Equal("結果処理の失敗", engine.Evaluate("pollFailure(p)").AsString());
     Assert.Equal("タイムアウト", engine.Evaluate("pollFailure({lastFailureReason: 'ResponseTimeout'})").AsString());
     Assert.Equal("250 ms,1.5秒,1分", engine.Evaluate("[250,1500,60000].map(pollInterval).join(',')").AsString());
@@ -511,12 +513,12 @@ public class AppScriptTests
   [Fact]
   public void 履歴の上限で応答が消えた照会は片道送信と区別する()
   {
-    var engine = Load("addEntry", "removeEntries", "entriesOf", "outcomeOf", "hasRecord", "isFailed", "missingResponses", "answerOf");
+    var engine = Load("addEntry", "indexOperations", "removeEntries", "entriesOf", "outcomeOf", "hasRecord", "isFailed", "missingResponses", "answerOf");
     engine.Execute("""
         const logs = new Map();
         const h = (tag, attributes, ...children) => children.join('');
         const receivedLines = (entries) => entries.map(e => e.text);
-        const add = (seq, kind, other = {}) => addEntry({seq, kind, target: 'c0', at: seq, op: 1, ...other});
+        const add = (seq, kind, other = {}) => addEntry(logs, {seq, kind, target: 'c0', at: seq, op: 1, ...other});
         const item = () => logs.get('c0').items[0];
         const shown = () => outcomeOf(item()).join('');
         add(1, 'sending');
@@ -525,9 +527,9 @@ public class AppScriptTests
         add(4, 'completed', {responseFrames:2});
         """);
     Assert.Equal("AB", engine.Evaluate("shown()").AsString());
-    engine.Execute("removeEntries({c0:[1,2]});");
+    engine.Execute("removeEntries(logs, {c0:[1,2]});");
     Assert.True(engine.Evaluate("shown() === msg('missingResponseHistory')+'B' && answerOf(item()) === null").AsBoolean());
-    engine.Execute("removeEntries({c0:[3]});");
+    engine.Execute("removeEntries(logs, {c0:[3]});");
     Assert.True(engine.Evaluate("hasRecord(item()) && shown() === msg('missingResponseHistory')").AsBoolean());
     engine.Execute("logs.clear(); add(5, 'completed', {responseFrames:0});");
     Assert.True(engine.Evaluate("hasRecord(item()) && shown() === msg('sentWithoutReply')").AsBoolean());
@@ -652,6 +654,7 @@ public class AppScriptTests
           {type: 'message', entry: {...sent, session: 2, terminalId: 'B'}},
           {type: 'message', entry: {...sent, session: 3}}
         ]}]]);
+        const snapshot = {getHistory: id => logs.get(id).items};
         let selectedPeer = 't:A', selectedSession = null;
         """);
     Assert.Equal(3, engine.Evaluate("visibleItems().length").AsNumber());
@@ -667,7 +670,7 @@ public class AppScriptTests
   [InlineData("en")]
   public void 操作追跡と保存で機器別に応答の欠落を判定し結果を変えない(string language)
   {
-    var engine = Load("entryOf", "entriesOf", "addEntry", "removeEntries", "traceEntries", "missingResponses", "traceHistoryNote",
+    var engine = Load("entryOf", "entriesOf", "addEntry", "indexOperations", "removeEntries", "traceEntries", "traceStatus", "traceHistoryNote",
         "requestResult", "saveEntries", "exportLines", "deliveryText", "formatElapsed");
     engine.SetValue("language", language);
     engine.Execute("""
@@ -677,7 +680,7 @@ public class AppScriptTests
         let saved;
         const Blob = function(parts) { saved = parts.join(''); };
         const URL = { createObjectURL() {} }, h = () => ({click(){}}), setTimeout = () => {};
-        const push = (target, seq, kind, other) => addEntry({target, seq, kind, at:seq, correlationId:9, ...other});
+        const push = (target, seq, kind, other) => addEntry(logs, {target, seq, kind, at:seq, correlationId:9, ...other});
         push('s0',1,'received',{session:2});
         push('c0',2,'sending',{op:4});
         push('c0',3,'received',{op:4});
@@ -688,10 +691,10 @@ public class AppScriptTests
         push('c1',8,'sending',{op:5});
         push('c1',9,'completed',{op:5,responseFrames:0,ms:1});
         push('s0',10,'requestFinished',{session:2,outcome:'succeeded',ms:5});
-        const note = () => traceHistoryNote(traceEntries(9));
+        const note = () => traceHistoryNote(traceEntries(logs, 9));
         """);
     Assert.Equal("", engine.Evaluate("note()").AsString());
-    engine.Execute("removeEntries({c0:[2,3]}); saveEntries(traceEntries(9),9);");
+    engine.Execute("removeEntries(logs, {c0:[2,3]}); saveEntries(traceEntries(logs, 9),9);");
     Assert.True(engine.Evaluate("note() === msg('missingResponseHistory') && saved.includes(note()) && saved.includes(msg('success'))").AsBoolean());
   }
 
@@ -704,16 +707,16 @@ public class AppScriptTests
         const logs = new Map(), selected = 's1', selectedPeer = 't:A';
         const origin = {target: 's1', session: 1, correlationId: 9};
         const device = {target: 'c2', op: 1, correlationId: 9};
-        addEntry({...origin, seq: 1, kind: 'received'});
-        addEntry({...device, seq: 2, kind: 'sending'});
-        addEntry({...origin, seq: 3, kind: 'received', correlationId: 10});
-        addEntry({...device, seq: 4, kind: 'failed'});
-        addEntry({...origin, seq: 5, kind: 'sending', session: 2});
-        addEntry({...origin, seq: 6, kind: 'sending', reply: true});
-        addEntry({...origin, seq: 7, kind: 'requestFinished', reply: true, outcome: 'unknown', ms: 2000});
+        addEntry(logs, {...origin, seq: 1, kind: 'received'});
+        addEntry(logs, {...device, seq: 2, kind: 'sending'});
+        addEntry(logs, {...origin, seq: 3, kind: 'received', correlationId: 10});
+        addEntry(logs, {...device, seq: 4, kind: 'failed'});
+        addEntry(logs, {...origin, seq: 5, kind: 'sending', session: 2});
+        addEntry(logs, {...origin, seq: 6, kind: 'sending', reply: true});
+        addEntry(logs, {...origin, seq: 7, kind: 'requestFinished', reply: true, outcome: 'unknown', ms: 2000});
         const request = logs.get('s1').items[0];
         """);
-    Assert.Equal("1,2,4,5,6,7", engine.Evaluate("traceEntries(9).map(e => e.seq).join(',')").AsString());
+    Assert.Equal("1,2,4,5,6,7", engine.Evaluate("traceEntries(logs, 9).map(e => e.seq).join(',')").AsString());
     Assert.True(engine.Evaluate("isProblem(request)").AsBoolean());
     Assert.True(engine.Evaluate("searchText(request).includes('追跡 #9')").AsBoolean());
     Assert.Equal("結果不明", engine.Evaluate("requestResult(request.finished)").AsString());
@@ -721,14 +724,14 @@ public class AppScriptTests
     Assert.Equal("返信なし", engine.Evaluate("requestResult({})").AsString());
     Assert.Contains("追跡 #9", engine.Evaluate("exportLines(request.finished)[0]").AsString());
     Assert.Contains("結果不明", engine.Evaluate("exportLines(request.finished)[0]").AsString());
-    engine.Execute("logs.clear(); addEntry({...origin, kind:'requestFinished', seq:11, error:'処理失敗'});");
+    engine.Execute("logs.clear(); addEntry(logs, {...origin, kind:'requestFinished', seq:11, error:'処理失敗'});");
     Assert.True(engine.Evaluate("isProblem(logs.get('s1').items[0])").AsBoolean());
-    Assert.Equal(11, engine.Evaluate("traceEntries(9)[0].seq").AsNumber());
+    Assert.Equal(11, engine.Evaluate("traceEntries(logs, 9)[0].seq").AsNumber());
   }
 
   /// <summary>指定した最上位の宣言だけを取り出して実行する。</summary>
   private static Engine LoadWarnings(params string[] names)
-      => Load(["STATES", "targetNote", "hasDelayedPoll", "delayedNotification", "handlerProblem", "needsAttention", "problemText", .. names]);
+      => Load(["STATES", "targetNote", "hasDelayedPoll", "handlerProblem", "needsAttention", "problemText", .. names]);
 
   private static Engine Load(params string[] names)
   {
@@ -749,7 +752,7 @@ public class AppScriptTests
     var function = Regex.Matches(source, $@"^(?:async )?function {Regex.Escape(name)}\(.*?^\}}$", RegexOptions.Multiline | RegexOptions.Singleline);
     var constant = Regex.Matches(source, $@"^const {Regex.Escape(name)} = .*?;$", RegexOptions.Multiline | RegexOptions.Singleline);
     var matches = function.Concat(constant).ToArray();
-    Assert.True(matches.Length == 1, $"app.js の最上位に {name} がちょうど 1 つ見つかりません({matches.Length} 個)");
+    Assert.True(matches.Length == 1, $"app.js と client.js の最上位に {name} がちょうど 1 つ見つかりません({matches.Length} 個)");
     return matches[0].Value;
   }
 
