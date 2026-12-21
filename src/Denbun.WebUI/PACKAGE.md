@@ -8,23 +8,65 @@ The web interface shows TCP connections, traffic for each connected device or ap
 
 **Auto** uses Japanese for Japanese browsers and English otherwise. The browser remembers a manual choice of **日本語** or **English** for the same origin when local storage is available. denbun logs and exception messages are in English.
 
-## 専用ポートで監視画面を起動する
+## Quick start
 
-`client` は既存の `DenbunClient`、`loggerFactory` はアプリで設定した `ILoggerFactory` です。画面を使う間は `ui` を破棄せずに保持してください。
+Create a project with the .NET 10 SDK. / .NET 10 SDK でプロジェクトを作成します。
+
+```bash
+dotnet new console -f net10.0 -o DenbunQuickStart
+cd DenbunQuickStart
+dotnet add package Denbun.WebUI --prerelease
+```
+
+Replace `Program.cs` with the code below and run `dotnet run`. It starts a simulated switcher, a TCP client and the monitoring page on this computer.
+
+`Program.cs` を次のコードに置き換えて `dotnet run` を実行します。同じ PC 上で模擬機器、TCP クライアント、監視画面が起動します。
 
 ```csharp
+using System.Net;
+using System.Text;
 using Denbun;
 
-await using var ui = new DenbunWebUI(new WebUIOptions { Port = 8080 }, loggerFactory);
+// Simulate a video switcher on this computer.
+await using var server = new DenbunServer(new ServerOptions
+{
+    Address = IPAddress.Loopback,
+    Port = 0,
+    Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
+});
+server.Handle((_, request, _) => Task.FromResult(
+    request.Text == "ROUTES" ? Reply.Text("1,2,3,4") : Reply.Text("", ":CMD\n")));
+await server.StartAsync();
+
+await using var client = new DenbunClient(new ClientOptions
+{
+    Name = "Switcher",
+    Host = "127.0.0.1",
+    Port = server.Port,
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n"]),
+});
+
+// Register the client before it connects to capture the first exchange.
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
 ui.Add(client);
 await ui.StartAsync();
+
 client.Start();
+var reply = await client.RequestAsync("ROUTES");
+Console.WriteLine(reply.Text + reply.Terminator.Replace("\n", @"\n"));
+Console.WriteLine(ui.Url);
 Console.ReadLine();
 ```
 
-同じ PC で http://localhost:8080/ を開きます。指定したポートが使用中の場合、`StartAsync()` を直接呼び出すと `IOException` が発生します。専用ポートには閲覧の認証がありません。既定ではローカルからの閲覧だけを許可し、手動送信とエミュレータの操作は無効です。
+The app prints `1,2,3,4:OK\n` and the monitoring URL. Open the URL on the same computer. Under **All traffic**, look for `→ROUTES` and `←1,2,3,4`. Press Enter in the console to stop the app.
 
-## 記録の保存と表示範囲
+コンソールに `1,2,3,4:OK\n` と監視画面の URL が表示されます。同じ PC のブラウザでこの URL を開き、「すべての通信」で `→ROUTES` と `←1,2,3,4` を確認します。コンソールで Enter キーを押すと終了します。
+
+## 監視画面の起動と記録の保存
+
+既存のアプリでは、監視中は `ui` を破棄せずに保持します。アプリの `ILoggerFactory` を使う場合は、`new DenbunWebUI(options, loggerFactory)` のように第 2 引数で渡します。
+
+監視画面のポートを固定するには、`WebUIOptions` の `Port = 0` を `Port = 8080` などに変更します。指定したポートが使用中の場合、`StartAsync()` を直接呼び出すと `IOException` が発生します。専用ポートには閲覧の認証がありません。既定ではローカルからの閲覧だけを許可し、手動送信とエミュレータの操作は無効です。
 
 - 履歴はメモリ上に保持され、アプリの終了時に消去されます。必要な記録は画面から保存してください。
 - 既定では電文の内容と端末 ID も記録します。画面で伏せるには `RecordMessages = false`、機器ごとに本体ログでも伏せるには接続先の `SuppressMessageContent = true` を使います。
@@ -32,7 +74,9 @@ Console.ReadLine();
 
 ## Hosting and recording
 
-Open http://localhost:8080/ on the host. Calling `StartAsync()` directly throws `IOException` if the port is busy. The dedicated listener allows local access by default and provides no built-in authentication for viewing the page. Manual sending and emulator controls are both off.
+In an existing app, keep `ui` alive while monitoring. To use the app’s `ILoggerFactory`, pass it as the second argument to `new DenbunWebUI(options, loggerFactory)`.
+
+For a fixed monitoring port, change `Port = 0` in `WebUIOptions` to a value such as `Port = 8080`. Calling `StartAsync()` directly throws `IOException` if the port is busy. The dedicated listener allows local access by default and provides no built-in authentication for viewing the page. Manual sending and emulator controls are both off.
 
 - History is held in memory. Save any records you need before shutting down the application.
 - The monitor records messages and terminal IDs by default. Use `RecordMessages = false` to hide them. To hide message content in both the monitor and library logs for one target, set `SuppressMessageContent = true` on that target.

@@ -20,6 +20,7 @@
     <ProjectReference Include="../Denbun.Testing/Denbun.Testing.csproj" />
     <ProjectReference Include="../../src/Denbun/Denbun.csproj" />
     <ProjectReference Include="../../src/Denbun.Emulator/Denbun.Emulator.csproj" />
+    <ProjectReference Include="../../src/Denbun.WebUI/Denbun.WebUI.csproj" />
     <ProjectReference Include="../../samples/Denbun.Guide/Denbun.Guide.csproj" />
   </ItemGroup>
 

@@ -5,9 +5,74 @@
   </picture>
 </h1>
 
-English | [日本語](./README.ja.md) | [Installation](#installation) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
+English | [日本語](./README.ja.md) | [Quick start](#quick-start) | [Installation](#installation) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
 
 A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
+
+## Quick start
+
+Run a simulated video switcher and a TCP client in one console app, then inspect their messages in a browser. You need the **.NET 10 SDK**. No physical device or repository checkout is required.
+
+**1. Create a project.** NuGet installs `Denbun` and `Denbun.Emulator` along with `Denbun.WebUI`.
+
+```bash
+dotnet new console -f net10.0 -o DenbunQuickStart
+cd DenbunQuickStart
+dotnet add package Denbun.WebUI --version 0.4.0-preview.1
+```
+
+**2. Replace the contents of `Program.cs`** with the following code. The client sends `ROUTES` to ask which input is assigned to each output. The switcher and monitoring page each use a free local port (`Port = 0`).
+
+```csharp
+using System.Net;
+using System.Text;
+using Denbun;
+
+// Simulate a video switcher on this computer.
+await using var server = new DenbunServer(new ServerOptions
+{
+    Address = IPAddress.Loopback,
+    Port = 0,
+    Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
+});
+server.Handle((_, request, _) => Task.FromResult(
+    request.Text == "ROUTES" ? Reply.Text("1,2,3,4") : Reply.Text("", ":CMD\n")));
+await server.StartAsync();
+
+await using var client = new DenbunClient(new ClientOptions
+{
+    Name = "Switcher",
+    Host = "127.0.0.1",
+    Port = server.Port,
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n"]),
+});
+
+// Register the client before it connects to capture the first exchange.
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
+ui.Add(client);
+await ui.StartAsync();
+
+client.Start();
+var reply = await client.RequestAsync("ROUTES");
+Console.WriteLine(reply.Text + reply.Terminator.Replace("\n", @"\n"));
+Console.WriteLine(ui.Url);
+Console.ReadLine();
+```
+
+**3. Run the app** from the `DenbunQuickStart` directory.
+
+```bash
+dotnet run
+```
+
+The console prints `1,2,3,4:OK\n` followed by a URL such as `http://localhost:60338/`. The four numbers are the inputs assigned to outputs 1 through 4. `:OK` indicates success and `\n` represents a line feed.
+
+**4. Open the printed URL** in a browser on the same computer while the app is running. Under **All traffic**, look for `→ROUTES` (request) and `←1,2,3,4` (response body). Select **Switcher** to check the sent and received counts. Press Enter in the console to stop the app.
+
+Before trying another example, run `cd ..` to return to the parent directory so each project has its own folder.
+
+- For a console-only example, see the [core package quick start](./src/Denbun/README.md#quick-start).
+- To connect to your own device, follow [Installation](#installation) to create `FirstDevice`, then continue with [Connecting and querying](#connecting-and-querying).
 
 ## Common uses
 
@@ -170,7 +235,7 @@ By default, the client treats the first message it receives while waiting for a 
 Messages already readable on the socket when each request starts, including partial messages, cannot complete that operation. A greeting that arrives later may look identical to a response. If the device always sends a greeting, receive and verify it in `InitializeAsync` before starting normal communication. See [a switcher that sends `OK` both on connection and on success](./docs/device-guide.md#when-the-greeting-matches-a-successful-reply).
 
 In the examples below, `client` is the client created here.
-`192.0.2.10:5000` is an example address. If you have no device at hand, try the sample under [Running the sample](#running-the-sample).
+`192.0.2.10:5000` is an example address. If you have no device at hand, try the [quick start](#quick-start).
 
 To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) as your device, open another terminal at the repository root and run the following command.
 
@@ -272,7 +337,7 @@ sealed class Switcher(DenbunClient client)
 ```
 
 ```csharp
-// Program.cs. client is the one created in the first example
+// In FirstDevice/Program.cs, reuse the client from Connecting and querying.
 var switcher = new Switcher(client);
 await switcher.SwitchAsync(output: 1, input: 7); // Checks the response to the switch
 int[] routing = await switcher.GetRoutingAsync(); // Queries the state after switching
@@ -345,7 +410,7 @@ By default, queued requests carry over to the next connection after a disconnect
 | Let a query wait for recovery within its deadline | `ConnectionPolicy.WaitForConnection` |
 
 `Frame.ConnectionNumber` identifies the connection on which the message arrived. A new connection gets a new number even when you reuse the same client.
-Use the connection number of `frame` from the first query to restrict the switch to that connection. If the client has reconnected since the query, it will skip this switch.
+Use the connection number of `frame` from [Connecting and querying](#connecting-and-querying) to restrict the switch to that connection. If the client has reconnected since the query, it will skip this switch.
 
 ```csharp
 var policy = ConnectionPolicy.ForConnection(frame.ConnectionNumber);

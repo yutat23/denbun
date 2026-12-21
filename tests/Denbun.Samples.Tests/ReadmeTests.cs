@@ -3,6 +3,7 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
@@ -96,12 +97,15 @@ public sealed class ReadmeTests
     var guide = File.ReadAllText(Path.Combine(Root, readme));
     var install = Find(readme, "bash", c => c.Contains("dotnet add package Denbun "));
     Assert.StartsWith("dotnet new console -f net10.0 -o FirstDevice\ncd FirstDevice\n", install, StringComparison.Ordinal);
+    var quickStart = Find(readme, "bash", c => c.Contains("DenbunQuickStart"));
+    Assert.Equal("dotnet new console -f net10.0 -o DenbunQuickStart\ncd DenbunQuickStart\n"
+        + $"dotnet add package Denbun.WebUI --version {version}", quickStart);
     foreach (var name in new[] { "Denbun", "Denbun.Emulator", "Denbun.WebUI" })
     {
       var link = $"(https://www.nuget.org/packages/{name}/{version})";
       Assert.Contains(link, guide);
       Assert.Contains(link, history);
-      var add = Find(readme, "bash", c => c.Contains($"dotnet add package {name} "));
+      var add = Find(readme, "bash", c => c != quickStart && c.Contains($"dotnet add package {name} "));
       Assert.Contains($"dotnet add package {name} --version {version}", add.Split('\n'));
     }
   }
@@ -136,16 +140,85 @@ public sealed class ReadmeTests
 
   [Fact]
   public void 配布パッケージの照会例は英語版READMEとコメントも一致する()
-      => Assert.Equal(First("README.md"), First("src/Denbun/README.md"));
+  {
+    Assert.Equal(DeviceQuery("README.md"), DeviceQuery("src/Denbun/README.md"));
+    Assert.Equal(QuickStart("README.md"), QuickStart("src/Denbun.WebUI/PACKAGE.md"));
+  }
+
+  [Theory]
+  [InlineData("src/Denbun/README.md", "DenbunConsole", "Denbun")]
+  [InlineData("src/Denbun.WebUI/PACKAGE.md", "DenbunQuickStart", "Denbun.WebUI")]
+  public void 配布パッケージの導入例は作成したプロジェクトにプレビュー版を追加する(string readme, string project, string package)
+  {
+    var setup = Find(readme, "bash", c => c.Contains("dotnet new console"));
+    Assert.Equal($"dotnet new console -f net10.0 -o {project}\ncd {project}\n"
+        + $"dotnet add package {package} --prerelease", setup);
+  }
+
+  [Fact]
+  public async Task 本体のクイックスタートは模擬機器の応答を表示して終了する()
+  {
+    var output = await RunAsync(Compile(("Program.cs", QuickStart("src/Denbun/README.md"))));
+    Assert.Equal([@"1,2,3,4:OK\n"], Lines(output));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task クイックスタートで模擬機器と通信し監視画面で最初の送受信を確認できる(string readme)
+  {
+    // 例の末尾にだけ処理を追加し、await using で ui が破棄される前にブラウザと同じ初回配信を読む。
+    var program = QuickStart(readme) + "\n" + """
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var http = new HttpClient { BaseAddress = ui.Url };
+        await using var stream = await http.GetStreamAsync("api/stream", timeout.Token);
+        await foreach (var item in System.Net.ServerSentEvents.SseParser.Create(stream).EnumerateAsync(timeout.Token))
+        {
+            Console.WriteLine(item.Data);
+            break;
+        }
+        """;
+    var image = Compile(("Program.cs", program));
+    var original = Console.In;
+    using var enter = new StringReader("\n");
+    string[] lines;
+    try
+    {
+      Console.SetIn(enter);
+      lines = Lines(await RunAsync(image));
+    }
+    finally
+    {
+      Console.SetIn(original);
+    }
+
+    Assert.Equal(3, lines.Length);
+    Assert.Equal(@"1,2,3,4:OK\n", lines[0]);
+    var url = new Uri(lines[1]);
+    Assert.Equal("http", url.Scheme);
+    Assert.True(url.IsLoopback);
+    Assert.True(url.Port > 0);
+    Assert.Equal(-1, enter.Peek());
+
+    using var update = JsonDocument.Parse(lines[2]);
+    var target = Assert.Single(update.RootElement.GetProperty("targets").EnumerateArray());
+    Assert.Equal("Switcher", target.GetProperty("name").GetString());
+    Assert.Equal(1, target.GetProperty("sent").GetInt32());
+    Assert.Equal(1, target.GetProperty("received").GetInt32());
+    var entries = update.RootElement.GetProperty("entries").EnumerateArray();
+    var sent = Assert.Single(entries, e => e.GetProperty("kind").GetString() == "sending");
+    var received = Assert.Single(entries, e => e.GetProperty("kind").GetString() == "received");
+    Assert.Equal("ROUTES", sent.GetProperty("messages")[0].GetString());
+    Assert.Equal("1,2,3,4", received.GetProperty("text").GetString());
+  }
 
   [Theory]
   [InlineData("README.ja.md")]
   [InlineData("README.md")]
   [InlineData("src/Denbun/README.md")]
-  public async Task 最初の例は_照会の応答の本文と終端を表示する(string readme)
+  public async Task 機器への照会例は応答の本文と終端を表示する(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    var program = Connect(First(readme), stub);
+    var program = Connect(DeviceQuery(readme), stub);
 
     var output = await RunAsync(Compile(("Program.cs", program)));
 
@@ -189,7 +262,7 @@ public sealed class ReadmeTests
 
   [Theory]
   [MemberData(nameof(Readmes))]
-  public async Task 機器クラスの例は_最初の例のクライアントで切り替えてから照会する(string readme)
+  public async Task 機器クラスの例は_機器への照会例のクライアントで切り替えてから照会する(string readme)
   {
     await using var stub = await Stub.StartAsync();
     var program = SwitchProgram(readme, stub.Port);
@@ -253,7 +326,7 @@ public sealed class ReadmeTests
   {
     await using var stub = await Stub.StartAsync();
     var change = Find(readme, "csharp", c => c.Contains("ConnectionPolicy.ForConnection(frame.ConnectionNumber)"));
-    var program = Connect(First(readme), stub) + "\n" + $$"""
+    var program = Connect(DeviceQuery(readme), stub) + "\n" + $$"""
         async Task ChangeAsync()
         {
             {{change}}
@@ -336,7 +409,7 @@ public sealed class ReadmeTests
   public async Task 定期照会の例は_結果を処理に渡す(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    var program = Connect(First(readme), stub) + "\n"
+    var program = Connect(DeviceQuery(readme), stub) + "\n"
         + Find(readme, "csharp", c => c.StartsWith("client.Poll(GetRouting, every:", StringComparison.Ordinal))
         + WaitForPoll;
 
@@ -350,7 +423,7 @@ public sealed class ReadmeTests
   public async Task 定期照会の例は_照会の失敗をonErrorに渡す(string readme)
   {
     await using var stub = await Stub.StartAsync(Mode.Reject);
-    var program = Connect(First(readme), stub) + "\n"
+    var program = Connect(DeviceQuery(readme), stub) + "\n"
         + Find(readme, "csharp", c => c.Contains("onError: (exception, token) => ReportPollErrorAsync(exception, token)"))
         + WaitForPoll;
 
@@ -364,7 +437,7 @@ public sealed class ReadmeTests
   public async Task 定期照会の一覧から選んだ照会の間隔を変更できる(string readme)
   {
     await using var stub = await Stub.StartAsync();
-    var program = Connect(First(readme), stub) + "\n"
+    var program = Connect(DeviceQuery(readme), stub) + "\n"
         + Find(readme, "csharp", c => c.StartsWith("using var registration = client.Poll(", StringComparison.Ordinal))
         + "\nConsole.WriteLine(client.GetPolls().Single().Interval.TotalSeconds);" + WaitForPoll;
 
@@ -477,7 +550,10 @@ public sealed class ReadmeTests
     Stopped,
   }
 
-  private static string First(string readme)
+  private static string QuickStart(string readme)
+    => Find(readme, "csharp", c => c.Contains("Port = server.Port,"));
+
+  private static string DeviceQuery(string readme)
     => Find(readme, "csharp", c => c.Contains("Frame frame = await client.RequestAsync(\"ROUTES\");"));
 
   private static string Switcher(string readme)
@@ -526,7 +602,7 @@ public sealed class ReadmeTests
   }
 
   private static string SwitchProgram(string readme, int port)
-      => Connect(First(readme), port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
+      => Connect(DeviceQuery(readme), port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
           + "\nConsole.WriteLine(string.Join(\",\", routing));\n";
 
   private static string Connect(string code, Stub stub) => Connect(code, stub.Port);

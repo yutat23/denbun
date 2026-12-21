@@ -5,9 +5,74 @@
   </picture>
 </h1>
 
-[English](./README.md) | 日本語 | [インストール](#インストール) | [設定一覧・既定値と設定例](./docs/settings.ja.md) | [用語集](./docs/glossary.ja.md) | [変更履歴](./CHANGELOG.ja.md)
+[English](./README.md) | 日本語 | [クイックスタート](#クイックスタート) | [インストール](#インストール) | [設定一覧・既定値と設定例](./docs/settings.ja.md) | [用語集](./docs/glossary.ja.md) | [変更履歴](./CHANGELOG.ja.md)
 
 denbun は、機器制御やアプリ間通信で TCP 接続を維持しながら、短いメッセージ（電文）を送受信するための .NET ライブラリです。
+
+## クイックスタート
+
+模擬機器（映像切替器）と TCP クライアントを 1 つのコンソールアプリで起動し、電文の送受信をブラウザで確認します。**.NET 10 SDK** があれば、実機もリポジトリのダウンロードも不要です。
+
+**1. プロジェクトを作成します。** `Denbun.WebUI` を追加すると、NuGet が `Denbun` と `Denbun.Emulator` もインストールします。
+
+```bash
+dotnet new console -f net10.0 -o DenbunQuickStart
+cd DenbunQuickStart
+dotnet add package Denbun.WebUI --version 0.4.0-preview.1
+```
+
+**2. `Program.cs` の内容を次のコードに置き換えます。** クライアントが `ROUTES` を送信すると、模擬機器が各出力に割り当てられた入力番号を返します。模擬機器と監視画面はそれぞれ空きポートを使用します（`Port = 0`）。
+
+```csharp
+using System.Net;
+using System.Text;
+using Denbun;
+
+// 同じ PC で映像切替器の動作を模擬する。
+await using var server = new DenbunServer(new ServerOptions
+{
+    Address = IPAddress.Loopback,
+    Port = 0,
+    Framing = Framing.Delimited(Encoding.ASCII, send: ":OK\n", receive: ["\n"]),
+});
+server.Handle((_, request, _) => Task.FromResult(
+    request.Text == "ROUTES" ? Reply.Text("1,2,3,4") : Reply.Text("", ":CMD\n")));
+await server.StartAsync();
+
+await using var client = new DenbunClient(new ClientOptions
+{
+    Name = "Switcher",
+    Host = "127.0.0.1",
+    Port = server.Port,
+    Framing = Framing.Delimited(Encoding.ASCII, send: "\n", receive: [":OK\n", ":CMD\n"]),
+});
+
+// 最初の送受信から記録するため、接続前にクライアントを登録する。
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
+ui.Add(client);
+await ui.StartAsync();
+
+client.Start();
+var reply = await client.RequestAsync("ROUTES");
+Console.WriteLine(reply.Text + reply.Terminator.Replace("\n", @"\n"));
+Console.WriteLine(ui.Url);
+Console.ReadLine();
+```
+
+**3. `DenbunQuickStart` フォルダで実行します。**
+
+```bash
+dotnet run
+```
+
+コンソールに `1,2,3,4:OK\n` と監視画面の URL（例 `http://localhost:60338/`）が順に表示されます。4 つの数字は出力 1〜4 に割り当てられた入力番号、`:OK` は正常応答、`\n` は改行文字（LF）を表します。
+
+**4. アプリを起動したまま、表示された URL を同じ PC のブラウザで開きます。** 「すべての通信」に `→ROUTES`（送信した照会）と `←1,2,3,4`（受信した応答の本文）が表示されます。「Switcher」を選ぶと送信・受信の件数も確認できます。コンソールで Enter キーを押すと終了します。
+
+別の例を試すときは、`cd ..` で親フォルダに戻ってからプロジェクトを作成してください。
+
+- 監視画面なしで試すには、[本体パッケージのクイックスタート](./src/Denbun/README.md#quick-start)を参照してください。
+- 実機に接続するには、[インストール](#インストール)の手順で `FirstDevice` を作成し、[接続・電文送受信](#接続電文送受信)の例に進みます。
 
 ## 主な用途
 
@@ -170,7 +235,7 @@ Console.WriteLine(frame.Terminator.Replace("\n", @"\n")); // ":OK\n"
 各要求の送信を開始する時点でソケットから読み取れる電文は、途中まで届いているものも含め、その操作の応答には使いません。送信開始後に届く同じ形式の挨拶は応答と区別できません。接続時の挨拶が決まっている機器では、`InitializeAsync` で受信・検証してから通常の通信を開始してください。[接続時と切替成功時に同じ `OK` が届く機器の実装例](./docs/device-guide.ja.md#接続時の電文と操作の応答が同じ場合)
 
 以下の例の `client` は、ここで作ったクライアントです。
-`192.0.2.10:5000` は例の接続先です。実機を使用しない場合は、[サンプルの実行](#サンプルの実行)を参照してください。
+`192.0.2.10:5000` は例の接続先です。実機を使用しない場合は、[クイックスタート](#クイックスタート)を参照してください。
 
 実機の代わりに[付属のエミュレータ](./samples/Denbun.Sample.Emulator/README.md)を使うには、別のコンソールでリポジトリのルートから次を実行します。
 
@@ -272,7 +337,7 @@ sealed class Switcher(DenbunClient client)
 ```
 
 ```csharp
-// Program.cs。client は最初の例で作ったもの
+// FirstDevice の Program.cs。接続・電文送受信の例で作成した client を使う。
 var switcher = new Switcher(client);
 await switcher.SwitchAsync(output: 1, input: 7); // 切替の応答を検証する
 int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会する
@@ -345,7 +410,7 @@ catch (DenbunException ex)
 | 復旧後も有効な照会は送信待ち期限まで再接続を待つ | `ConnectionPolicy.WaitForConnection` |
 
 `Frame.ConnectionNumber` はその電文を受け取った接続の番号です。同じクライアントでも、再接続すると番号が変わります。
-最初の照会で受け取った `frame` の接続番号を使い、切替要求に接続条件を指定します。照会後に再接続していたら、この切替は送りません。
+[接続・電文送受信](#接続電文送受信)で受け取った `frame` の接続番号を使い、切替要求に接続条件を指定します。照会後に再接続していたら、この切替は送りません。
 
 ```csharp
 var policy = ConnectionPolicy.ForConnection(frame.ConnectionNumber);
