@@ -57,6 +57,36 @@ var app = builder.Build();
 app.MapDenbunWebUI("/denbun").RequireAuthorization();
 ```
 
+### Build your own monitoring page (preview)
+
+`MapDenbunMonitor` exposes a read-only stream, a JavaScript module and TypeScript declarations. It registers no dashboard, manual send or emulator control routes. Leave `Port` unset to avoid starting the dashboard on a separate port. The example assumes the host has configured authentication and authorization. Restrict access because the stream can include message contents.
+
+```csharp
+builder.Services.AddDenbunWebUI();
+var app = builder.Build();
+app.MapDenbunMonitor("/monitor").RequireAuthorization();
+```
+
+```js
+import { createMonitor } from '/monitor/client.js';
+
+const monitor = createMonitor({ url: '/monitor/stream' });
+const unsubscribe = monitor.subscribe(state => {
+  console.log(state.connection);
+  if (state.connection !== 'online') return;
+  for (const target of state.targets) {
+    console.log(target.name, target.state, state.getHistory(target.id));
+  }
+});
+monitor.start();
+```
+
+Load the JavaScript as an ES module from a same-origin page. `state.connection` describes the monitoring stream. The last device states and history remain available when the stream goes offline. When the page is destroyed, call `unsubscribe()` and, if the page owns the client, `monitor.stop()` to close the connection.
+
+- Use `monitor.getSnapshot()` for the current state. `subscribe` reports subsequent changes. Treat the data as read-only.
+- Read `polls[].status` for each client's poll state. Import `terminalRows` from the same module and use `terminalRows(target.sessions, state.getHistory(target.id))` for a server's terminals. Use `state.trace(correlationId)` to trace an operation.
+- For TypeScript, save matching versions of `/monitor/client.js` and [`/monitor/client.d.ts`](wwwroot/client.d.ts) side by side and import `./client.js`. The stream format is internal. Cross-origin cookie authentication requires `withCredentials: true` (default `false`) and appropriate host CORS and cookie settings.
+
 ### Create the monitor directly
 
 Call `Add` before starting the client or server so that you capture the first events. Keep `ui` alive while the monitor is in use.

@@ -71,6 +71,36 @@ app.MapDenbunWebUI("/denbun").RequireAuthorization();
 
 画面を開ける人は、アプリ側の認証で限ってください。`MapDenbunWebUI` だけでは限られません。
 
+## 独自の監視画面を作る（プレビュー）
+
+独自の画面には `MapDenbunMonitor` を使えます。標準画面、手動送信、エミュレータ操作の URL は登録されません。別ポートの標準画面も不要なら `Port` は指定しません。以下はホストで認証・認可を設定済みの例です。監視データには電文が含まれる場合があるため、閲覧者を制限してください。
+
+```csharp
+builder.Services.AddDenbunWebUI();
+var app = builder.Build();
+app.MapDenbunMonitor("/monitor").RequireAuthorization();
+```
+
+```js
+import { createMonitor } from '/monitor/client.js';
+
+const monitor = createMonitor({ url: '/monitor/stream' });
+const unsubscribe = monitor.subscribe(state => {
+  console.log(state.connection);
+  if (state.connection !== 'online') return;
+  for (const target of state.targets) {
+    console.log(target.name, target.state, state.getHistory(target.id));
+  }
+});
+monitor.start();
+```
+
+JavaScript は同一オリジンのページから ES モジュールとして読み込みます。`state.connection` は監視サーバーとの接続状態です。配信が途絶えると、直前の機器状態と履歴が残ります。画面を破棄するときは `unsubscribe()` で購読を解除し、その画面専用のクライアントなら `monitor.stop()` で接続も閉じます。
+
+- `monitor.getSnapshot()` で現在の状態を取得できます。`subscribe` は以降の変化を通知します。受け取ったデータは読み取り専用として扱ってください。
+- クライアントの `polls[].status` は定期照会の状態です。サーバーの端末一覧には `terminalRows(target.sessions, state.getHistory(target.id))`、操作追跡には `state.trace(correlationId)` を使います。`terminalRows` は同じモジュールからインポートします。
+- TypeScript では同じバージョンの `/monitor/client.js` と [`/monitor/client.d.ts`](wwwroot/client.d.ts) を同じディレクトリに保存し、`./client.js` をインポートできます。配信データの形式は内部仕様です。別オリジンで Cookie 認証を使う場合は、ホストの CORS と Cookie の設定に加え `withCredentials: true` が必要です（既定は `false`）。
+
 ## DI を使わない
 
 WPF などのアプリでは直接作ります。記録は `Add` した時点から始まるので、クライアントやサーバーを開始する前に呼んでください。
