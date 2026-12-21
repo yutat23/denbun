@@ -48,8 +48,8 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
       - name: Test
-        # Windows では TCP の応答期限を検証するテストが他のプロジェクトと競合しないようにする。
-        run: dotnet test --configuration Release --no-build ${{ runner.os == 'Windows' && '-m:1' || '' }}
+        # TCP の応答期限を検証するテストが他のプロジェクトと競合しないようにする。
+        run: dotnet test --configuration Release --no-build -m:1
       - name: Run on .NET Framework
         if: runner.os == 'Windows'
         run: dotnet run --project samples/Denbun.Sample.NetFramework --configuration Release --no-build

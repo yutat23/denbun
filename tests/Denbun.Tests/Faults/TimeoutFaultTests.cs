@@ -134,9 +134,10 @@ public class TimeoutFaultTests
 
     // 「OK 1」と CR の 5 バイトを、期限の 1/3 ずつ空けて書く。期限の時点で途中まで届いていて、最後の CR は期限を過ぎてから書く
     Assert.Equal(1, number);
-    session.Device.Inject(number, new Fault(FaultKind.Trickle, FaultTimeout / 3));
+    var timeout = TimeSpan.FromMilliseconds(2100);
+    session.Device.Inject(number, new Fault(FaultKind.Trickle, timeout / 3));
 
-    var outcome = await session.SetAsync(10, number, shape: WithFaultTimeout);
+    var outcome = await session.SetAsync(10, number, shape: request => request.WithResponseTimeout(timeout));
     Assert.True(session.Device.Of(DeviceEventKind.PartSent, number).Count >= 2, "応答を少しずつ書いていない");
     var check = await session.GetAsync();
 

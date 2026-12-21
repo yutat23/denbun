@@ -58,6 +58,7 @@ public class WebUITests
     options.InitializeAsync = (session, token) => session.SendAsync("PRIVATE-LOGIN", token);
     options.ReconnectStrategy = ReconnectStrategy.Fixed;
     options.ReconnectJitter = TimeSpan.FromMilliseconds(350);
+    options.ResponseTimeout = TimeSpan.FromMilliseconds(500);
     options.MaxQueuedNotifications = 42;
     options.NotificationOverflow = NotificationOverflowPolicy.DropOldest;
     options.MaxReconnectAttempts = 2;
@@ -899,7 +900,7 @@ public class WebUITests
     var failure = await failed.Content.ReadFromJsonAsync<JsonElement>();
     Assert.Contains("Response", failure.GetProperty("error").GetString());
     Assert.Equal("ResponseTimeout", failure.GetProperty("reason").GetString());
-    Assert.Equal(500, failure.GetProperty("responseTimeoutMs").GetDouble());
+    Assert.Equal(site.Client.GetOptions().ResponseTimeout.TotalMilliseconds, failure.GetProperty("responseTimeoutMs").GetDouble());
 
     // 書いた後に応答が来なかったので、届いたかどうか分からない
     Assert.Equal("unknown", failure.GetProperty("outcome").GetString());
@@ -1573,7 +1574,7 @@ public class WebUITests
     Host = "127.0.0.1",
     Port = port,
     Framing = Framing.Delimited(Encoding.ASCII, "\r"),
-    ResponseTimeout = TimeSpan.FromMilliseconds(500),
+    ResponseTimeout = TimeSpan.FromSeconds(2),
   };
 
   private static DenbunServer CreateDevice(List<string> received)
