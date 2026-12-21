@@ -367,7 +367,7 @@ function opCells(item) {
 
 function describeEvent(entry) {
   if (entry.kind === 'requestFinished') return [requestResult(entry), ' ', formatElapsed(entry.ms)];
-  if (entry.kind === 'failed') return [[errorText(entry) ?? failureOf(entry), deliveryText(entry)].filter(Boolean).join(' ・ ')];
+  if (entry.kind === 'failed') return [[errorText(entry) ?? failureOf(entry), deliveryText(entry)].filter(Boolean).join(msg('detailSeparator'))];
   const who = entry.remote ? `${entry.remote} ` : '';
   if (entry.kind === 'connected') return [entry.remote ? msg('accepted', who) : msg('didConnect')];
   if (entry.kind === 'connectFailed') return [msg('couldNotConnect', errorText(entry) ?? '')];
@@ -959,7 +959,7 @@ let controlPending = false;
 function describeRule(rule) {
   if (!rule.fault || rule.fault === 'none') return msg('normal');
   const fault = rule.fault === 'delay' ? msg('delayMs', rule.delayMilliseconds) : FAULT_NAMES[rule.fault];
-  return [fault, rule.operationsOnly ? msg('operationsOnly') : msg('allReplies'), rule.once ? msg('once') : msg('repeat'), `${rule.probabilityPercent}%`].join(' ・ ');
+  return [fault, rule.operationsOnly ? msg('operationsOnly') : msg('allReplies'), rule.once ? msg('once') : msg('repeat'), `${rule.probabilityPercent}%`].join(msg('detailSeparator'));
 }
 
 function renderEmulator(target) {
@@ -1245,7 +1245,7 @@ function traceStep(e, server) {
   if (e.kind === 'failed' || e.kind === 'rejected') {
     const detail = deliveryText(e);
     return h('li', { class: 'trace-failure' }, time,
-      h('strong', null, peer), h('span', null, [failureOf(e), detail].filter(Boolean).join(' ・ ')));
+      h('strong', null, peer), h('span', null, [failureOf(e), detail].filter(Boolean).join(msg('detailSeparator'))));
   }
   const from = incoming ? peer : local;
   const to = incoming ? local : peer;

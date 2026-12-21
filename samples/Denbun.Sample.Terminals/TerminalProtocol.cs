@@ -8,9 +8,9 @@ internal static class TerminalProtocol
 {
   private static readonly Framing Lines = Framing.Delimited(Encoding.ASCII, "\r");
 
-  public static ServerOptions Server(int port) => new()
+  public static ServerOptions Server(int port, bool english = false) => new()
   {
-    Name = "制御サーバー",
+    Name = english ? "Control Server" : "制御サーバー",
     Address = IPAddress.Loopback,
     Port = port,
     Framing = Lines,
@@ -22,7 +22,7 @@ internal static class TerminalProtocol
         : null),
   };
 
-  public static ClientOptions Terminal(string id, int port) => new()
+  public static ClientOptions Terminal(string id, int port, bool english = false) => new()
   {
     Host = "127.0.0.1",
     Port = port,
@@ -35,7 +35,7 @@ internal static class TerminalProtocol
       await session.SendAsync($"HELLO {id}", token);
       if ((await session.ReceiveAsync(token)).Text != "READY")
       {
-        throw new DeviceException("登録できませんでした。");
+        throw new DeviceException(english ? "Terminal registration failed." : "登録できませんでした。");
       }
 
       // READY と一緒に届いた要求や通知も受け取る。

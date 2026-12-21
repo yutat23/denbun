@@ -127,15 +127,18 @@ public sealed class SwitchControllerTests
     await controller.StopAsync(default);
   }
 
-  [Fact]
-  public async Task 定期照会の応答待ちで切り替えても古い状態を後から通知しない()
+  [Theory]
+  [InlineData(false, "制御サーバー", "映像切替状態")]
+  [InlineData(true, "Control Server", "Routing Status")]
+  public async Task 定期照会の応答待ちで切り替えても古い状態を後から通知しない(bool english, string name, string pollName)
   {
     using var stub = new FakeDevice();
     var options = SwitchController.Device(stub.Port);
     options.QueueTimeout = options.ResponseTimeout = TimeSpan.FromSeconds(5);
     await using var device = new DenbunClient(options);
-    await using var server = new DenbunServer(TerminalProtocol.Server(0));
-    using var controller = new SwitchController(server, device);
+    await using var server = new DenbunServer(TerminalProtocol.Server(0, english));
+    Assert.Equal(name, server.GetOptions().Name);
+    using var controller = new SwitchController(server, device, english);
     await controller.StartAsync(default);
     await server.StartAsync();
     var notices = new ConcurrentQueue<string>();
@@ -144,7 +147,7 @@ public sealed class SwitchControllerTests
     device.Start();
     using var link = await stub.AcceptAsync();
     var poll = Assert.Single(device.GetPolls());
-    Assert.Equal(("映像切替状態", TimeSpan.FromSeconds(1)), (poll.Name, poll.Interval));
+    Assert.Equal((pollName, TimeSpan.FromSeconds(1)), (poll.Name, poll.Interval));
     await link.ExpectAsync("ROUTES\n");
 
     // 先に切替処理が通知の順番を確保する。照会の応答は切替前だが、結果の処理は切替後になる。

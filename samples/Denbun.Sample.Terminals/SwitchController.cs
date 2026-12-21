@@ -4,7 +4,7 @@ using Microsoft.Extensions.Hosting;
 namespace Sample;
 
 /// <summary>出力 1 を制御する。端末側のサーバーと切替器側のクライアントを同じプロセスで動かす。</summary>
-internal sealed class SwitchController(DenbunServer server, DenbunClient device) : BackgroundService
+internal sealed class SwitchController(DenbunServer server, DenbunClient device, bool english = false) : BackgroundService
 {
   private readonly SemaphoreSlim _operations = new(1, 1);
   private readonly SemaphoreSlim _disconnected = new(0);
@@ -26,7 +26,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
   {
     server.Handle(HandleAsync);
     device.StateChanged += OnStateChanged;
-    _poll = device.Poll("映像切替状態", Switcher.FirstInput, TimeSpan.FromSeconds(1), OnRoutingAsync);
+    _poll = device.Poll(english ? "Routing Status" : "映像切替状態", Switcher.FirstInput, TimeSpan.FromSeconds(1), OnRoutingAsync);
     return base.StartAsync(cancellationToken);
   }
 
@@ -126,7 +126,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     await _operations.WaitAsync(token);
     try
     {
-      Console.WriteLine($"端末 {id} から切替器へ PATCH {input} TO 1");
+      Console.WriteLine(english ? $"Terminal {id} to switcher: PATCH {input} TO 1" : $"端末 {id} から切替器へ PATCH {input} TO 1");
       _lastSequence = await device.RequestAsync(request, token);
       if (IsCurrent(accepted.ConnectionCount))
       {
@@ -142,7 +142,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
     catch (DenbunException ex)
     {
       // 応答だけが失われたかもしれない。切替を送り直さず、復旧後の照会で状態を確認する。
-      Console.WriteLine($"切替器 {ex.Reason} / {ex.Delivery}");
+      Console.WriteLine(english ? $"Switcher {ex.Reason} / {ex.Delivery}" : $"切替器 {ex.Reason} / {ex.Delivery}");
       // 接続が既に復旧していれば、古い要求の失敗で新しい状態を上書きしない。
       var current = device.GetSnapshot();
       if (current.State != ConnectionState.Connected
@@ -178,7 +178,7 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
       }
       catch (Exception ex) when (ex is DenbunException or DeviceException)
       {
-        Console.WriteLine($"切替器の照会に失敗しました。{ex.Message}");
+        Console.WriteLine(english ? $"Switcher query failed. {ex.Message}" : $"切替器の照会に失敗しました。{ex.Message}");
       }
 
       // 送信待ちの期限切れなどで照会に失敗しても、接続中なら切断とは伝えない。
@@ -205,6 +205,6 @@ internal sealed class SwitchController(DenbunServer server, DenbunClient device)
 
     _lastState = state;
     var result = await server.BroadcastAsync($"!{state}");
-    Console.WriteLine($"切替器 {state}、通知 {result.Succeeded}/{result.Total}");
+    Console.WriteLine(english ? $"Switcher {state}, notified {result.Succeeded}/{result.Total}" : $"切替器 {state}、通知 {result.Succeeded}/{result.Total}");
   }
 }

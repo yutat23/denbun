@@ -50,12 +50,14 @@ public class EmulatorTests : IDisposable
     Assert.Equal("1,8,3,4", await RunAsync(second, "ROUTES"));
   }
 
-  [Fact]
-  public async Task 照会や誤った操作では次の1回を消費せず_応答を失った切替も保存する()
+  [Theory]
+  [InlineData(false, "出力2 ← 入力7")]
+  [InlineData(true, "Output 2 ← Input 7")]
+  public async Task 照会や誤った操作では次の1回を消費せず_応答を失った切替も保存する(bool english, string summary)
   {
     await using (var server = CreateServer())
     {
-      var device = new SwitcherEmulator(server, PathName).Device;
+      var device = new SwitcherEmulator(server, PathName, english).Device;
       device.Configure(new(EmulatorFault.Silence, Once: true, OperationsOnly: true));
       await server.StartAsync();
       using var link = await ConnectAsync(server);
@@ -67,11 +69,12 @@ public class EmulatorTests : IDisposable
       Assert.Equal("", await link.ReadAsync(":OK\n"));
       Assert.Equal("1,7,6,4", await link.ReadAsync(":OK\n"));
       Assert.Equal(new EmulatorStatus(new(), 1, EmulatorFault.Silence), device.Status);
-      Assert.Contains("出力2 ← 入力7", device.StateSummary);
+      Assert.Contains(summary, device.StateSummary);
     }
 
     await using var restarted = CreateServer();
-    var restored = new SwitcherEmulator(restarted, PathName).Device;
+    var restored = new SwitcherEmulator(restarted, PathName, english).Device;
+    Assert.Contains(summary, restored.StateSummary);
     await restarted.StartAsync();
     using var other = await ConnectAsync(restarted);
     await other.WriteAsync("ROUTES\n");

@@ -7,15 +7,19 @@ internal sealed class SwitcherEmulator
 {
   private readonly object _gate = new();
   private readonly EmulatorStateFile<int[]> _file;
+  private readonly bool _english;
   private int[] _routing;
 
-  public SwitcherEmulator(DenbunServer server, string path)
+  public SwitcherEmulator(DenbunServer server, string path, bool english = false)
   {
+    _english = english;
     _file = new(path);
     _routing = _file.Load() ?? [1, 2, 3, 4];
     if (_routing.Length != 4 || _routing.Any(input => input is < 1 or > 8))
     {
-      throw new InvalidDataException($"切替状態を復元できません。保存ファイルの内容を確認してください。{path}");
+      throw new InvalidDataException(english
+          ? $"Could not restore routing. Check the state file: {path}"
+          : $"切替状態を復元できません。保存ファイルの内容を確認してください。{path}");
     }
 
     Device = new DeviceEmulator(server, (_, frame, _) => Task.FromResult(Respond(frame.Text)),
@@ -54,5 +58,7 @@ internal sealed class SwitcherEmulator
   }
 
   private void ShowRouting()
-      => Device.StateSummary = string.Join("　", _routing.Select((input, i) => $"出力{i + 1} ← 入力{input}"));
+      => Device.StateSummary = _english
+          ? string.Join(" · ", _routing.Select((input, i) => $"Output {i + 1} ← Input {input}"))
+          : string.Join("　", _routing.Select((input, i) => $"出力{i + 1} ← 入力{input}"));
 }

@@ -33,6 +33,7 @@ const messages = {
 
   sent: { ja: '送信', en: 'Sent' },
   received: { ja: '受信', en: 'Received' },
+  detailSeparator: { ja: ' ・ ', en: ' · ' },
   terminalLabel: { ja: '端末 {0} · ', en: 'Terminal {0} · ' },
   waitingResponse: { ja: '応答を待っています', en: 'Waiting for a response' },
   missingResponseHistory: { ja: '履歴に残っていない応答があります', en: 'Some or all responses are no longer in the history' },
