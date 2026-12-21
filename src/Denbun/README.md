@@ -2,7 +2,7 @@
 
 Exchange messages with a device or another application over TCP. Use one `DenbunClient` per device and reuse it across requests. `DenbunServer` accepts connections from terminals. The library targets .NET 10 and .NET Standard 2.0.
 
-機器制御やアプリ間通信で TCP 接続を維持しながら電文を送受信するライブラリです。機器ごとに `DenbunClient` を 1 つ作成し、複数の要求で同じインスタンスを再利用します。例の接続先と、電文の終わりを示す文字列（終端）は機器の仕様に合わせてください。送信後に結果が不明な場合は、操作を繰り返す前に機器の状態を照会します。ソース一式に日本語の使い方（`README.ja.md`）と用語集（`docs/glossary.ja.md`）、設定一覧、サンプルが含まれています。
+機器制御やアプリ間通信で TCP 接続を維持しながら電文を送受信するライブラリです。機器ごとに `DenbunClient` を 1 つ作成し、複数の要求で同じインスタンスを再利用します。ソース一式に日本語の使い方（`README.ja.md`）と用語集（`docs/glossary.ja.md`）、設定一覧、サンプルが含まれています。
 
 ## Quick start
 
@@ -52,6 +52,8 @@ Run `cd ..` before starting the next project. / 次のプロジェクトを作�
 [Inspect the same exchange in a browser](https://github.com/yutat23/denbun#quick-start) / [同じ通信をブラウザで確認する](https://github.com/yutat23/denbun/blob/main/README.ja.md#クイックスタート)
 
 ## Query a device
+
+実機を使う場合は、接続先、文字コード、電文の終わりを示す文字列（終端）は機器の仕様に合わせてください。送信後に結果が不明な場合は、操作を繰り返す前に機器の状態を照会します。
 
 Replace the example address, port, encoding and terminators with those from the device manual. A terminator marks the end of a message. This example sends `ROUTES` followed by LF (line feed) to a fictional switcher and expects `1,2,3,4:OK\n`. The returned `Frame` holds one received message, with the final `:OK\n` in `Terminator`. See `docs/glossary.md` in the source tree for related terms.
 

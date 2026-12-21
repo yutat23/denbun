@@ -73,6 +73,7 @@ dotnet run
 
 - 監視画面なしで試すには、[本体パッケージのクイックスタート](./src/Denbun/README.md#quick-start)を参照してください。
 - 実機に接続するには、[インストール](#インストール)の手順で `FirstDevice` を作成し、[接続・電文送受信](#接続電文送受信)の例に進みます。
+- [付属のエミュレータ](./samples/Denbun.Sample.Emulator/README.md)なら入力切替も試せます。このクイックスタートの模擬機器が受け付けるのは `ROUTES` だけです。
 
 ## 主な用途
 
@@ -124,7 +125,7 @@ dotnet run --project samples/Denbun.Sample
 
 電文では入力番号を先に書くので、出力 1 に入力 7 を映す命令は `PATCH 7 TO 1` です。`Switcher` は、切替器が `:OK\n` だけを返せば成功、`:CMD\n` または `:ARGS\n` を返せば拒否と判定します。アプリは電文の書式を知らずに操作できます。
 
-機器クラスは `new Switcher(client)` で作れます。denbun 専用の基底クラスを継承したり、denbun にクラスを登録したりする必要はありません。アプリで[依存関係の注入（DI）](#di-と設定ファイル)を使う場合は、DI コンテナーに登録しても構いません。
+機器クラスは `new Switcher(client)` で作れます。denbun 専用の基底クラスを継承したり、denbun にクラスを登録したりする必要はありません。アプリで[依存性注入（DI）](#di-と設定ファイル)を使う場合は、DI コンテナーに登録しても構いません。
 
 まずは [`DenbunClient` で接続し、電文を送受信する例](#接続電文送受信)を試してください。複数の処理で同じ操作を再利用する場合は、[機器クラス `Switcher`](#機器クラスにまとめる) にまとめます。
 
@@ -206,6 +207,16 @@ dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
 
 ### 接続・電文送受信
 
+`192.0.2.10:5000` は例の接続先です。実機を使用しない場合は、[クイックスタート](#クイックスタート)を参照してください。
+
+実機の代わりに[付属のエミュレータ](./samples/Denbun.Sample.Emulator/README.md)を使うには、別のコンソールでリポジトリのルートから次を実行します。
+
+```bash
+dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
+```
+
+起動時に表示された機器のアドレスとポートを `Host` と `Port` に設定します。画面用のポートとは別です。初期状態で `ROUTES` の応答は `1,2,3,4:OK\n` です。入力は 1～8 なので、`PATCH 7 TO 1` は成功して `:OK\n`、`PATCH 9 TO 1` は拒否されて `:ARGS\n` が返ります。
+
 `FirstDevice` の `Program.cs` を次のコードに置き換え、機器の IP アドレス、ポート、終端を指定して `dotnet run` を実行します。`ROUTES` に対して `1,2,3,4:OK\n` が返る機器なら、本文と終端が別々の行に表示されます。
 
 ```csharp
@@ -230,21 +241,11 @@ Console.WriteLine(frame.Terminator.Replace("\n", @"\n")); // ":OK\n"
 
 機器 1 台につき `DenbunClient` を 1 つ作成し、複数の要求で同じインスタンスを再利用します。接続は電文の送受信後も維持されます。
 すべてのメンバーは複数のスレッドから同時に呼べます。要求は 1 件ずつ順に送られます。
-既定では、応答待ちの間に最初に届いた電文を応答とみなします。機器が自発的に送る[通知](#機器からの通知)が混ざる場合は `Classify` で区別します。機器が要求番号を返す場合は、次の節の `Parse` で番号を照合します。
+既定では、応答待ちの間に最初に届いた電文を応答とみなします。機器が自発的に送る[通知](#機器からの通知)が混ざる場合は `Classify` で区別します。機器が要求電文の識別番号（要求番号）を応答にも含める場合は、次の節の `Parse` で番号を照合します。
 
-各要求の送信を開始する時点でソケットから読み取れる電文は、途中まで届いているものも含め、その操作の応答には使いません。送信開始後に届く同じ形式の挨拶は応答と区別できません。接続時の挨拶が決まっている機器では、`InitializeAsync` で受信・検証してから通常の通信を開始してください。[接続時と切替成功時に同じ `OK` が届く機器の実装例](./docs/device-guide.ja.md#接続時の電文と操作の応答が同じ場合)
+各要求の送信を開始する時点でソケットから読み取れる電文は、途中まで届いているものも含め、その操作の応答には使いません。機器が接続直後に自動送信する電文（初期電文）が要求の送信開始後に届くと、同じ形式の応答と区別できません。初期電文が決まっている機器では、`InitializeAsync` で受信・検証してから通常の通信を開始してください。[接続時と切替成功時に同じ `OK` が届く機器の実装例](./docs/device-guide.ja.md#接続時の電文と操作の応答が同じ場合)
 
 以下の例の `client` は、ここで作ったクライアントです。
-`192.0.2.10:5000` は例の接続先です。実機を使用しない場合は、[クイックスタート](#クイックスタート)を参照してください。
-
-実機の代わりに[付属のエミュレータ](./samples/Denbun.Sample.Emulator/README.md)を使うには、別のコンソールでリポジトリのルートから次を実行します。
-
-```bash
-dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
-```
-
-起動時に表示された機器のアドレスとポートを `Host` と `Port` に設定します。画面用のポートとは別です。初期状態で `ROUTES` の応答は `1,2,3,4:OK\n` です。入力は 1～8 なので、`PATCH 7 TO 1` は成功して `:OK\n`、`PATCH 9 TO 1` は拒否されて `:ARGS\n` が返ります。
-
 ### 要求を定義する
 
 `Request` に送信電文と応答の解析方法を定義します。`Request<int[]>` の `int[]` は照会が成功したときに受け取る値の型です。要求を定義した時点では電文を送信しません。
@@ -253,14 +254,16 @@ dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
 
 電文が決まっている `Request` は、クラスの `static readonly` フィールドに置きます(例ではクラスの宣言を省いています)。引数で電文が変わる要求は、後の[機器クラスの例](#機器クラスにまとめる)のように、メソッドの中で作ります。
 
+`Parse` は受信終端が見つかり、電文が確定してから実行されます。例えば、設定にない `:ERR\n` だけが届き、接続が続いても追加のデータが来なければ、解析には進まず `ResponseTimeout` になります。
+
 ```csharp
 static readonly Request<int[]> GetRouting = Request
     .Create("ROUTES")
     .Parse(response => response.Last.Terminator switch
     {
         ":OK\n" => ParseRouting(response.Last.Text),
-        ":CMD\n" or ":ARGS\n" => throw new DeviceException("機器が拒否しました"),
-        _ => throw new FormatException("未知の終端です"),
+        ":CMD\n" or ":ARGS\n" when response.Last.Text.Length == 0 => throw new DeviceException("機器が拒否しました"),
+        _ => throw new FormatException("応答の本文または終端が不正です"),
     });
 
 static int[] ParseRouting(string body)
@@ -315,7 +318,6 @@ sealed class Switcher(DenbunClient client)
     public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
         => client.RequestAsync(Switch(output, input), cancellationToken);
 
-    // 終端で成否を分ける。:CMD は未対応の命令、:ARGS は引数の誤りを示す
     static int[] ParseRouting(string body)
     {
         var inputs = body.Split(',');
@@ -327,11 +329,12 @@ sealed class Switcher(DenbunClient client)
         return inputs.Select(s => s[0] - '0').ToArray();
     }
 
+    // 終端で成否を分ける。:CMD は未対応の命令、:ARGS は引数の誤りを示す
     static string GetBody(Response response) => response.Last.Terminator switch
     {
         ":OK\n" => response.Last.Text,
-        ":CMD\n" or ":ARGS\n" => throw new DeviceException("機器が拒否しました"),
-        _ => throw new FormatException("未知の終端です"),
+        ":CMD\n" or ":ARGS\n" when response.Last.Text.Length == 0 => throw new DeviceException("機器が拒否しました"),
+        _ => throw new FormatException("応答の本文または終端が不正です"),
     };
 }
 ```
@@ -341,11 +344,12 @@ sealed class Switcher(DenbunClient client)
 var switcher = new Switcher(client);
 await switcher.SwitchAsync(output: 1, input: 7); // 切替の応答を検証する
 int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会する
+Console.WriteLine(string.Join(",", routing));
 ```
 
 1 つの要求は、既定では最初の応答で完了します。この機器のように照会だけでなく切替にも応答が返る場合は、切替と照会を別の要求にして、1 つずつ送って応答を待ちます。
 
-`SwitchAsync` が正常に完了すると、切替の応答を受信した順序を表す `Sequence` が返ります。[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) では、状態照会時に出力の数や入力番号も検査します。
+`SwitchAsync` は成功すると、切替応答を受信した順序を示す `Sequence` を返します。付属エミュレータの初期状態から実行すると、切替後の表示は `7,2,3,4` です。[サンプルの Switcher](./samples/Denbun.Sample/Switcher.cs) は、入力番号と受信順、接続番号を一緒に取得する `FirstInput` も定義しています。
 [電文仕様書から機器クラスを作る](./docs/device-tutorial.ja.md)では、架空の調光器を例に、仕様の読み方から模擬機器での試験までを説明します。
 
 [実装テンプレート集](./docs/device-templates.ja.md)から、ASCII、バイナリ、ログイン、状態通知の 4 種類の機器クラスをファイル単位でコピーできます。
@@ -356,7 +360,7 @@ int[] routing = await switcher.GetRoutingAsync(); // 切替後の状態を照会
 
 ### 通信エラーと再送の判断
 
-先ほどの `SwitchAsync` が失敗したときは、切替器に電文が届いた可能性を確認します。すでに届いていると、再送によって同じ操作が二度実行されることがあります。
+直前の例の `await switcher.SwitchAsync(...)` の 1 行を次のコードに置き換えます。失敗時は機器が操作を実行した可能性を確認し、二重実行を防ぎます。
 
 ```csharp
 try
@@ -473,7 +477,7 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 
 ```csharp
 // 切替に失敗すると、照会の応答より前に ":ARGS\n" が届く機器
-static readonly Request<int[]> GetRouting = Request
+static readonly Request<int[]> QueryAfterSwitch = Request
     .Create("ROUTES")
     .Until(frame => frame.Terminator == ":OK\n")
     .Parse(response =>
@@ -489,7 +493,7 @@ static readonly Request<int[]> GetRouting = Request
     });
 ```
 
-この例では `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` で切替、照会の順に送ります。
+この例では `await client.RequestAsync(QueryAfterSwitch.PrecededBy("PATCH 7 TO 1"))` で切替、照会の順に送ります。
 
 `response.Frames` には、条件を満たした最後の電文も含めて、届いた順にすべて入ります。複数行の応答も同じように `Until` で受け取ります。
 
@@ -500,10 +504,12 @@ static readonly Request<int[]> GetRouting = Request
 
 ### 定期照会（ポーリング）
 
-`Poll` は登録した要求を繰り返し送信し、機器の制御プログラムが応答するかどうかや、機器の現在の状態を確認します。既定で有効な [TCP KeepAlive](./docs/glossary.ja.md#定期照会と生存確認) では、OS が相手の TCP の応答を確認します。両方を併用できます。
+`Poll` は登録した要求を繰り返し送信し、機器の制御プログラムが応答するかどうかや、機器の現在の状態を確認します。既定で有効な [TCP KeepAlive](./docs/glossary.ja.md#定期照会と接続の監視) では、OS が相手の TCP の応答を確認します。両方を併用できます。
+
+ここからは切替にも応答する最初の機種に戻ります。[機器クラス](#機器クラスにまとめる)の `Switcher.Routing` を再利用します。`UpdateScreenAsync` と `ReportPollErrorAsync` はアプリ側で実装する画面更新とエラー通知の処理です。コンソールで試すときは登録後に `Console.ReadLine();` を置き、照会中にアプリが終了しないようにします。
 
 ```csharp
-client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) =>
+client.Poll(Switcher.Routing, every: TimeSpan.FromSeconds(30), async (routing, token) =>
 {
     await UpdateScreenAsync(routing, token);
 });
@@ -522,7 +528,7 @@ client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) 
 省略可能な引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさないでください。画面の更新やデータベースの処理の失敗は、結果の処理の中で扱います。`onError` を省略すると、失敗は警告ログに残ります。
 
 ```csharp
-client.Poll(GetRouting, TimeSpan.FromSeconds(30),
+client.Poll(Switcher.Routing, TimeSpan.FromSeconds(30),
     (routing, token) => UpdateScreenAsync(routing, token),
     onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
@@ -534,7 +540,7 @@ DI で登録するときは、それぞれの処理の最初の引数に `IServi
 同じクライアントに複数の照会を登録できます。`GetPolls()` は呼んだ時点の状態を登録順に返します。次の例では「Routing」という名前を 1 件だけ登録しています。
 
 ```csharp
-using var registration = client.Poll("Routing", GetRouting, TimeSpan.FromSeconds(30), UpdateScreenAsync);
+using var registration = client.Poll("Routing", Switcher.Routing, TimeSpan.FromSeconds(30), UpdateScreenAsync);
 
 var poll = client.GetPolls().Single(p => p.Name == "Routing");
 Console.WriteLine($"{poll.Name} {poll.Interval} {poll.ConsecutiveFailures}");
@@ -578,14 +584,17 @@ await using var client = new DenbunClient(new ClientOptions
     Host = "192.0.2.10",
     Port = 5000,
     Framing = Framing.Delimited(Encoding.ASCII, send: "\r"),
-    Classify = frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response,
+    Classify = frame => frame.Text.StartsWith("ALARM ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response,
 });
-client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
+client.OnNotification((frame, token) => frame.Text.StartsWith("ALARM ", StringComparison.Ordinal)
+    ? RecordAlarmAsync(frame.Text, token)
+    : Task.CompletedTask);
 client.Start();
 ```
 
 機器が自発的に電文を送る場合は、必ず `Classify` を設定してください。設定しないと、要求の途中に届いた通知を応答とみなします。
 `Notification` とした電文は `OnNotification` にだけ渡り、`response.Frames` には入りません。空行のような意味のない電文は `FrameKind.Ignore` にすると破棄します。
+クライアントでは、応答待ちの要求がないときに届いた `Response` も `OnNotification` に渡されます。この例は `ALARM 1` のような警報だけを記録するため、ハンドラー内でも接頭辞を確認します。`RecordAlarmAsync` はアプリ側で用意します。
 通常の受信処理では電文ごとに `Classify` が呼び出されます。例外が発生すると、denbun は該当する電文を破棄して接続を閉じ、設定に従って再接続します。
 
 `client.GetSnapshot().Notifications` で、処理待ち件数（`Queued`）、処理開始時刻と経過時間（`ProcessingStartedAt`、`ProcessingElapsed`）、成功・失敗の累計（`SuccessCount`、`FailureCount`）、連続失敗数（`ConsecutiveFailures`）、最終成功・失敗時刻（`LastSuccessAt`、`LastFailureAt`）を取得できます。`IsDelayed(TimeSpan.FromSeconds(10))` は取得時点で処理が 10 秒以上続いているときに `true` を返します。ハンドラーが例外を投げると失敗に数え、次の通知を処理します。ハンドラー未登録やクライアント破棄時のトークンによるキャンセルは成功にも失敗にも数えません。累計は再接続後も維持します。[監視画面](src/Denbun.WebUI/README.md#通知処理を確認する)でも確認できます。
@@ -599,22 +608,42 @@ client.Start();
 ```csharp
 // 4 バイト目が本文の長さで、前後に合わせて 5 バイト付く機器
 var framing = Framing.Custom(data => data.Length < 4 ? null : data[3] + 5);
+```
 
-// STX…ETX の後にチェックサムが 2 バイト付く機器
-var framing = Framing.Custom(data => data.IndexOf((byte)0x03) is > 0 and var end ? end + 3 : null);
+別の機器で、開始文字 STX（`0x02`）、本文、終了文字 ETX（`0x03`）、チェックサム 2 バイトの順に届く場合は、代わりに次の設定を使います。本文に ETX が含まれない仕様が前提です。
+
+```csharp
+var framing = Framing.Custom(data =>
+{
+    if (data.Length == 0) return null;
+    if (data[0] != 0x02) throw new FormatException("Expected STX.");
+    var end = data.IndexOf((byte)0x03);
+    return end < 0 ? null : end + 3;
+});
 ```
 
 denbun は分割受信したデータの結合、電文の分割、バッファとサイズ上限の管理を行います。長さが不正な場合は例外をスローしてください。denbun が接続を閉じ、設定に従って再接続します。
 切り出した電文は、ヘッダーやチェックサムも含めて `frame.Payload` に入ります。`frame.Terminator` は空文字です。
 
-送るときは、組み立てたバイト列を渡します。終端は付かず、そのまま送ります。
+電源を照会する例です。ここでは 4 バイト目が本文長、本文 1 バイトが電源状態、最後がチェックサムです。最初の `framing` と、機器仕様に従ってチェックサムを検証する `Classify` を設定した `client` を使います。
 
 ```csharp
-static readonly Request<byte> GetPower = Request
-    .Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
-    .Parse(response => response.Last.Payload.Span[4]);
+var getPower = Request.Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
+    .Parse(response =>
+    {
+        var bytes = response.Last.Payload.Span;
+        if (bytes.Length != 6 || bytes[0] != 0xAA || bytes[1] != 0x01 || bytes[3] != 1 || bytes[4] > 1)
+            throw new FormatException("Unexpected power reply.");
+        return bytes[4];
+    });
+byte power = await client.RequestAsync(getPower);
+```
 
-await client.SendRawAsync(data, cancellationToken);
+正常時も異常時も応答しない機器に、組み立て済みの電文を送信する場合は `SendRawAsync` を使います。終端は追加されません。
+
+```csharp
+byte[] data = [0xAA, 0x02, 0x00, 0x00, 0x56];
+await client.SendRawAsync(data);
 ```
 
 先に送る電文は `PrecededByRaw` で、サーバーの返信は `Reply.Raw(byte[])` で渡します。`Framing.Custom` で文字列を送ろうとすると `ArgumentException` になります。
@@ -666,26 +695,32 @@ client.Start();
 
 接続するたびにログインが必要な機器では、接続直後の処理（初期化）を `InitializeAsync` に設定します。通常の要求や定期照会を送る前に実行します。
 
+この例では `password:` だけが届いたときにパスワードを送ります。認証拒否（`NG`）のときだけ自動再接続を停止し、認証情報を修正した後で `Start()` を呼んで再開します。既定では初期化に失敗しても再試行回数に上限はありません。
+
 ```csharp
 var options = new ClientOptions
 {
     // ...
     InitializeAsync = async (session, token) =>
     {
-        await session.ReceiveUntilAsync("password:", token);   // 終端のないプロンプト
+        if (await session.ReceiveUntilAsync("password:", token) != "password:")
+            throw new FormatException("Unexpected login prompt.");
         await session.SendAsync(password, token);
         var result = await session.ReceiveAsync(token);        // 結果まで読んでから戻る
-        if (result.Text != "OK")
+        if (result.Text == "NG")
         {
+            session.StopReconnect();
             throw new DeviceException("パスワードを拒否されました。");
         }
+        if (result.Text != "OK")
+            throw new FormatException("Unexpected login reply.");
     },
     InitializationTimeout = TimeSpan.FromSeconds(10),   // 既定値
 };
 ```
 
 - 初期化が終わるまで接続状態は `Connecting` です。通常の要求は既定では送信を待ちます。
-- `session` でできるのは、`SendAsync`、`SendRawAsync`、`ReceiveAsync`(1 電文)、`ReceiveUntilAsync`(指定した文字列が現れるまで)です。1 つずつ `await` してください。電文は `Classify` を通しません。
+- `session` の送受信メソッドは、`SendAsync`、`SendRawAsync`、`ReceiveAsync`(1 電文)、`ReceiveUntilAsync`(指定した文字列が現れるまで)です。1 つずつ `await` してください。電文は `Classify` を通しません。
 - `InitializeAsync` の中で、同じクライアントの `RequestAsync` などの通常の操作を呼ばないでください。通常の操作は接続直後の処理が終わるのを待つので、期限が切れるまで進みません。
 - **認証応答を受信して検証してから初期化を完了してください。** 完了後に受信した電文は通常のログに記録され、最初の要求の応答と誤認される可能性があります。機器が認証応答を返さない仕様であれば、送信完了時に初期化を終了できますが、認証の成否は確認できません。
 - `ReceiveUntilAsync` に渡す文字列には、プロンプトの末尾の記号や空白も含めてください。一致した文字列より後ろは、次の受信に残ります。
@@ -733,7 +768,7 @@ Console.ReadLine();
 
 `Reply.Text` は終端を自動で付けます。`"1,2,3,4:OK\n"` のような終端込みの文字列や、終端のない壊れた応答をそのまま返すには `Reply.Raw` を使います。
 
-複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。
+複数行を返すには、最後の 1 行より前を `session.SendAsync` で送ります。 クライアントも `Request.Create("LIST").Until(frame => frame.Text == "END")` のように最後の行まで待つ条件を指定します。
 
 ```csharp
 server.Handle(async (Session session, Frame frame, CancellationToken token) =>
@@ -896,13 +931,15 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
-各クライアントの設定を読み込むとき、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。`Clients` と同じ階層では、コードで指定する `StartWithHost` だけを誤設定として検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
+各クライアントの設定を読み込むとき、未知の項目、変換できない値、区切り文字の設定（`Framing`）の誤りを検出します。ホスト名やポートなどはクライアントの作成時や DI への登録時に検証します。`Classify`、`InitializeAsync`、`Framing.Custom` はコードで指定します。[機器クラスの書き方](./docs/device-guide.ja.md)の第 3 章で電文形式を機器クラスにまとめる方法を紹介しています。
 
 `Framing` をファイルに書かずに `Framing.Custom` を使う場合は、`ClientOptions.FromConfiguration` の戻り値を `options` に格納し、`options.Framing` を設定してから `new DenbunClient(options)` に渡します。DI を使う場合は、[設定一覧の手順](./docs/settings.ja.md#framing)に従って `AddClient` で登録します。
 
 ### DI と設定ファイル
 
 ASP.NET Core や Generic Host のアプリ(パッケージ `Microsoft.Extensions.Hosting` の `Host.CreateApplicationBuilder(args)`)では、クライアントを `AddDenbun` で登録します。
+
+次は既存のホストに登録する例です。`Switcher` と、アプリのサービスとして登録した `AlarmLog`、`ScreenState` を使います。ホスト起動時の自動接続を止めるには、`AddFromConfiguration` の前で `denbun.StartWithHost = false;` を指定します。JSON の `Clients` と同じ階層に `StartWithHost` を書くと例外になります。
 
 ```csharp
 using Denbun;
@@ -913,10 +950,12 @@ builder.Services.AddDenbun(denbun =>
     denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
     denbun.Client("switcher")
         .ConfigureOptions(options => options.Classify =
-            frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response)
+            frame => frame.Text.StartsWith("ALARM ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response)
         .OnNotification((services, frame, token) =>
-            services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token))
-        .Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
+            frame.Text.StartsWith("ALARM ", StringComparison.Ordinal)
+                ? services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token)
+                : Task.CompletedTask)
+        .Poll(Switcher.Routing, TimeSpan.FromSeconds(30), (services, routing, token) =>
             services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
 });
 ```
@@ -937,6 +976,8 @@ builder.Services.AddDenbun(denbun =>
 ```
 
 `Clients` のキーが名前になり、`IDenbunClientRegistry.GetRequired("switcher")` で取得できます。開始と停止はホストに連動します。
+
+次のコンソール例は単独で実行します。上の登録コードは追加しません。
 
 ```csharp
 // Program.cs(Generic Host のコンソールアプリ)
@@ -967,7 +1008,7 @@ finally
 設定ファイルは、作業フォルダ(コマンドを実行したフォルダ。`dotnet run` ならプロジェクトのフォルダ)の `appsettings.json` から読みます。常駐するアプリでは、処理を `BackgroundService` に書き、`host.RunAsync()` で動かします。
 設定の誤りは起動時に例外になります。`Clients` が見つからないか空のときと、`Clients` の中に `Name` を書いたときも例外になります(名前はキーで決まります)。機器が止まっていても、ホストは起動します。
 
-`OnNotification`、`OnRequest`、`Poll` に渡す処理と `OnInitialize` では、`services` から DI のサービスを取り出せます。`Configure` に渡す処理は、クライアントの一覧(`IDenbunClientRegistry`)を作っている途中で呼ばれます。その中で、クライアントを使うサービス(機器クラスなど)を取り出すと、例外になります。そうしたサービスは、通知などを受け取る処理の中で取り出してください。
+`OnNotification`、`OnRequest`、`Poll` に渡す処理と `OnInitialize` では、`services` から DI のサービスを取り出せます。`ConfigureOptions` は作成前の設定を変更します。一方、作成したクライアントにイベントを登録するための `Configure` に渡す処理は、クライアントの一覧(`IDenbunClientRegistry`)を作っている途中で呼ばれます。その中で、クライアントを使うサービス(機器クラスなど)を取り出すと、例外になります。そうしたサービスは、通知などを受け取る処理の中で取り出してください。
 
 データベースの内容などから登録するときは `AddClient` を使います。全台に共通の設定は、`ClientOptions.FromConfiguration` で設定ファイルから読めます。
 
@@ -987,7 +1028,7 @@ foreach (var device in devices)
     options.Host = device.Host;
     options.Port = device.Port;
     denbun.AddClient(device.Name, options)
-        .Poll(GetRouting, TimeSpan.FromSeconds(30), OnRoutingAsync);
+        .Poll(Switcher.Routing, TimeSpan.FromSeconds(30), OnRoutingAsync);
 }
 ```
 

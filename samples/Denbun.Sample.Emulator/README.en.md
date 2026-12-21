@@ -24,6 +24,10 @@ The **Current** line shows the active rule. Changing the form alone has no effec
 
 **Invalid reply** sends `INCOMPLETE` without a terminator. **Disconnect before reply** closes the requesting session after processing. To disconnect immediately, select the connection number and click **Disconnect**.
 
+The built-in client appends LF for you. Enter just the command, such as `ROUTES`.
+
+A reply containing only a terminator appears as **(empty message)**. Expand the row to inspect the terminator. **Timed out** means the client did not receive a complete reply in time.
+
 ## Use your own TCP client
 
 Stop the previous instance first. The arguments below specify the device port, monitor port and state file. Zero selects an available port. `--device-only` disables the built-in client and manual sends while keeping fault controls.
@@ -32,7 +36,7 @@ Stop the previous instance first. The arguments below specify the device port, m
 dotnet run --project samples/Denbun.Sample.Emulator -- 15403 8081 ./artifacts/switcher.json --device-only
 ```
 
-Connect to `127.0.0.1:15403`. Use ASCII and end each command with one LF byte (`0x0A`). For example, send `ROUTES\n`. The built-in client appends LF for you. Use uppercase and one space between words.
+Connect to `127.0.0.1:15403`. Use ASCII and end each command with one LF byte (`0x0A`). For example, send `ROUTES\n`. Use uppercase and one space between words.
 
 | Command | Response including LF | Meaning |
 |---|---|---|
@@ -41,8 +45,6 @@ Connect to `127.0.0.1:15403`. Use ASCII and end each command with one LF byte (`
 | `ROUTES` | `7,2,3,4:OK\n` | Routing after the switch |
 | `PATCH 9 TO 1` | `:ARGS\n` | Invalid argument or format |
 | `Z` | `:CMD\n` | Unknown command |
-
-A reply containing only a terminator appears as **(empty message)**. Expand the row to inspect the terminator. **Timed out** means the client did not receive a complete reply in time.
 
 Changes are saved as JSON. A fixed device port defaults to `LocalApplicationData/Denbun.Sample.Emulator/routing-<port>.json`. With port zero, each launch uses a unique file. Pass the previous path as the third argument to restore it or use a new path for initial values. Unreadable files are left untouched. Fault settings and traffic history are lost on restart.
 

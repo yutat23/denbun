@@ -73,6 +73,7 @@ Before trying another example, run `cd ..` to return to the parent directory so 
 
 - For a console-only example, see the [core package quick start](./src/Denbun/README.md#quick-start).
 - To connect to your own device, follow [Installation](#installation) to create `FirstDevice`, then continue with [Connecting and querying](#connecting-and-querying).
+- Use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) to try switching inputs. The simulated device above accepts only `ROUTES`.
 
 ## Common uses
 
@@ -206,6 +207,16 @@ If you enable `packageSourceMapping` for the first time, map every package, incl
 
 ### Connecting and querying
 
+`192.0.2.10:5000` is an example address. If you have no device at hand, try the [quick start](#quick-start).
+
+To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) as your device, open another terminal at the repository root and run the following command.
+
+```bash
+dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
+```
+
+Set `Host` and `Port` to the device address and port printed at startup. The web page uses a separate port. Initially `ROUTES` returns `1,2,3,4:OK\n`. The switcher accepts inputs 1 through 8, so `PATCH 7 TO 1` returns `:OK\n` and `PATCH 9 TO 1` returns `:ARGS\n` (rejected).
+
 Replace `Program.cs` in `FirstDevice` with this code, set the address, port and terminators for your device, then run `dotnet run`. A reply of `1,2,3,4:OK\n` to `ROUTES` prints the body and terminator on separate lines.
 
 ```csharp
@@ -232,19 +243,9 @@ Create one client per device and reuse it. The connection stays open; it is not 
 All members can be called from multiple threads at once. Requests are sent one at a time, in order.
 By default, the client treats the first message it receives while waiting for a response as that response. If the device sends [notifications](#notifications-from-the-device) on its own, distinguish them with `Classify`. If the device echoes a request ID, check it in `Parse`, introduced in the next section.
 
-Messages already readable on the socket when each request starts, including partial messages, cannot complete that operation. A greeting that arrives later may look identical to a response. If the device always sends a greeting, receive and verify it in `InitializeAsync` before starting normal communication. See [a switcher that sends `OK` both on connection and on success](./docs/device-guide.md#when-the-greeting-matches-a-successful-reply).
+Messages already readable on the socket when each request starts, including partial messages, cannot complete that operation. A message sent automatically by the device on connection (a greeting) may arrive after the request starts and look identical to a response. If the device always sends a greeting, receive and verify it in `InitializeAsync` before starting normal communication. See [a switcher that sends `OK` both on connection and on success](./docs/device-guide.md#when-the-greeting-matches-a-successful-reply).
 
 In the examples below, `client` is the client created here.
-`192.0.2.10:5000` is an example address. If you have no device at hand, try the [quick start](#quick-start).
-
-To use the [sample emulator](./samples/Denbun.Sample.Emulator/README.en.md) as your device, open another terminal at the repository root and run the following command.
-
-```bash
-dotnet run --project samples/Denbun.Sample.Emulator -- 0 0 --device-only
-```
-
-Set `Host` and `Port` to the device address and port printed at startup. The web page uses a separate port. Initially `ROUTES` returns `1,2,3,4:OK\n`. The switcher accepts inputs 1 through 8, so `PATCH 7 TO 1` returns `:OK\n` and `PATCH 9 TO 1` returns `:ARGS\n` (rejected).
-
 ### Defining requests
 
 A `Request` defines what to send and how to read the response. In `Request<int[]>`, `int[]` is the type of value you get when the query succeeds. Creating the definition sends nothing.
@@ -253,14 +254,16 @@ The `Response` passed to `Parse` holds the response messages for this request in
 
 Keep a `Request` whose message is fixed in a `static readonly` field of a class (the examples leave out the class declaration). Create requests whose message depends on arguments inside a method, as in the [device class example](#writing-a-device-class) below.
 
+`Parse` runs only after framing has identified a complete message. If the only bytes received are `:ERR\n`, which has no configured terminator, and the connection stays open, the request ends with `ResponseTimeout` before parsing.
+
 ```csharp
 static readonly Request<int[]> GetRouting = Request
     .Create("ROUTES")
     .Parse(response => response.Last.Terminator switch
     {
         ":OK\n" => ParseRouting(response.Last.Text),
-        ":CMD\n" or ":ARGS\n" => throw new DeviceException("The device rejected the request"),
-        _ => throw new FormatException("Unknown terminator"),
+        ":CMD\n" or ":ARGS\n" when response.Last.Text.Length == 0 => throw new DeviceException("The device rejected the request"),
+        _ => throw new FormatException("Unexpected reply body or terminator"),
     });
 
 static int[] ParseRouting(string body)
@@ -315,7 +318,6 @@ sealed class Switcher(DenbunClient client)
     public Task<long> SwitchAsync(int output, int input, CancellationToken cancellationToken = default)
         => client.RequestAsync(Switch(output, input), cancellationToken);
 
-    // The device rejects unknown commands with :CMD and invalid arguments with :ARGS.
     static int[] ParseRouting(string body)
     {
         var inputs = body.Split(',');
@@ -327,11 +329,12 @@ sealed class Switcher(DenbunClient client)
         return inputs.Select(s => s[0] - '0').ToArray();
     }
 
+    // The device rejects unknown commands with :CMD and invalid arguments with :ARGS.
     static string GetBody(Response response) => response.Last.Terminator switch
     {
         ":OK\n" => response.Last.Text,
-        ":CMD\n" or ":ARGS\n" => throw new DeviceException("The device rejected the request"),
-        _ => throw new FormatException("Unknown terminator"),
+        ":CMD\n" or ":ARGS\n" when response.Last.Text.Length == 0 => throw new DeviceException("The device rejected the request"),
+        _ => throw new FormatException("Unexpected reply body or terminator"),
     };
 }
 ```
@@ -341,11 +344,12 @@ sealed class Switcher(DenbunClient client)
 var switcher = new Switcher(client);
 await switcher.SwitchAsync(output: 1, input: 7); // Checks the response to the switch
 int[] routing = await switcher.GetRoutingAsync(); // Queries the state after switching
+Console.WriteLine(string.Join(",", routing));
 ```
 
 A request completes on its first response by default. If the device responds to switch commands as well as queries, as this one does, send the switch and the query as separate requests, and wait for each response in turn.
 
-On success, `SwitchAsync` returns the `Sequence` of the switch response in receive order. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also validates the number of outputs and input numbers in query responses.
+On success, `SwitchAsync` returns the receive sequence number (`Sequence`) of the acknowledgement. From the sample emulator’s initial state, the last line reads `7,2,3,4`. The [sample Switcher](./samples/Denbun.Sample/Switcher.cs) also defines `FirstInput` to return the input, receive sequence and connection number together.
 [Build a device class from a protocol manual](./docs/device-tutorial.md) walks through a fictional dimmer and tests it against a simulated device.
 
 [Device class templates](./docs/device-templates.md) provide standalone files for ASCII, binary, login and notification protocols.
@@ -356,7 +360,7 @@ On a single connection, a duplicate `:OK\n` for an earlier switch can look like 
 
 ### Communication errors and retries
 
-To handle failures, wrap the earlier `SwitchAsync` call like this.
+Replace the earlier `await switcher.SwitchAsync(...)` line with this block. Check whether the device may have applied the change before repeating it.
 
 ```csharp
 try
@@ -473,7 +477,7 @@ Reuse `ParseRouting` from the first request example.
 
 ```csharp
 // A device that sends ":ARGS\n" before the query response when switching fails
-static readonly Request<int[]> GetRouting = Request
+static readonly Request<int[]> QueryAfterSwitch = Request
     .Create("ROUTES")
     .Until(frame => frame.Terminator == ":OK\n")
     .Parse(response =>
@@ -489,7 +493,7 @@ static readonly Request<int[]> GetRouting = Request
     });
 ```
 
-In this example, `await client.RequestAsync(GetRouting.PrecededBy("PATCH 7 TO 1"))` sends the switch command first and the query second.
+In this example, `await client.RequestAsync(QueryAfterSwitch.PrecededBy("PATCH 7 TO 1"))` sends the switch command first and the query second.
 
 `response.Frames` holds every message in order of arrival, including the last one that met the condition. Receive multi-line responses with `Until` in the same way.
 
@@ -502,8 +506,10 @@ Do not use `SendAsync` for messages that may be answered on error. A late answer
 
 `Poll` repeats a request to check the device's state. Use it to check whether the device application responds. [TCP keepalive](./docs/glossary.md#polling-and-connection-health) is enabled by default and lets the OS check the underlying TCP connection. You can use both together.
 
+The following examples return to the original switcher, which acknowledges writes. Reuse `Switcher.Routing` from the [device class](#writing-a-device-class). Supply your own `UpdateScreenAsync` and `ReportPollErrorAsync` callbacks. In a console app, add `Console.ReadLine();` after registration to keep it running.
+
 ```csharp
-client.Poll(GetRouting, every: TimeSpan.FromSeconds(30), async (routing, token) =>
+client.Poll(Switcher.Routing, every: TimeSpan.FromSeconds(30), async (routing, token) =>
 {
     await UpdateScreenAsync(routing, token);
 });
@@ -522,7 +528,7 @@ A disconnect drops unsent polls without counting a failure. Polling starts afres
 The optional `onError` handler receives polling failures and exceptions thrown by the result handler (`UpdateScreenAsync` above). A callback error can occur even when the device replied successfully. Handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
 
 ```csharp
-client.Poll(GetRouting, TimeSpan.FromSeconds(30),
+client.Poll(Switcher.Routing, TimeSpan.FromSeconds(30),
     (routing, token) => UpdateScreenAsync(routing, token),
     onError: (exception, token) => ReportPollErrorAsync(exception, token));
 ```
@@ -534,7 +540,7 @@ When registering with dependency injection, each handler takes an `IServiceProvi
 You can register multiple polls on one client. `GetPolls()` returns a snapshot in registration order. This example assumes a single poll named Routing.
 
 ```csharp
-using var registration = client.Poll("Routing", GetRouting, TimeSpan.FromSeconds(30), UpdateScreenAsync);
+using var registration = client.Poll("Routing", Switcher.Routing, TimeSpan.FromSeconds(30), UpdateScreenAsync);
 
 var poll = client.GetPolls().Single(p => p.Name == "Routing");
 Console.WriteLine($"{poll.Name} {poll.Interval} {poll.ConsecutiveFailures}");
@@ -577,14 +583,17 @@ await using var client = new DenbunClient(new ClientOptions
     Host = "192.0.2.10",
     Port = 5000,
     Framing = Framing.Delimited(Encoding.ASCII, send: "\r"),
-    Classify = frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response,
+    Classify = frame => frame.Text.StartsWith("ALARM ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response,
 });
-client.OnNotification((frame, token) => RecordAlarmAsync(frame.Text, token));
+client.OnNotification((frame, token) => frame.Text.StartsWith("ALARM ", StringComparison.Ordinal)
+    ? RecordAlarmAsync(frame.Text, token)
+    : Task.CompletedTask);
 client.Start();
 ```
 
 Always set `Classify` if the device sends messages on its own. Without it, a notification that arrives during a request is taken as the response.
 Messages classified as `Notification` go only to `OnNotification`, not to `response.Frames`. Meaningless messages, such as empty lines, can be dropped with `FrameKind.Ignore`.
+When no request is awaiting a reply, the client also routes frames classified as `Response` to `OnNotification`. The handler checks the prefix again so that only alarms such as `ALARM 1` reach your `RecordAlarmAsync` callback.
 During normal operation, denbun calls `Classify` for each received message. If it throws, denbun discards the message and closes the connection. Reconnection depends on the client settings.
 
 Use `client.GetSnapshot().Notifications` to inspect the queue depth (`Queued`), current handler start time and duration (`ProcessingStartedAt`, `ProcessingElapsed`), totals (`SuccessCount`, `FailureCount`), `ConsecutiveFailures`, `LastSuccessAt` and `LastFailureAt`. `IsDelayed(TimeSpan.FromSeconds(10))` checks whether the handler has been running for at least ten seconds at the time of the snapshot. A handler exception counts as a failure and processing continues with the next notification. No handler registered and cancellation on client disposal count as neither success nor failure. Totals survive reconnection. The [monitor](src/Denbun.WebUI/README.en.md#check-notification-handling) shows these statistics.
@@ -598,22 +607,42 @@ For a device that delimits messages by length instead of a terminator, pass a fu
 ```csharp
 // The 4th byte is the body length; the header and trailer add 5 more bytes
 var framing = Framing.Custom(data => data.Length < 4 ? null : data[3] + 5);
+```
 
-// STX...ETX followed by a 2-byte checksum
-var framing = Framing.Custom(data => data.IndexOf((byte)0x03) is > 0 and var end ? end + 3 : null);
+For a different device, use the following alternative. It expects a start byte (STX, `0x02`), a body containing no ETX, an end byte (ETX, `0x03`) and two checksum bytes.
+
+```csharp
+var framing = Framing.Custom(data =>
+{
+    if (data.Length == 0) return null;
+    if (data[0] != 0x02) throw new FormatException("Expected STX.");
+    var end = data.IndexOf((byte)0x03);
+    return end < 0 ? null : end + 3;
+});
 ```
 
 denbun handles splitting, joining, buffering and the size limit. Throw an exception if the length is invalid. denbun closes the connection and follows the configured reconnection policy.
 Each message, including its header and checksum, is in `frame.Payload`. `frame.Terminator` is an empty string.
 
-To send, pass the bytes you have built. They are sent as they are, without a terminator.
+For this power query the fourth byte is the body length, the one-byte body is the power state and the last byte is a checksum. Use a `client` configured with the first `framing` example and a `Classify` callback that validates the device checksum.
 
 ```csharp
-static readonly Request<byte> GetPower = Request
-    .Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
-    .Parse(response => response.Last.Payload.Span[4]);
+var getPower = Request.Raw([0xAA, 0x01, 0x00, 0x00, 0x55])
+    .Parse(response =>
+    {
+        var bytes = response.Last.Payload.Span;
+        if (bytes.Length != 6 || bytes[0] != 0xAA || bytes[1] != 0x01 || bytes[3] != 1 || bytes[4] > 1)
+            throw new FormatException("Unexpected power reply.");
+        return bytes[4];
+    });
+byte power = await client.RequestAsync(getPower);
+```
 
-await client.SendRawAsync(data, cancellationToken);
+For a different command that never returns a reply, even on error, use `SendRawAsync`. The bytes are sent without a terminator.
+
+```csharp
+byte[] data = [0xAA, 0x02, 0x00, 0x00, 0x56];
+await client.SendRawAsync(data);
 ```
 
 Use `PrecededByRaw` for messages sent first, and `Reply.Raw(byte[])` for server replies. Sending a string with `Framing.Custom` throws `ArgumentException`.
@@ -665,26 +694,32 @@ client.Start();
 
 For a device that asks for a password when you connect, set `InitializeAsync`. It runs on every connection, before any request or poll is sent.
 
+This device sends exactly `password:`. Only an explicit refusal (`NG`) stops automatic reconnection in this example. Correct the credentials and call `Start()` once stopped. By default, failed initialization attempts can repeat without a limit.
+
 ```csharp
 var options = new ClientOptions
 {
     // ...
     InitializeAsync = async (session, token) =>
     {
-        await session.ReceiveUntilAsync("password:", token);   // a prompt without a terminator
+        if (await session.ReceiveUntilAsync("password:", token) != "password:")
+            throw new FormatException("Unexpected login prompt.");
         await session.SendAsync(password, token);
         var result = await session.ReceiveAsync(token);        // read the result before returning
-        if (result.Text != "OK")
+        if (result.Text == "NG")
         {
+            session.StopReconnect();
             throw new DeviceException("The device rejected the password.");
         }
+        if (result.Text != "OK")
+            throw new FormatException("Unexpected login reply.");
     },
     InitializationTimeout = TimeSpan.FromSeconds(10),   // the default
 };
 ```
 
 - The state remains `Connecting` until initialization finishes. By default, ordinary requests wait in the queue.
-- `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
+- For I/O, `session` offers `SendAsync`, `SendRawAsync`, `ReceiveAsync` (one message) and `ReceiveUntilAsync` (until the given text appears). Do one at a time and `await` each. Frames are not passed through `Classify`.
 - Do not call normal operations such as `RequestAsync` on the same client here. They wait for this step to finish, so they would not proceed until the time limit passes.
 - **Read the result before returning.** What arrives after it returns is logged as usual, and can be mistaken for the response to the first request. For a device that sends nothing after a successful login, you may return right after sending, but you cannot tell whether the login succeeded.
 - Include any trailing symbols and spaces of the prompt in the text passed to `ReceiveUntilAsync`. Whatever follows the match is left for the next receive.
@@ -732,7 +767,7 @@ The local stub listens until you press Enter. Use `Reply.None` for no reply and 
 
 `Reply.Text` adds the terminator. To return a string that already includes it, such as `"1,2,3,4:OK\n"`, or a broken response without one, use `Reply.Raw`.
 
-To return several lines, send all but the last with `session.SendAsync`.
+To return several lines, send all but the last with `session.SendAsync`. On the client, wait for the last line with a request such as `Request.Create("LIST").Until(frame => frame.Text == "END")`.
 
 ```csharp
 server.Handle(async (Session session, Frame frame, CancellationToken token) =>
@@ -895,13 +930,15 @@ client.Start();
 Console.WriteLine((await client.RequestAsync("ROUTES")).Text);
 ```
 
-Each client configuration is checked for unknown keys, unreadable values and invalid delimiter settings (`Framing`). Among siblings of `Clients`, only `StartWithHost` is rejected. Set it in code. Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.md) shows how to keep framing in the device class.
+Each client configuration is checked for unknown keys, unreadable values and invalid delimiter settings (`Framing`). Client construction or DI registration validates the host and port. Supply `Classify`, `InitializeAsync` and `Framing.Custom` in code. Chapter 3 of the [device class guide](./docs/device-guide.md) shows how to keep framing in the device class.
 
 If the file omits `Framing` and you use `Framing.Custom`, save the result of `ClientOptions.FromConfiguration` in `options`, set `options.Framing`, then call `new DenbunClient(options)`. With DI, register the configured options using `AddClient` as shown in the [settings reference](./docs/settings.md#framing).
 
 ### Dependency injection and configuration
 
 In ASP.NET Core or Generic Host applications (`Host.CreateApplicationBuilder(args)` from the `Microsoft.Extensions.Hosting` package), register clients with `AddDenbun`.
+
+This example assumes an existing host builder, the `Switcher` class and registered `AlarmLog` and `ScreenState` services. To disable automatic startup, set `denbun.StartWithHost = false;` before calling `AddFromConfiguration`. Putting `StartWithHost` next to `Clients` in JSON causes an exception.
 
 ```csharp
 using Denbun;
@@ -912,10 +949,12 @@ builder.Services.AddDenbun(denbun =>
     denbun.AddFromConfiguration(builder.Configuration.GetSection("Denbun"));
     denbun.Client("switcher")
         .ConfigureOptions(options => options.Classify =
-            frame => frame.Text.StartsWith("ALARM") ? FrameKind.Notification : FrameKind.Response)
+            frame => frame.Text.StartsWith("ALARM ", StringComparison.Ordinal) ? FrameKind.Notification : FrameKind.Response)
         .OnNotification((services, frame, token) =>
-            services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token))
-        .Poll(GetRouting, TimeSpan.FromSeconds(30), (services, routing, token) =>
+            frame.Text.StartsWith("ALARM ", StringComparison.Ordinal)
+                ? services.GetRequiredService<AlarmLog>().WriteAsync(frame.Text, token)
+                : Task.CompletedTask)
+        .Poll(Switcher.Routing, TimeSpan.FromSeconds(30), (services, routing, token) =>
             services.GetRequiredService<ScreenState>().UpdateAsync(routing, token));
 });
 ```
@@ -936,6 +975,8 @@ builder.Services.AddDenbun(denbun =>
 ```
 
 The keys under `Clients` become names; get a client with `IDenbunClientRegistry.GetRequired("switcher")`. Clients start and stop with the host.
+
+Run the following console example on its own. It already registers the clients from the configuration.
 
 ```csharp
 // Program.cs (a Generic Host console app)
@@ -986,7 +1027,7 @@ foreach (var device in devices)
     options.Host = device.Host;
     options.Port = device.Port;
     denbun.AddClient(device.Name, options)
-        .Poll(GetRouting, TimeSpan.FromSeconds(30), OnRoutingAsync);
+        .Poll(Switcher.Routing, TimeSpan.FromSeconds(30), OnRoutingAsync);
 }
 ```
 

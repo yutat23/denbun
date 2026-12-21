@@ -8,7 +8,17 @@ denbun のログと例外メッセージは英語です。監視画面は日英�
 
 denbun writes logs and exception messages in English. The monitor supports English and Japanese. Device names, traffic and `StateSummary` retain the text you supply.
 
-## 電源制御器の模擬
+## 電源制御器の模擬 / Simulate a power controller
+
+.NET 10 SDK で次のコマンドを実行し、`Program.cs` を下のコードに置き換えて `dotnet run` を実行します。模擬機器とクライアントは同じ PC で起動します。
+
+With the .NET 10 SDK, run these commands, replace `Program.cs` with the code below and run `dotnet run`. The program starts both the device and the client locally.
+
+```bash
+dotnet new console -f net10.0 -o DenbunPower
+cd DenbunPower
+dotnet add package Denbun.Emulator --prerelease
+```
 
 この例では電源状態の照会（`P`）と、電源オン操作（`ON`）を試します。各電文の末尾には終端の CR（復帰文字、`\r`）を付けて送ります。
 
@@ -19,25 +29,46 @@ using Denbun;
 
 await using var server = new DenbunServer(new ServerOptions
 {
-    Address = IPAddress.Loopback, Port = 15403,
+    Address = IPAddress.Loopback, Port = 0,
     Framing = Framing.Delimited(Encoding.ASCII, "\r"),
 });
 var power = 0;
 var device = new DeviceEmulator(server, (_, frame, _) =>
 {
     if (frame.Text == "ON") Interlocked.Exchange(ref power, 1);
-    return Task.FromResult(Reply.Text(Volatile.Read(ref power).ToString()));
+    else if (frame.Text != "P") return Task.FromResult(Reply.Text("ERROR").WithOutcome(RequestOutcome.Rejected));
+    return Task.FromResult(Reply.Text(Volatile.Read(ref power).ToString())
+        .WithOutcome(RequestOutcome.Succeeded));
 }, invalidReply: Reply.Raw("BAD"), isOperation: frame => frame.Text == "ON");
 device.Configure(new(EmulatorFault.Silence, Once: true, OperationsOnly: true));
 await server.StartAsync();
-Console.ReadLine();
+
+await using var client = new DenbunClient(new ClientOptions
+{
+    Host = "127.0.0.1", Port = server.Port,
+    Framing = Framing.Delimited(Encoding.ASCII, "\r"),
+    ResponseTimeout = TimeSpan.FromSeconds(1),
+});
+client.Start();
+Console.WriteLine((await client.RequestAsync("P")).Text);
+try
+{
+    await client.RequestAsync("ON");
+}
+catch (DenbunException ex) when (ex.Reason == DenbunFailure.ResponseTimeout)
+{
+    Console.WriteLine(ex.Reason);
+}
+Console.WriteLine((await client.RequestAsync("P")).Text);
 ```
 
-CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照会には `0`、最後の照会には `1` が返ります。`ON` に対する応答はありませんが、機器は電源オン操作を実行しています。
+CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照会には `0`、最後の照会には `1` が返ります。`ON` に対する応答はありませんが、機器は電源オン操作を実行しています。画面には `0`、`ResponseTimeout`、`1` が順に表示されます。クライアントはタイムアウト後に自動で再接続し、`ON` を再送せずに状態を照会します。
+
+Expect `0`, `ResponseTimeout` and `1` on separate lines. After the timeout the client reconnects automatically and checks the state without repeating `ON`.
 
 ## 設定と既定値
 
-`device.Configure(new EmulatorRule(...))` で 1 台の設定を置き換えます。同じ機器のすべての接続で設定を共有し、切断後も維持します。`device.Reset()` で正常に戻ります。
+`device.Configure(new EmulatorRule(...))` で 1 台の設定を置き換えます。同じ機器のすべての接続で設定を共有し、切断後も維持します。`device.Reset()` で正常に戻ります。`Fault = None` を指定する場合は、ほかの項目もすべて既定値にします。
 
 | 項目 | 既定 | 指定内容 |
 |---|---|---|
@@ -49,7 +80,8 @@ CR を終端として `P`、`ON`、`P` を順に送信すると、最初の照�
 
 - `DeviceEmulator` は開始前のサーバーに `Handle` を登録します。後から `Handle` を呼ぶと上書きされます。サーバーの起動と破棄はアプリが行います。
 - 不正応答の内容は `invalidReply` で指定します。終端を付けるなら `Reply.Text`、終端のない文字列やバイナリをそのまま返すなら `Reply.Raw` を使います。未指定の機能は選べません。
-- `Reply.None` と例外には異常を適用しません。複数接続では先に返信を用意できた対象が「次の 1 回」を使います。処理中に設定が変わると、その要求は元の返信を返します。既に開始した遅延は解除後も続き、同じ接続の後続要求は待たされます。遅延中に切断して返信できなかった場合も、`RequestFinished` に機器の処理結果（`Outcome`）と返信失敗（`Error`）が残ります。
+- `Reply.None` と例外には異常を適用しません。複数接続では先に返信を用意できた対象が「次の 1 回」を使います。処理中に設定が変わると、その要求は元の返信を返します。既に開始した遅延は解除後も続き、同じ接続の後続要求は待たされます。
+- 追跡対象の要求では、遅延中に切断して返信できなかった場合も、`RequestFinished` に返信失敗（`Error`）が残ります。機器の処理結果（`Outcome`）はアプリが `WithOutcome` で指定します。省略すると `null` です。
 - `device.Status` で設定、累計発生回数、最後の異常を確認できます。`device.Disconnect(sessionId)` は指定した接続をすぐ切ります。この手動切断は異常の累計に含みません。
 - `device.StateSummary` には監視画面に表示してよい短い説明だけを入れます。通信が並行するため、アプリ側で状態の変更、保存、表示の更新を同期してください。
 
@@ -78,7 +110,7 @@ await ui.StartAsync();
 
 ## Fault settings
 
-Call `device.Configure(new EmulatorRule(...))` to replace the rule shared by all connections to that device. It survives a reconnect. Call `device.Reset()` to restore normal replies.
+Call `device.Configure(new EmulatorRule(...))` to replace the rule shared by all connections to that device. It survives a reconnect. Call `device.Reset()` to restore normal replies. With `Fault = None`, all other options must also have their default values.
 
 | Option | Default | Behavior |
 |---|---|---|
@@ -90,7 +122,7 @@ Call `device.Configure(new EmulatorRule(...))` to replace the rule shared by all
 
 Create the emulator before starting its server. It registers a `Handle` callback, which a later call to `Handle` would replace. Your application starts and disposes the server.
 
-Use `Reply.Text` for an invalid reply with a terminator or `Reply.Raw` for exact bytes. Provide `invalidReply` to enable this fault. No fault is applied to `Reply.None` or exceptions. A rule change while a command is being processed leaves that command's original reply intact. A delay already in progress continues and holds up later requests on the same session. If a disconnect interrupts the delay, `RequestFinished` retains the device outcome and records the reply failure in `Error`.
+Use `Reply.Text` for an invalid reply with a terminator or `Reply.Raw` for exact bytes. Provide `invalidReply` to enable this fault. No fault is applied to `Reply.None` or exceptions. A rule change while a command is being processed leaves that command's original reply intact. A delay already in progress continues and holds up later requests on the same session. For tracked requests, `RequestFinished` records a reply failure in `Error` if a disconnect interrupts the delay. `Outcome` retains the result supplied by the application via `WithOutcome` and is `null` if omitted.
 
 `device.Status` exposes the current rule, total faults and most recent fault. `device.Disconnect(sessionId)` immediately closes one session without incrementing that count. Synchronize state changes, persistence and display updates across concurrent handlers. Put only safe information in `StateSummary`.
 

@@ -44,7 +44,9 @@ If the device sends messages on its own, use `Classify` to tell the client what 
 | [Notification](../README.md#notifications-from-the-device) | Someone presses a button on the switcher and it reports the change | `FrameKind.Notification`. Handle it in `OnNotification` without replying |
 | [Request from the device](../README.md#replying-to-requests-from-the-device) | The device sends a health check and expects a reply | `FrameKind.Request`. Handle it and reply in `OnRequest` |
 
-During normal operation, if you omit `Classify`, a notification arriving while the client is waiting for a response counts as a response. If the device echoes a request ID, check it against the expected ID in `Parse`.
+During normal operation, if you omit `Classify`, a notification arriving while the client is waiting for a response counts as a response. When no request is waiting, `OnNotification` can also receive `FrameKind.Response` messages. Check the message before acting on it.
+
+If the device echoes a request ID, check it against the expected ID in `Parse`. The device protocol defines that ID independently of the IDs in denbun traces.
 
 ## Polling and connection health
 
@@ -85,6 +87,8 @@ A **trace** records events such as connections, messages and operation results. 
 | Which arrived later, a query response or a notification? | Compare `Frame.Sequence` on the same client or session. Later frames have larger numbers. Gaps are possible |
 | Which send, response and result belong to the same operation? | `OperationId` identifies an operation. Each execution of a poll gets its own ID |
 | Which terminal request triggered a device operation? | `CorrelationId` uses the incoming request's `Sequence` to link related work within the server process |
+
+The number after **Operation #** in the monitor is the `CorrelationId`. If one terminal request triggers several device requests, each device request has its own `OperationId`.
 
 Each end assigns connection numbers independently. On terminal B's first connection, its number may be 1 while the server assigns 2 because it has already accepted terminal A.
 

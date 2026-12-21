@@ -147,12 +147,21 @@ public sealed class ReadmeTests
 
   [Theory]
   [InlineData("src/Denbun/README.md", "DenbunConsole", "Denbun")]
+  [InlineData("src/Denbun.Emulator/README.md", "DenbunPower", "Denbun.Emulator")]
   [InlineData("src/Denbun.WebUI/PACKAGE.md", "DenbunQuickStart", "Denbun.WebUI")]
   public void 配布パッケージの導入例は作成したプロジェクトにプレビュー版を追加する(string readme, string project, string package)
   {
     var setup = Find(readme, "bash", c => c.Contains("dotnet new console"));
     Assert.Equal($"dotnet new console -f net10.0 -o {project}\ncd {project}\n"
         + $"dotnet add package {package} --prerelease", setup);
+  }
+
+  [Fact]
+  public async Task エミュレータの導入例は無応答のあと再照会で電源オンを確認する()
+  {
+    var program = Find("src/Denbun.Emulator/README.md", "csharp", c => c.Contains("new DeviceEmulator("));
+    var output = await RunAsync(Compile(("Program.cs", program)));
+    Assert.Equal(["0", "ResponseTimeout", "1"], Lines(output));
   }
 
   [Fact]
@@ -276,6 +285,55 @@ public sealed class ReadmeTests
 
   [Theory]
   [MemberData(nameof(Readmes))]
+  public async Task 通知例は応答待ちでないときも警報だけを記録する(string readme)
+  {
+    using var device = new FakeDevice();
+    var snippet = Find(readme, "csharp", c => c.Contains("RecordAlarmAsync(frame.Text"));
+    var program = $$"""
+        using Denbun;
+        using System.Text;
+        var recorded = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task RecordAlarmAsync(string text, CancellationToken token)
+        {
+            recorded.TrySetResult(text);
+            return Task.CompletedTask;
+        }
+        {{Connect(snippet, device.Port)}}
+        Console.WriteLine(await recorded.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        """;
+    var run = RunAsync(Compile(("Program.cs", program)));
+    using var link = await device.AcceptAsync();
+    await link.WriteAsync("extra\rALARM 1\r");
+    Assert.Equal(["ALARM 1"], Lines(await run));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
+  public async Task バイナリ例で照会結果を読み取り応答不要の送信はそのまま書き込む(string readme)
+  {
+    using var device = new FakeDevice();
+    var program = $$"""
+        using Denbun;
+        {{Find(readme, "csharp", c => c.Contains("data[3] + 5"))}}
+        await using var client = new DenbunClient(new ClientOptions
+        {
+            Host = "127.0.0.1", Port = {{device.Port}}, Framing = framing,
+        });
+        client.Start();
+        {{Find(readme, "csharp", c => c.Contains("var getPower = Request.Raw"))}}
+        Console.WriteLine(power);
+        {{Find(readme, "csharp", c => c.Contains("await client.SendRawAsync(data);"))}}
+        """;
+    var run = RunAsync(Compile(("Program.cs", program)));
+    using var link = await device.AcceptAsync();
+    await link.ExpectAsync([0xAA, 0x01, 0, 0, 0x55]);
+    await link.WriteBytesAsync([0xAA, 0x01, 0, 1, 1, 0x55]);
+    await link.ExpectAsync([0xAA, 0x02, 0, 0, 0x56]);
+    Assert.Equal(["1"], Lines(await run));
+  }
+
+  [Theory]
+  [MemberData(nameof(Readmes))]
   public async Task どの照会例も出力数と入力番号を検証する(string readme)
   {
     var replies = new[] { "1,2", "1,2,3,9", "1,2,3,01", "1,2,3,+4", "1,2,3, 4" };
@@ -293,9 +351,9 @@ public sealed class ReadmeTests
     var program = $$"""
         using Denbun;
         using System.Text;
-        foreach (var query in new[] { GetRouting, Switcher.Routing, Multi })
+        foreach (var query in new[] { GetRouting, Switcher.Routing, QueryAfterSwitch })
         {
-            var count = {{replies.Length}} + (ReferenceEquals(query, Multi) ? {{multiple.Length}} : 0);
+            var count = {{replies.Length}} + (ReferenceEquals(query, QueryAfterSwitch) ? {{multiple.Length}} : 0);
             for (var i = 0; i < count; i++)
             {
                 await using var client = new DenbunClient(new ClientOptions
@@ -312,7 +370,7 @@ public sealed class ReadmeTests
 
         partial class Program
         {
-            {{multi.Replace("GetRouting", "Multi")}}
+            {{multi}}
         }
         """;
     var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
@@ -410,10 +468,10 @@ public sealed class ReadmeTests
   {
     await using var stub = await Stub.StartAsync();
     var program = Connect(DeviceQuery(readme), stub) + "\n"
-        + Find(readme, "csharp", c => c.StartsWith("client.Poll(GetRouting, every:", StringComparison.Ordinal))
+        + Find(readme, "csharp", c => c.StartsWith("client.Poll(Switcher.Routing, every:", StringComparison.Ordinal))
         + WaitForPoll;
 
-    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
 
     Assert.Equal(["1,2,3,4", @":OK\n", "updated: 1,2,3,4"], Lines(output));
   }
@@ -427,7 +485,7 @@ public sealed class ReadmeTests
         + Find(readme, "csharp", c => c.Contains("onError: (exception, token) => ReportPollErrorAsync(exception, token)"))
         + WaitForPoll;
 
-    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
 
     Assert.Equal(["", @":ARGS\n", "failed: DeviceException"], Lines(output));
   }
@@ -441,7 +499,7 @@ public sealed class ReadmeTests
         + Find(readme, "csharp", c => c.StartsWith("using var registration = client.Poll(", StringComparison.Ordinal))
         + "\nConsole.WriteLine(client.GetPolls().Single().Interval.TotalSeconds);" + WaitForPoll;
 
-    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme))));
+    var output = await RunAsync(Compile(("Program.cs", program), ("Harness.cs", Harness(readme)), ("Switcher.cs", Switcher(readme))));
 
     Assert.Equal(["1,2,3,4", @":OK\n", "Routing 00:00:30 0", "10", "updated: 1,2,3,4"], Lines(output));
   }
@@ -513,7 +571,7 @@ public sealed class ReadmeTests
   [MemberData(nameof(Readmes))]
   public void DIの登録の例は_コンパイルできる(string readme)
   {
-    // builder、GetRouting、AlarmLog、ScreenState は、README では例の外にあるもの
+    // builder、AlarmLog、ScreenState は、README では例の外にあるもの
     var harness = Harness(readme) + """
 
         partial class Program
@@ -534,7 +592,7 @@ public sealed class ReadmeTests
         """;
     var program = Find(readme, "csharp", c => c.Contains("denbun.Client(\"switcher\")"));
 
-    Compile(("Program.cs", program), ("Harness.cs", harness));
+    Compile(("Program.cs", program), ("Harness.cs", harness), ("Switcher.cs", Switcher(readme)));
   }
 
   /// <summary>テストが足す行。定期照会の最初の結果を待って表示する。</summary>
@@ -603,7 +661,7 @@ public sealed class ReadmeTests
 
   private static string SwitchProgram(string readme, int port)
       => Connect(DeviceQuery(readme), port) + "\n" + Find(readme, "csharp", c => c.Contains("var switcher = new Switcher(client);"))
-          + "\nConsole.WriteLine(string.Join(\",\", routing));\n";
+          + "\n";
 
   private static string Connect(string code, Stub stub) => Connect(code, stub.Port);
 
