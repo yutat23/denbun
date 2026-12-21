@@ -129,9 +129,18 @@ Add `using Denbun;` and `using Guide.Templates;` to the calling file. Put this m
     client.Start();
 
     await dimmer.SetLevelAsync(zone: 2, level: 65);
-    return await dimmer.GetLevelAsync(zone: 2);
+    try
+    {
+      return await dimmer.GetLevelAsync(zone: 2);
+    }
+    catch (Exception ex) when (ex is DenbunException or DeviceException)
+    {
+      throw new InvalidOperationException("The level was set, but the readback failed.", ex);
+    }
   }
 ```
+
+`Delivery` describes the failed request. Once the device acknowledges the write with `!SET`, this example wraps a failed query in `InvalidOperationException` and keeps the original exception in `InnerException`. If the query reports `NotSent`, the write still took effect. Retry only the query.
 
 If the write fails, the method propagates the exception and skips the query. On success it returns the level at the time of the query. A local adjustment could make it different from `65`. If a reply is lost and delivery is `PossiblySent`, query the level before retrying. Keep the same client alive for ongoing control.
 

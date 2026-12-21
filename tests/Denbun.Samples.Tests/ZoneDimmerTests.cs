@@ -118,6 +118,20 @@ public sealed class ZoneDimmerTests
   }
 
   [Fact]
+  public async Task 設定済みの機器で照会だけが失敗したことを区別できる()
+  {
+    using var device = new FakeDevice();
+    var operation = Examples.SetAndReadBackLevelAsync("127.0.0.1", device.Port);
+    using var link = await device.AcceptAsync();
+    await link.ExpectAsync("GLOW/2=065\r\n");
+    await link.WriteAsync("GLOW/2!SET\r\n");
+    await link.ExpectAsync("GLOW/2?\r\n");
+    await link.WriteAsync("GLOW/3=065\r\n");
+    var error = await Assert.ThrowsAsync<InvalidOperationException>(() => operation);
+    Assert.Equal(DenbunFailure.ProtocolViolation, Assert.IsType<DenbunException>(error.InnerException).Reason);
+  }
+
+  [Fact]
   public void 範囲外の引数は送信前に拒否する()
   {
     using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1"));

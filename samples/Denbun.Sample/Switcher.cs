@@ -52,8 +52,8 @@ internal sealed class Switcher(DenbunClient client)
   private static string GetBody(Response response) => response.Last.Terminator switch
   {
     ":OK\n" => response.Last.Text,
-    ":CMD\n" => throw new DeviceException("機器が電文を理解できませんでした。"),
-    ":ARGS\n" => throw new DeviceException("切替の書式または入出力番号が正しくありません。"),
-    _ => throw new FormatException("未知の終端です。"),
+    ":CMD\n" when response.Last.Text.Length == 0 => throw new DeviceException("機器が電文を理解できませんでした。"),
+    ":ARGS\n" when response.Last.Text.Length == 0 => throw new DeviceException("切替の書式または入出力番号が正しくありません。"),
+    _ => throw new FormatException("応答の本文または終端が不正です。"),
   };
 }

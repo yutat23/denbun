@@ -49,7 +49,14 @@ public static class Examples
     client.Start();
 
     await dimmer.SetLevelAsync(zone: 2, level: 65);
-    return await dimmer.GetLevelAsync(zone: 2);
+    try
+    {
+      return await dimmer.GetLevelAsync(zone: 2);
+    }
+    catch (Exception ex) when (ex is DenbunException or DeviceException)
+    {
+      throw new InvalidOperationException("The level was set, but the readback failed.", ex);
+    }
   }
 
   // 複数の電文で応答する機器。# で終わる電文が届くまでを 1 つの応答にする

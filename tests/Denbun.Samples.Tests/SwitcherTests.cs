@@ -62,8 +62,11 @@ public sealed class SwitcherTests
     Assert.IsType<FormatException>(ex.InnerException);
   }
 
-  [Fact]
-  public async Task 照会の応答が切替の応答として届いても_受け入れない()
+  [Theory]
+  [InlineData("2,2,3,4:OK\n")]
+  [InlineData("bad:ARGS\n")]
+  [InlineData("bad:CMD\n")]
+  public async Task 切替応答に本文がある場合は受け入れない(string reply)
   {
     using var device = new FakeDevice();
     using var client = Started(device.Port);
@@ -72,7 +75,7 @@ public sealed class SwitcherTests
     var task = switcher.SwitchAsync(output: 1, input: 2);
     using var link = await device.AcceptAsync();
     await link.ExpectAsync("PATCH 2 TO 1\n");
-    await link.WriteAsync("2,2,3,4:OK\n");
+    await link.WriteAsync(reply);
 
     var ex = await Create.FailureAsync(task);
     Assert.Equal(DenbunFailure.ProtocolViolation, ex.Reason);

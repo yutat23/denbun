@@ -28,11 +28,18 @@ For a device with both login and notifications, set `InitializeAsync` and `Class
     client.Start();
 
     await dimmer.SetLevelAsync(zone: 2, level: 65);
-    return await dimmer.GetLevelAsync(zone: 2);
+    try
+    {
+      return await dimmer.GetLevelAsync(zone: 2);
+    }
+    catch (Exception ex) when (ex is DenbunException or DeviceException)
+    {
+      throw new InvalidOperationException("The level was set, but the readback failed.", ex);
+    }
   }
 ```
 
-This example changes the brightness. Omit the `SetLevelAsync` line for a read-only first check. A reply of `GLOW/2=065\r\n` to `GLOW/2?\r\n` means 65%. Follow the [protocol walkthrough](device-tutorial.md) for the complete implementation.
+This example changes the brightness. Only a failed query after a successful write is wrapped in `InvalidOperationException`. For a read-only check, replace the code after `client.Start();` with `return await dimmer.GetLevelAsync(zone: 2);`. A reply of `GLOW/2=065\r\n` to `GLOW/2?\r\n` means 65%. Follow the [protocol walkthrough](device-tutorial.md) for the complete implementation.
 
 ## 2. Read a binary counter
 
@@ -104,7 +111,7 @@ Queued operations fail with `Stopped` / `NotSent`. In a long-running application
 
 If `!OPEN\nCLOSED\n` arrives after `DOOR?\n`, `Classify` routes `!OPEN` to the notification handler. `CLOSED` completes the query with `false`. Both events reach `recordEvent`.
 
-Keep `recordEvent` short and thread-safe. Calls may overlap. Use `Frame.Sequence` to order readings before displaying a current value. This sample queries once at startup. See [maintaining state](device-guide.md#5-maintain-state) for recovering missed changes. Canceling `token` ends the watch with `OperationCanceledException`.
+Keep `recordEvent` short and thread-safe. Calls may overlap. Use `Frame.Sequence` to order readings before displaying a current value. This sample queries once at startup. See [maintaining state](device-guide.md#5-maintain-state) for recovering missed changes. Canceling `token` ends the watch method with `OperationCanceledException`. Queued callbacks can still run. Before disposing a recorder, set a closed flag under the same lock used by the callback and skip writes once closed.
 
 ## Test with simulated devices
 

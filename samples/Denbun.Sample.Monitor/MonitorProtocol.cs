@@ -33,7 +33,8 @@ internal static class MonitorProtocol
     }
 
     var digits = Encoding.ASCII.GetString(data.Slice(2, 2).ToArray());
-    return int.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var length)
+    return digits.All(Uri.IsHexDigit)
+        && int.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var length)
         ? length + Overhead
         : throw new FormatException("本文の長さを読めません。");
   });

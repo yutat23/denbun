@@ -6,11 +6,17 @@
 
 別リポジトリで使う場合は、このフォルダの `Denbun.Testing.csproj`、`FakeDevice.cs`、`WireDiagnostic.cs` をまとめてテストプロジェクトの隣にコピーし、プロジェクト参照を追加します。コピー後の更新は手動です。
 
+## 試験の流れ
+
+1. `FakeDevice` で待ち受け、クライアントから要求を開始します。ここではまだ応答を待ちません。
+2. `AcceptAsync` で接続（`Link`）を受け付け、`ExpectAsync` で要求を照合し、`WriteAsync` で応答を返します。
+3. 要求の結果を確認し、各接続を `using` で破棄します。EOF は相手が送信を終了したことを示します。
+
 ## 検証記録
 
 macOS arm64、.NET SDK 10.0.102、Release、ループバック TCP で検証しました。反復試験は Linux コンテナでも実施しました。実機や Windows での結果は含みません。
 
-作業用コピーの機器クラスに下表の誤りを入れ、対応するテストの失敗原因を確認しました。正しい実装では全件合格しました。`234df6a` で見逃した二重照会と暗証番号の先行送信も検出できました。
+作業用コピーの機器クラスに下表の誤りを入れ、対応するテストの失敗原因を確認しました。正しい実装では全件合格しました。初期の試験で見逃した二重照会と暗証番号の先行送信も検出できました。
 
 | 対象 | 再現する変更 | 確認した失敗 |
 |---|---|---|
@@ -27,7 +33,7 @@ macOS arm64、.NET SDK 10.0.102、Release、ループバック TCP で検証し�
 リポジトリのルートから次を実行します。誤りを再現するときは別のコピーで表の変更を行い、同じコマンドで該当する試験の失敗理由を確認します。
 
 ```sh
-dotnet test tests/Denbun.Samples.Tests -c Release --filter 'FullyQualifiedName~照会の途中に届くドア開放通知|FullyQualifiedName~バイナリ応答が分割されても|FullyQualifiedName~設定完了後に同じ系統|FullyQualifiedName~照会の応答が切替の応答として|FullyQualifiedName~BCCがCRと同じ|FullyQualifiedName~暗証番号の要求が不正なら|FullyQualifiedName~パスワード要求の途中'
+dotnet test tests/Denbun.Samples.Tests -c Release --filter 'FullyQualifiedName~照会の途中に届くドア開放通知|FullyQualifiedName~バイナリ応答が分割されても|FullyQualifiedName~設定完了後に同じ系統|FullyQualifiedName~切替応答に本文がある場合|FullyQualifiedName~BCCがCRと同じ|FullyQualifiedName~暗証番号の要求が不正なら|FullyQualifiedName~正しいパスワード要求を受信しなければ'
 ```
 
 別途、一時プログラムから次の 10 ケースを順に呼ぶ処理を、最大 6 並列で 100 回実行し、macOS と Linux（.NET 10）で各 1,000 回すべて成功しました。上のコマンドは誤りを検出する 7 ケースの単発実行です。

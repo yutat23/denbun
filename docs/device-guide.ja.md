@@ -4,7 +4,7 @@
 
 **機器クラス**は、機種ごとの操作をメソッドにまとめた C# クラスです。アプリの開発者が機器の仕様に合わせて実装します。例えば、架空の映像切替器用の `Switcher` を作ると、アプリは `await switcher.SwitchAsync(1, 7)` と書くだけで出力 1 に入力 7 を映せます。`PATCH 7 TO 1` という電文の組み立てと応答の判定は `Switcher` が担当し、接続と送受信は denbun の `DenbunClient` が担当します。
 
-denbun 専用の基底クラスを継承したり、denbun に登録したりする必要はありません。アプリで依存関係の注入（DI）を使う場合の登録方法は第 7 章で説明します。[クライアントで直接照会する](../README.ja.md#接続電文送受信)こともできます。
+denbun 専用の基底クラスを継承したり、denbun に登録したりする必要はありません。アプリで依存性注入（DI）を使う場合の登録方法は第 7 章で説明します。[クライアントで直接照会する](../README.ja.md#接続電文送受信)こともできます。
 
 架空の映像切替器、モニター、音響ミキサーを例に、機器クラスの実装方法を説明します。接続や要求の基本は [README の「使い方」](../README.ja.md#使い方)で、各用語の意味は[用語集](glossary.ja.md)で確認できます。
 
@@ -32,9 +32,11 @@ denbun 専用の基底クラスを継承したり、denbun に登録したりす
 | 通信エラーからの復旧 | [8](#8-通信エラーからの復旧) |
 | 実機を使わないテスト | [9](#9-機器クラスをテストする) |
 
-第 1 章の切替器と第 3 章のモニターのサンプルは、実機がなくても `dotnet run` で実行できます。掲載した C# コードがサンプルやテストのソースファイルと一致することを自動テストで確認しています。
+第 1 章の切替器と第 3 章のモニターのサンプルは、実機なしで実行できます。リポジトリのルートで `dotnet run --project samples/Denbun.Sample` または `dotnet run --project samples/Denbun.Sample.Monitor` を実行してください。掲載した C# コードがサンプルやテストのソースファイルと一致することを自動テストで確認しています。
 機器クラス(`Switcher`、`MonitorProtocol`、`MonitorDevice`、`GreetingSwitcher`、`Mixer`)と登録用の拡張メソッドは、`net10.0` と `netstandard2.0` の両方でビルドしています。.NET Framework 4.8 のアプリでも使えます。実行用のアプリ、機器の代わりに応答するスタブ、テストの例は .NET 10 のものです。
-例では、プライマリコンストラクターやコレクション式など、C# 12 の書き方を使っています。.NET Framework や `netstandard2.0` を対象にするプロジェクトでは、既定の C# のバージョンが古いので、`LangVersion` を 12 以上にしてください。
+例は暗黙の using（`ImplicitUsings`）が有効なプロジェクトを想定しています。無効な場合は `System`、`System.Linq`、`System.Threading`、`System.Threading.Tasks` など、使用する名前空間を明示してください。
+
+プライマリコンストラクターやコレクション式など、C# 12 の書き方を使っています。.NET Framework や `netstandard2.0` を対象にするプロジェクトでは、既定の C# のバージョンが古いので、`LangVersion` を 12 以上にしてください。
 
 ## 機器クラスとアプリの分担
 
@@ -111,9 +113,9 @@ internal sealed class Switcher(DenbunClient client)
   private static string GetBody(Response response) => response.Last.Terminator switch
   {
     ":OK\n" => response.Last.Text,
-    ":CMD\n" => throw new DeviceException("機器が電文を理解できませんでした。"),
-    ":ARGS\n" => throw new DeviceException("切替の書式または入出力番号が正しくありません。"),
-    _ => throw new FormatException("未知の終端です。"),
+    ":CMD\n" when response.Last.Text.Length == 0 => throw new DeviceException("機器が電文を理解できませんでした。"),
+    ":ARGS\n" when response.Last.Text.Length == 0 => throw new DeviceException("切替の書式または入出力番号が正しくありません。"),
+    _ => throw new FormatException("応答の本文または終端が不正です。"),
   };
 }
 ```
@@ -153,7 +155,7 @@ internal sealed class Switcher(DenbunClient client)
 | `DeviceException` が発生 | 元の `DeviceException` | 維持 |
 | その他の例外が発生（`int.Parse` の失敗など） | `DenbunException`（`ProtocolViolation`） | 切断後、設定に従って再接続 |
 
-`DeviceException` は、仕様書で異常や拒否と決められた応答にだけ使います。切替器では、終端が `:CMD\n` か `:ARGS\n` の応答です。
+`DeviceException` は、仕様書で異常や拒否と決められた応答にだけ使います。切替器では、本文が空で終端が `:CMD\n` か `:ARGS\n` の応答です。拒否を示す終端に本文が付いていれば仕様外です。
 想定外の応答は、別の要求に対する応答の可能性があります。この場合は `FormatException` などをスローします。denbun は接続を閉じ、設定に従って再接続します。
 
 `Parse` が値を返した時点で、denbun は操作を成功として記録し、次の操作に進みます。応答が今回の要求に対応しているか、機器が要求を受理したかを `Parse` 内で検証してください。
@@ -171,6 +173,8 @@ internal sealed class Switcher(DenbunClient client)
 `Parse` は通信の処理の中で呼ばれます。呼び出し側がキャンセルした後にも、応答が届けば呼ばれます。応答の検査と値への変換だけを書き、状態は結果を受け取った側で保存します(第 5 章)。
 
 既定では、1 つの要求は応答に分類された最初の電文で完了します。複数の電文で応答する機器や、操作に応答を返さない機器では、要求の書き方を変えます。
+
+次の `GetLog` は別の機種の例です。受信終端を `receive: ["\n", "#"]` に設定します。例えば `A\nB#` は 2 件の電文に分かれ、`Until` が `#` を検出すると `["A", "B"]` が返ります。先ほどの切替器の終端設定では `#` で区切れません。
 
 <!-- 出典: samples/Denbun.Guide/Examples.cs -->
 ```csharp
@@ -237,7 +241,8 @@ internal static class MonitorProtocol
     }
 
     var digits = Encoding.ASCII.GetString(data.Slice(2, 2).ToArray());
-    return int.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var length)
+    return digits.All(Uri.IsHexDigit)
+        && int.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var length)
         ? length + Overhead
         : throw new FormatException("本文の長さを読めません。");
   });
@@ -592,7 +597,12 @@ public sealed class Mixer(DenbunClient client, MixerState state)
       throw new ArgumentNullException(session is null ? nameof(session) : state is null ? nameof(state) : nameof(getPassword));
     }
 
-    await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    var prompt = await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    if (prompt != "PASSWORD:")
+    {
+      throw new FormatException("Unexpected login prompt.");
+    }
+
     var password = await getPassword(cancellationToken).ConfigureAwait(false);
     await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
     var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
@@ -612,6 +622,8 @@ public sealed class Mixer(DenbunClient client, MixerState state)
 
 - 終端のない電文は `ReceiveUntilAsync` で待ちます。待つ文字列には、末尾の記号や空白まで含めます。
 - 認証の結果まで読んでから戻ります。読まずに戻ると、結果の電文が最初の要求の応答に見えてしまいます。
+- この例は `PASSWORD:` だけをプロンプトとして受け付けます。接続時に機器名なども届く機種では、許可する形式を決めてから認証情報を送信してください。
+- 既定では認証に失敗しても再試行回数に上限はありません。拒否されたら自動再接続を止める場合は、[FanPanel](../samples/Denbun.Guide/Templates/FanPanel.cs) のように、拒否時だけ `session.StopReconnect()` を呼んでから例外をスローします。
 - `LOGIN NG` で拒否されたら `DeviceException` を、仕様にない応答なら `FormatException` などをスローします。どちらの場合も接続を閉じ、[再接続の設定](settings.ja.md#再接続と停止)に従います。再試行の間隔は既定では上限まで倍になり、`Fixed` では一定です。誤ったパスワードを短い間隔で送り続けないよう、待機中の要求があっても間隔は短縮しません。
 - 初期化の失敗を知らせる警告には、`DeviceException` のメッセージを含めます。ほかの例外は型だけを示します。認証の拒否と電文形式の誤りを区別できるよう、認証情報や受信した電文を含めずに理由を書いてください。
 - 接続直後の処理で送受信した内容は、`LogMessages` を有効にしても、ログ、トレース、監視画面のどこにも出ません。
@@ -782,7 +794,7 @@ public sealed class MixerState
 
     lock (_gate)
     {
-      // 設定完了前の通知や、処理が遅れた前の接続の照会結果では確定しない。
+      // Confirm only with a query response received after this login.
       if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
         _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);
@@ -939,6 +951,7 @@ public sealed class VolumeReading
   {
     var text = frame.Text;
     return text.StartsWith(prefix, StringComparison.Ordinal)
+        && text.IndexOf('\0') < 0
         && int.TryParse(text.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
         && value <= 100
             ? new VolumeReading(value, frame)
@@ -1311,7 +1324,7 @@ D は再照会に成功しても `Unknown` のままです。別の操作者が�
 | 音量を表示したときと同じ接続でだけ変える | `WithConnectionPolicy(ConnectionPolicy.ForConnection(number))` | 操作を受け付ける前に接続が変わっていても送らない |
 | 再接続してからでも現在の音量を知りたい | `WithConnectionPolicy(ConnectionPolicy.WaitForConnection)` | 送信待ちの期限内で再接続を待つ |
 
-`number` には、判断に使った電文の `Frame.ConnectionNumber` を使います。同じ接続のまま別の人が音量を変える場合もあるので、番号だけで音量が同じだとは判断できません。[接続条件と失敗理由](settings.ja.md#要求ごとの上書きと-poll)も確認してください。
+表の接続条件は実装を拡張する場合の選択肢です。掲載の `Mixer` で表示時の接続に限定するには、表示する値と一緒に受信時の接続番号を保存し、`SetVolumeAsync` が受け取れるように引数を追加します。`number` には、判断に使った電文の `Frame.ConnectionNumber` を使います。同じ接続のまま別の人が音量を変える場合もあるので、番号だけで音量が同じだとは判断できません。[接続条件と失敗理由](settings.ja.md#要求ごとの上書きと-poll)も確認してください。
 
 期限や接続条件で制限できるのは送信を始めるまでです。画面を閉じる場合などは `CancellationToken` でキャンセルできます。送信開始後は呼び出し元の待機が終わっても、機器で実行される可能性があります。`DenbunCanceledException.Delivery` が `PossiblySent` なら、再操作の前に状態を照会します。
 
@@ -1362,7 +1375,38 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 
 スタブ側でも受信電文を検証します。不正な電文を受理すると、機器クラスの電文生成処理にある誤りを検出できないためです。
 
+### コピーした機器クラスを自分のプロジェクトで試す
+
+.NET 10 の xUnit テストプロジェクトから、[ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) をコピーしたプロジェクトを参照します。暗黙の using を有効にし、`using Xunit;`、`using Denbun;` と機器クラスの名前空間（例では `using Guide.Templates;`）を追加し、テストクラスに次のメソッドを置きます。`dotnet test` で実行できます。
+
+系統 2 の照会に系統 3 の値を返し、応答の不一致を検出できるか確認します。送信電文が違う場合は応答しないため、タイムアウトになりテストが失敗します。
+
+<!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
+```csharp
+  [Fact]
+  public async Task RejectReadingForAnotherZone()
+  {
+    await using var server = new DenbunServer(new ServerOptions
+    {
+      Address = System.Net.IPAddress.Loopback,
+      Port = 0,
+      Framing = Framing.Delimited(System.Text.Encoding.ASCII, "\r\n"),
+    });
+    server.Handle((_, frame, _) => Task.FromResult(
+        frame.Text == "GLOW/2?" ? Reply.Text("GLOW/3=065") : Reply.None));
+    await server.StartAsync();
+
+    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", server.Port));
+    client.Start();
+    var dimmer = new ZoneDimmer(client);
+    var error = await Assert.ThrowsAsync<DenbunException>(() => dimmer.GetLevelAsync(2));
+    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
+  }
+```
+
 ### 送信した電文をバイト単位で照合する
+
+ここからは試験用の `FakeDevice` を使います。別リポジトリで使う場合は [Denbun.Testing の導入手順](../tests/Denbun.Testing/README.ja.md) に従い、3 ファイルをコピーしてください。
 
 自分のプロジェクトにコピーした [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) を直接テストします。.NET 10 の xUnit テストプロジェクトから、機器クラスのプロジェクトと [Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj) を参照します。`Denbun.Testing` はリポジトリ内の試験用で、NuGet パッケージには含まれません。暗黙の using を有効にし、`using Xunit;`、`using Denbun;`、`using Denbun.Testing;` と自分の機器クラスの名前空間を追加します。
 
@@ -1395,35 +1439,6 @@ dotnet test tests/Denbun.Samples.Tests --filter FullyQualifiedName~SwitcherTests
 - `new FakeDevice(maskPayloads: true)` で全接続の診断から電文を除外できます（既定 `false`）。読み取りメソッドの戻り値やテスト側のログは対象外です。[検証記録](../tests/Denbun.Testing/README.ja.md)
 - 同じ接続の受信操作は 1 件ずつ行います。照合中に別の受信や切断待ちを始めると、後から開始した操作は `InvalidOperationException` で失敗します。
 - 接続の受け付けと各送受信の待ち時間は既定で 30 秒です。`new FakeDevice(timeout: TimeSpan.FromSeconds(5))` で変更できます。切断、期限切れ、呼び出し側のキャンセルを区別します。中断を処理する時点で期限切れとキャンセルが重なっていれば、キャンセルを優先します。再接続は同じ模擬機器で再度 `AcceptAsync` を呼んで受け付けます。
-
-### コピーした機器クラスを自分のプロジェクトで試す
-
-.NET 10 の xUnit テストプロジェクトから、[ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) をコピーしたプロジェクトを参照します。暗黙の using を有効にし、`using Xunit;`、`using Denbun;` と機器クラスの名前空間（例では `using Guide.Templates;`）を追加し、テストクラスに次のメソッドを置きます。`dotnet test` で実行できます。
-
-系統 2 の照会に系統 3 の値を返し、応答の不一致を検出できるか確認します。送信電文が違う場合は応答しないため、タイムアウトになりテストが失敗します。
-
-<!-- 出典: tests/Denbun.Samples.Tests/ZoneDimmerTests.cs -->
-```csharp
-  [Fact]
-  public async Task RejectReadingForAnotherZone()
-  {
-    await using var server = new DenbunServer(new ServerOptions
-    {
-      Address = System.Net.IPAddress.Loopback,
-      Port = 0,
-      Framing = Framing.Delimited(System.Text.Encoding.ASCII, "\r\n"),
-    });
-    server.Handle((_, frame, _) => Task.FromResult(
-        frame.Text == "GLOW/2?" ? Reply.Text("GLOW/3=065") : Reply.None));
-    await server.StartAsync();
-
-    await using var client = new DenbunClient(ZoneDimmer.CreateOptions("127.0.0.1", server.Port));
-    client.Start();
-    var dimmer = new ZoneDimmer(client);
-    var error = await Assert.ThrowsAsync<DenbunException>(() => dimmer.GetLevelAsync(2));
-    Assert.Equal(DenbunFailure.ProtocolViolation, error.Reason);
-  }
-```
 
 ### スタブやサーバーを書くとき
 
@@ -1543,6 +1558,8 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 
 ## 付録 電文仕様に応じた API の選択
 
+A～K は、この表で電文仕様の例を区別するための記号です。
+
 | 型 | 電文の特徴 | 使うもの | 章 |
 |---|---|---|---|
 | A 切替器 | 終端の種類が成否を表す。切替にも応答が返る | `Framing.Delimited`、`Parse`、`DeviceException` | 1、2 |
@@ -1557,6 +1574,6 @@ internal sealed class MonitorStub(ServerOptions options, ILogger<DenbunServer>? 
 | J 会議端末 | 制御用の 3 バイトと行単位の電文が混ざる。応答は複数行。接続直後にログインする | `Framing.Custom`、`Classify`、`OnRequest`、`InitializeAsync` / `OnInitialize` | 3、4、6 |
 | K 切替器 | 接続時の準備完了と切替成功の応答が同じ `OK` | `InitializeAsync`、`ReceiveAsync`、`CompleteHandshake` | [4](#接続時の電文と操作の応答が同じ場合) |
 
-型 D と I の切り出し方は、README の「長さで区切る電文とバイナリの電文」に例があります。
+型 D と I の切り出し方は、README の[長さで区切る電文とバイナリの電文](../README.ja.md#長さで区切る電文とバイナリの電文)に例があります。
 
 型 J は、長さフィールドがない電文にも `Framing.Custom` を使う例です。先頭が 0xFF なら 3 バイトの制御データ、`*` なら `**end` に続く空行まで、それ以外は CRLF までを 1 電文として切り出します。制御データは先頭の 1 バイトで全長が分かるので、すぐに 3 を返します。それ以外は、終端がまだ見つからなければ `null` を返します。操作の途中にも制御データや案内の行が届く場合は、`Classify` で制御データを `FrameKind.Request`、案内の行を `FrameKind.Ignore` に振り分け、制御データには `OnRequest` で返信します。切り出しとログインの例は、テストのコード(`tests/Denbun.Tests/InitializationTests.cs`)にある `MeetingLength` と `MeetingLoginAsync` です。

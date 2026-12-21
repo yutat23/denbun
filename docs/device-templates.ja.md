@@ -28,11 +28,18 @@
     client.Start();
 
     await dimmer.SetLevelAsync(zone: 2, level: 65);
-    return await dimmer.GetLevelAsync(zone: 2);
+    try
+    {
+      return await dimmer.GetLevelAsync(zone: 2);
+    }
+    catch (Exception ex) when (ex is DenbunException or DeviceException)
+    {
+      throw new InvalidOperationException("The level was set, but the readback failed.", ex);
+    }
   }
 ```
 
-この例は明るさを変更します。初回の疎通確認では `SetLevelAsync` の行を省くと照会だけを実行できます。`GLOW/2?\r\n` に対する `GLOW/2=065\r\n` は 65 % を表します。詳しい手順は[電文仕様書から機器クラスを作る](device-tutorial.ja.md)を参照してください。
+この例は明るさを変更します。設定成功後の照会失敗だけを `InvalidOperationException` で区別します。照会だけを試す場合は `client.Start();` より後を `return await dimmer.GetLevelAsync(zone: 2);` に置き換えてください。`GLOW/2?\r\n` に対する `GLOW/2=065\r\n` は 65 % を表します。詳しい手順は[電文仕様書から機器クラスを作る](device-tutorial.ja.md)を参照してください。
 
 ## 2. バイナリ電文でカウンターを読み取る
 
@@ -104,7 +111,7 @@
 
 `DOOR?\n` の送信後に `!OPEN\nCLOSED\n` が届くと、`!OPEN` は通知、`CLOSED` は照会への応答です。`Classify` が通知を識別するため、照会は `false`（閉）を返します。`recordEvent` は両方を受け取ります。
 
-`recordEvent` は並行して呼ばれるため、短い処理にして共有データを保護してください。現在値を表示する場合は `Frame.Sequence` で受信順を確認します。この例の照会は開始時の 1 回だけです。切断中の変化も反映する方法は[状態の管理](device-guide.ja.md#5-状態を管理する)を参照してください。`token` をキャンセルすると `OperationCanceledException` で監視が終了します。
+`recordEvent` は並行して呼ばれるため、短い処理にして共有データを保護してください。現在値を表示する場合は `Frame.Sequence` で受信順を確認します。この例の照会は開始時の 1 回だけです。切断中の変化も反映する方法は[状態の管理](device-guide.ja.md#5-状態を管理する)を参照してください。`token` をキャンセルすると `OperationCanceledException` で監視メソッドが終了します。受け付け済みの通知処理は終了後にも実行され得ます。記録先を破棄する場合は、記録処理と同じロック内で終了フラグを立て、以後の書き込みを止めてください。
 
 ## 模擬機器での試験
 

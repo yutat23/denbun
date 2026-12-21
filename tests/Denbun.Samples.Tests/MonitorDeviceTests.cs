@@ -281,6 +281,7 @@ public sealed class MonitorDeviceTests
 
   public static TheoryData<string, byte[]> 壊れた電文 => new()
   {
+    { "長さの末尾が NUL", [0x01, (byte)'1', (byte)'8', 0x00] },
     { "長さが 16 進ではない", [0x01, (byte)'1', (byte)'Z', (byte)'Z', 0x00, 0x0D] },
     { "長さが実際より長く、次の電文まで読もうとして終端が合わない", [.. Encoding.ASCII.GetBytes("\u000110APOWER=1e\r"), .. new byte[8]] },
     { "先頭が SOH ではない", Encoding.ASCII.GetBytes("1107POWER=1e\r") },

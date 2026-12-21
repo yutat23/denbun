@@ -129,9 +129,18 @@
     client.Start();
 
     await dimmer.SetLevelAsync(zone: 2, level: 65);
-    return await dimmer.GetLevelAsync(zone: 2);
+    try
+    {
+      return await dimmer.GetLevelAsync(zone: 2);
+    }
+    catch (Exception ex) when (ex is DenbunException or DeviceException)
+    {
+      throw new InvalidOperationException("The level was set, but the readback failed.", ex);
+    }
   }
 ```
+
+`Delivery` が示すのは、失敗した要求の送信状態です。`!SET` を確認した後で照会が失敗した場合、この例では `InvalidOperationException` で区別し、元の例外を `InnerException` に残します。照会の `NotSent` は設定が未送信だったという意味にはなりません。再試行するのは照会だけです。
 
 設定が失敗すると、このメソッドは照会に進まず例外を呼び出し元に伝えます。正常時の戻り値は照会時点の明るさです。本体で操作された場合は `65` と異なることがあります。応答を失い送信結果が `PossiblySent` の場合も、再送する前に現在値を照会してください。継続して操作するアプリでは同じクライアントを使い続けます。
 

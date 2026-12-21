@@ -59,7 +59,12 @@ public sealed class Mixer(DenbunClient client, MixerState state)
       throw new ArgumentNullException(session is null ? nameof(session) : state is null ? nameof(state) : nameof(getPassword));
     }
 
-    await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    var prompt = await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    if (prompt != "PASSWORD:")
+    {
+      throw new FormatException("Unexpected login prompt.");
+    }
+
     var password = await getPassword(cancellationToken).ConfigureAwait(false);
     await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
     var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
@@ -167,6 +172,7 @@ public sealed class Mixer(DenbunClient client, MixerState state)
   {
     var text = frame.Text;
     return text.StartsWith(prefix, StringComparison.Ordinal)
+        && text.IndexOf('\0') < 0
         && int.TryParse(text.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
         && value <= 100
             ? new VolumeReading(value, frame)
@@ -247,7 +253,7 @@ public sealed class MixerState
 
     lock (_gate)
     {
-      // 設定完了前の通知や、処理が遅れた前の接続の照会結果では確定しない。
+      // Confirm only with a query response received after this login.
       if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
         _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);

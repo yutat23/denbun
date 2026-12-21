@@ -7,6 +7,20 @@ namespace Denbun.Samples.Tests;
 public sealed class DeviceTemplateTests
 {
   [Fact]
+  public async Task ログ照会は改行で分割して最後の終端まで待つ()
+  {
+    using var device = new FakeDevice();
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+        o.Framing = Framing.Delimited(System.Text.Encoding.ASCII, send: "\n", receive: ["\n", "#"])));
+    client.Start();
+    var query = client.RequestAsync(Examples.GetLog);
+    using var link = await device.AcceptAsync();
+    await link.ExpectAsync("LOG?\n");
+    await link.WriteAsync("A\nB#");
+    Assert.Equal(["A", "B"], await query.WaitAsync(Wait.Limit));
+  }
+
+  [Fact]
   public async Task バイナリ応答が分割されても上位バイトから読み取る()
   {
     using var device = new FakeDevice();

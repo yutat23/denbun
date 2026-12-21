@@ -24,7 +24,7 @@ The examples use C# 12 features and implicit usings. The device classes build fo
 
 ## 1. Define device operations
 
-Start with one read-only query. Check the terminator and connection sequence in the device manual, implement `GetRoutingAsync`, then [test](#9-test-without-hardware) accepted, rejected and malformed replies. See [Switcher.cs](../samples/Denbun.Sample/Switcher.cs) and [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs). The example below also switches an input before reading the routes. Include `Switcher.cs` in the same project and add `using Denbun;`, `using Sample;` and `using System.Text;` to the calling file.
+Start with one read-only query. Check the terminator and connection sequence in the device manual, implement `GetRoutingAsync`, then [test](#9-test-without-hardware) accepted, rejected and malformed replies. See [Switcher.cs](../samples/Denbun.Sample/Switcher.cs). The simulated device uses [SwitcherProtocol.cs](../samples/Denbun.Sample/SwitcherProtocol.cs) to generate replies. The example below also switches an input before reading the routes. Include `Switcher.cs` in the same project and add `using Denbun;`, `using Sample;` and `using System.Text;` to the calling file.
 
 <!-- Source: samples/Denbun.Guide/Examples.cs -->
 ```csharp
@@ -53,7 +53,7 @@ The switcher acknowledges every command, so await the switch before querying. Us
 
 ### What makes a reply valid?
 
-The switcher uses `:OK\n` for both writes and queries. For a query, `Switcher.Routing` passes the body to `ParseRouting`. A valid reply has exactly four input numbers, each a single digit from 1 to 8. For a write, the body must be empty. A routing table received in place of an acknowledgement is a protocol error even though it ends in `:OK\n`.
+An error reply must have an empty body and end in `:CMD\n` or `:ARGS\n`. Treat an unexpected body as a protocol error. The switcher uses `:OK\n` for both writes and queries. For a query, `Switcher.Routing` passes the body to `ParseRouting`. A valid reply has exactly four input numbers, each a single digit from 1 to 8. For a write, the body must be empty. A routing table received in place of an acknowledgement is a protocol error even though it ends in `:OK\n`.
 
 <!-- Source: samples/Denbun.Sample/Switcher.cs -->
 ```csharp
@@ -81,7 +81,7 @@ A different model might echo the zone in its reply. The [dimmer](device-tutorial
 
 ### Collect several frames
 
-If a log query returns several messages, include `"#"` among the configured receive terminators. `Until` selects the final frame. The parser below returns the body of every frame, including the final one.
+If a log query returns several messages, use `receive: ["\n", "#"]` for a reply such as `A\nB#`. This device uses different terminators from the switcher. `Until` selects the final frame. The parser below returns the body of every frame, including the final one.
 
 <!-- Source: samples/Denbun.Guide/Examples.cs -->
 ```csharp
@@ -201,18 +201,23 @@ The [application](../samples/Denbun.Guide/Examples.cs) can call `SwitchAsync` im
 ```
 
 - An unexpected greeting or an expired `InitializationTimeout` (10 seconds by default) closes that connection. Initialization runs on every reconnect. The queued request has its own `QueueTimeout`.
-- `CompleteHandshake()` passes unread data after the greeting to normal processing. Use it only when no credentials remain in that data. See [initialization and incoming messages](../README.md#logging-in-after-connecting).
+- `CompleteHandshake()` passes unread data after the greeting to normal processing. Use it only when no credentials remain in that data. See [messages received during login](#messages-received-during-login).
 - Only wait for a greeting if the protocol guarantees one. Waiting for an optional notification can prevent normal communication from starting. If notifications have a distinct format, use `Classify` to identify them.
 
 ### Log in after each connection
 
 Configure framing and classification before creating the client. In [Mixer.cs](../samples/Denbun.Guide/Mixer.cs), `LoginAsync` uses the initialization session to read the `PASSWORD:` prompt, fetch the credential, send it, and check `LOGIN OK` before accepting normal work. Pass the cancellation token through each step. A failed initialization ends that connection. Reconnection repeats the login.
 
-The prompt has no terminator. Read through the prompt first, then use the configured CR delimiter for the password and the result. This excerpt is from `Mixer.LoginAsync`.
+This mixer accepts exactly `PASSWORD:`, without a banner or terminator. Read through the prompt first, then use the configured CR delimiter for the password and the result. This excerpt is from `Mixer.LoginAsync`.
 
 <!-- Source: samples/Denbun.Guide/Mixer.cs -->
 ```csharp
-    await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    var prompt = await session.ReceiveUntilAsync("PASSWORD:", cancellationToken).ConfigureAwait(false);
+    if (prompt != "PASSWORD:")
+    {
+      throw new FormatException("Unexpected login prompt.");
+    }
+
     var password = await getPassword(cancellationToken).ConfigureAwait(false);
     await session.SendAsync(password, cancellationToken).ConfigureAwait(false);
     var result = await session.ReceiveAsync(cancellationToken).ConfigureAwait(false);
@@ -220,7 +225,9 @@ The prompt has no terminator. Read through the prompt first, then use the config
 
 The mixer records the successful login frame in `MixerState.BeginConnection`. It throws `DeviceException` for `LOGIN NG` and `FormatException` for other unexpected results. During initialization both errors close the connection. Calling an ordinary operation inside `InitializeAsync` would make it wait for its own initialization to finish. For a complete login with a CR-terminated prompt, see [FanPanel.cs](../samples/Denbun.Guide/Templates/FanPanel.cs).
 
-Keep credentials out of exceptions and names. In particular, the description passed to `DeviceException` can be logged. See [initialization and incoming messages](../README.md#logging-in-after-connecting).
+By default the client retries without a limit, even after a rejection. To stop on an explicit refusal, call `session.StopReconnect()` before throwing, as in `FanPanel`.
+
+Keep credentials out of exceptions and names. In particular, the description passed to `DeviceException` can be logged. See [messages received during login](#messages-received-during-login).
 
 ### Messages received during login
 
@@ -275,7 +282,7 @@ Suppose a query receives volume 30 at sequence 41 and a notification reports 45 
 ```csharp
     lock (_gate)
     {
-      // 設定完了前の通知や、処理が遅れた前の接続の照会結果では確定しない。
+      // Confirm only with a query response received after this login.
       if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
         _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);
@@ -441,6 +448,8 @@ The local server returns a zone 3 reading for the zone 2 query. A different requ
 ```
 
 ### Check the actual bytes
+
+For tests outside this repository, first follow the [Denbun.Testing setup instructions](../tests/Denbun.Testing/README.md) to copy the three required files.
 
 Test your own copy of [ZoneDimmer.cs](../samples/Denbun.Guide/Templates/ZoneDimmer.cs) directly. From a .NET 10 xUnit test project, reference your device project and [Denbun.Testing](../tests/Denbun.Testing/Denbun.Testing.csproj). This test helper lives in the repository and is excluded from the NuGet packages. Enable implicit usings and import `Xunit`, `Denbun`, `Denbun.Testing` and your device namespace.
 

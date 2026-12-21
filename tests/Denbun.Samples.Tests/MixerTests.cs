@@ -10,8 +10,10 @@ public sealed class MixerTests
 {
   private static FakeDevice CreateMixerDevice() => new(maskPayloads: true);
 
-  [Fact]
-  public async Task パスワード要求の途中で送信が終了したら取得も返信もしない()
+  [Theory]
+  [InlineData("PASSWORD")]
+  [InlineData("NOTPASSWORD:")]
+  public async Task 正しいパスワード要求を受信しなければ取得も返信もしない(string prompt)
   {
     using var device = CreateMixerDevice();
     var requests = 0;
@@ -26,7 +28,7 @@ public sealed class MixerTests
     client.Start();
 
     using var link = await device.AcceptAsync();
-    await link.WriteAsync("PASSWORD");
+    await link.WriteAsync(prompt);
     link.ShutdownSend();
     await link.ExpectCloseAsync();
     await client.StopAsync();
@@ -109,9 +111,9 @@ public sealed class MixerTests
     using var client = Started(device.Port, out var mixer, handled: handled);
     using var link = await LoginAsync(device, "secret", client);
 
-    await link.WriteAsync("!VOL=10\r!VOL=101\r!VOL=x\r!MUTE=1\r");
+    await link.WriteAsync("!VOL=10\r!VOL=101\r!VOL=x\r!VOL=45\0\r!MUTE=1\r");
 
-    await Wait.UntilAsync(() => handled.Count == 4, "通知を全て処理する");
+    await Wait.UntilAsync(() => handled.Count == 5, "通知を全て処理する");
     Assert.Equal(10, mixer.LastVolume!.Value);
   }
 
