@@ -67,6 +67,8 @@ dotnet run --project samples/Denbun.Sample
 
 **初回プレビュー候補（`0.4.0-preview.1`）** は NuGet.org への公開前です。正式版（1.0）までに公開 API が変わる可能性があります。現時点では模擬機器で動作を確認しています。
 
+[GitHub Actions](https://github.com/yutat23/denbun/actions/workflows/ci.yml) を利用できる場合は、このコミットに対応する `main` への push で成功した実行を選びます。`verified-nuget-<コミット>-<実行回数>` に入っている 3 つの `.nupkg` を空の `artifacts/packages` に展開すると、下の `dotnet pack` 3 行を省略できます。`candidate-*` は CI の試験用です。
+
 .NET 10 SDK を使い、リポジトリのルートで実行します。最初の 3 行でパッケージを作ります。本体だけ使う場合は 2、3 行目を省略できます。最後の行で、次の例を試すためのコンソールプロジェクトを作ります。
 
 ```bash

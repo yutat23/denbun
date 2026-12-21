@@ -67,6 +67,8 @@ You can [query a device directly](#connecting-and-querying) with `DenbunClient` 
 
 **First preview candidate (`0.4.0-preview.1`).** This version has not been published to NuGet.org. The public API may change before 1.0. Testing so far uses simulated devices.
 
+If you have access to [GitHub Actions](https://github.com/yutat23/denbun/actions/workflows/ci.yml), choose a successful `main` push for this commit. Extract the three `.nupkg` files from `verified-nuget-<commit>-<attempt>` into an empty `artifacts/packages` folder and skip the three `dotnet pack` commands below. The `candidate-*` artifact is for CI testing only.
+
 Run these commands from the repository root with the .NET 10 SDK. The first three commands build the packages. For the core library alone, skip the second and third commands. The last command creates a console project for the examples.
 
 ```bash

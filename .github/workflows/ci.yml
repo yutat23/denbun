@@ -5,9 +5,36 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  pack:
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Pack the three libraries once for both platforms
+        run: |
+          for package in Denbun Denbun.Emulator Denbun.WebUI; do
+            dotnet pack "src/$package/$package.csproj" --configuration Release --output artifacts/packages -p:ContinuousIntegrationBuild=true -p:NuGetAuditMode=all
+          done
+      - uses: actions/upload-artifact@v7
+        id: packages
+        with:
+          name: candidate-${{ github.run_attempt }}
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+          retention-days: 7
+
   test:
+    needs: pack
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -26,12 +53,27 @@ jobs:
       - name: Run on .NET Framework
         if: runner.os == 'Windows'
         run: dotnet run --project samples/Denbun.Sample.NetFramework --configuration Release --no-build
-      - name: Pack
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
+          path: artifacts/packages
+      - name: Verify and exercise the packaged libraries
         run: |
-          dotnet pack src/Denbun/Denbun.csproj --configuration Release --no-build --output artifacts/packages
-          dotnet pack src/Denbun.Emulator/Denbun.Emulator.csproj --configuration Release --no-build --output artifacts/packages
-          dotnet pack src/Denbun.WebUI/Denbun.WebUI.csproj --configuration Release --no-build --output artifacts/packages
-      - name: Exercise the packaged libraries in a standalone application
-        run: |
-          dotnet restore tests/Denbun.PackageTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/consumer-packages
-          dotnet run --project tests/Denbun.PackageTests -c Release --no-restore
+          dotnet restore tests/Denbun.PackageTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/consumer-packages -p:NuGetAuditMode=all -warnaserror
+          dotnet run --project tests/Denbun.PackageTests -c Release --no-restore -- --verify-packages ${{ github.sha }}
+
+  archive:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [pack, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
+          path: artifacts/packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-nuget-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+          retention-days: 30

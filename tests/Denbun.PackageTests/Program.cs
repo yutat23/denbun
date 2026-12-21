@@ -15,9 +15,13 @@ if (args.Length is 2 or 3 && args[0] == "--recovery")
   return;
 }
 
-if (args.Length != 0)
+if (args is ["--verify-packages", var commit])
 {
-  throw new ArgumentException("引数なし、--recovery 台数 [分散上限ミリ秒]、または --soak 台数 日.時:分:秒 を指定してください。");
+  PackageContents.Verify(commit);
+}
+else if (args.Length != 0)
+{
+  throw new ArgumentException("引数なし、--verify-packages コミット、--recovery 台数 [分散上限ミリ秒]、または --soak 台数 日.時:分:秒 を指定してください。");
 }
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
