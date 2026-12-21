@@ -88,7 +88,7 @@ A **trace** records events such as connections, messages and operation results. 
 | Which send, response and result belong to the same operation? | `OperationId` identifies an operation. Each execution of a poll gets its own ID |
 | Which terminal request triggered a device operation? | `CorrelationId` uses the incoming request's `Sequence` to link related work within the server process |
 
-The number after **Operation #** in the monitor is the `CorrelationId`. If one terminal request triggers several device requests, each device request has its own `OperationId`.
+The number after **Trace #** in the monitor is the `CorrelationId`. If one terminal request triggers several device requests, each device request has its own `OperationId`.
 
 Each end assigns connection numbers independently. On terminal B's first connection, its number may be 1 while the server assigns 2 because it has already accepted terminal A.
 

@@ -66,7 +66,7 @@ The app prints `1,2,3,4:OK\n` and the monitoring URL. Open the URL on the same c
 
 既存のアプリでは、監視中は `ui` を破棄せずに保持します。アプリの `ILoggerFactory` を使う場合は、`new DenbunWebUI(options, loggerFactory)` のように第 2 引数で渡します。
 
-監視画面のポートを固定するには、`WebUIOptions` の `Port = 0` を `Port = 8080` などに変更します。指定したポートが使用中の場合、`StartAsync()` を直接呼び出すと `IOException` が発生します。専用ポートには閲覧の認証がありません。既定ではローカルからの閲覧だけを許可し、手動送信とエミュレータの操作は無効です。
+監視画面のポートを固定するには、`WebUIOptions` の `Port = 0` を `Port = 8080` などに変更します。指定したポートが使用中の場合、`StartAsync()` を直接呼び出すと `IOException` が発生します。専用ポートには閲覧の認証がありません。既定ではローカルからの閲覧だけを許可し、手動送信とエミュレータの操作は無効です。ループバック以外のアドレスでどちらかを有効にする場合は、操作時に入力する操作用トークン（`SendToken`）が必要です。閲覧者の認証は別途行ってください。
 
 - 履歴はメモリ上に保持され、アプリの終了時に消去されます。必要な記録は画面から保存してください。
 - 既定では電文の内容と端末 ID も記録します。画面で伏せるには `RecordMessages = false`、機器ごとに本体ログでも伏せるには接続先の `SuppressMessageContent = true` を使います。
@@ -76,7 +76,7 @@ The app prints `1,2,3,4:OK\n` and the monitoring URL. Open the URL on the same c
 
 In an existing app, keep `ui` alive while monitoring. To use the app’s `ILoggerFactory`, pass it as the second argument to `new DenbunWebUI(options, loggerFactory)`.
 
-For a fixed monitoring port, change `Port = 0` in `WebUIOptions` to a value such as `Port = 8080`. Calling `StartAsync()` directly throws `IOException` if the port is busy. The dedicated listener allows local access by default and provides no built-in authentication for viewing the page. Manual sending and emulator controls are both off.
+For a fixed monitoring port, change `Port = 0` in `WebUIOptions` to a value such as `Port = 8080`. Calling `StartAsync()` directly throws `IOException` if the port is busy. The dedicated listener allows local access by default and provides no built-in authentication for viewing the page. Manual sending and emulator controls are both off. Enabling either action on a non-loopback dedicated listener requires an operation token (`SendToken`). Authenticate viewers separately.
 
 - History is held in memory. Save any records you need before shutting down the application.
 - The monitor records messages and terminal IDs by default. Use `RecordMessages = false` to hide them. To hide message content in both the monitor and library logs for one target, set `SuppressMessageContent = true` on that target.

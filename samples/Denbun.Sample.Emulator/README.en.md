@@ -58,6 +58,6 @@ dotnet run --project samples/Denbun.Sample.Terminals -- A 15201
 dotnet run --project samples/Denbun.Sample.Terminals -- B 15201
 ```
 
-Enter `3` on A, or `2` if input 3 is already selected. Apply the one-time fault above on the device. Enter `8` on B and inspect the [operation trace](../../src/Denbun.WebUI/README.en.md#trace-an-operation) on the controller at http://localhost:8080/. The number in **Operation #** is the correlation ID (`CorrelationId`). Status polls do not trigger an operations-only fault. The controller checks the routing after reconnecting and reports the updated state to both terminals.
+Enter `3` on A, or `2` if input 3 is already selected. Apply the one-time fault above on the device. Enter `8` on B and inspect the [operation trace](../../src/Denbun.WebUI/README.en.md#trace-an-operation) on the controller at http://localhost:8080/. The number in **Trace #** is the correlation ID (`CorrelationId`). Status polls do not trigger an operations-only fault. The controller checks the routing after reconnecting and reports the updated state to both terminals.
 
 Enter `9` on A to see the switcher reject an out-of-range input and keep input 8 selected. If a queued poll expires while waiting for the switch reply, the controller can log `switcher: Poll failed`. Verify that both terminals update after reconnection. Enter `quit` on each terminal and the controller, then stop the switcher with Ctrl+C.

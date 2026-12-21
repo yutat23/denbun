@@ -257,6 +257,7 @@ public class AppScriptTests
     Assert.Contains("bf2d27", engine.Evaluate("ui.icon.href").AsString());
     Assert.Contains("要再開", engine.Evaluate("targetNote(t)").AsString());
     Assert.Contains("切断", engine.Evaluate("problemText(t)").AsString());
+    Assert.Contains("自動再接続を停止しました", engine.Evaluate("problemText(t)").AsString());
     Assert.DoesNotContain("自動で再接続を試みています", engine.Evaluate("problemText(t)").AsString());
     engine.Execute("const formatSince = () => '10:30'; t.state = 'failing';");
     Assert.Contains("10:30 から未接続です", engine.Evaluate("problemText(t)").AsString());
@@ -714,11 +715,11 @@ public class AppScriptTests
         """);
     Assert.Equal("1,2,4,5,6,7", engine.Evaluate("traceEntries(9).map(e => e.seq).join(',')").AsString());
     Assert.True(engine.Evaluate("isProblem(request)").AsBoolean());
-    Assert.True(engine.Evaluate("searchText(request).includes('操作 #9')").AsBoolean());
+    Assert.True(engine.Evaluate("searchText(request).includes('追跡 #9')").AsBoolean());
     Assert.Equal("結果不明", engine.Evaluate("requestResult(request.finished)").AsString());
     Assert.Equal("返信済み", engine.Evaluate("requestResult({reply:true})").AsString());
     Assert.Equal("返信なし", engine.Evaluate("requestResult({})").AsString());
-    Assert.Contains("操作 #9", engine.Evaluate("exportLines(request.finished)[0]").AsString());
+    Assert.Contains("追跡 #9", engine.Evaluate("exportLines(request.finished)[0]").AsString());
     Assert.Contains("結果不明", engine.Evaluate("exportLines(request.finished)[0]").AsString());
     engine.Execute("logs.clear(); addEntry({...origin, kind:'requestFinished', seq:11, error:'処理失敗'});");
     Assert.True(engine.Evaluate("isProblem(logs.get('s1').items[0])").AsBoolean());

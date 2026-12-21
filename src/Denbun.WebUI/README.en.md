@@ -72,7 +72,7 @@ Here `StartAsync` propagates an `IOException` if the port is busy. Handle it if 
 
 ## Inspect a connection
 
-Select a target and open **Active settings** to inspect the [client](../../docs/settings.md#clientoptions) or [server](../../docs/settings.md#serveroptions) settings. This read-only view shows connection settings, including reconnection, TCP keepalive, timeouts, polling on connect, terminal registration and connection limits where applicable. Per-request overrides and OS adjustments are outside its scope. The operation token (`SendToken`) used for manual sends and emulator controls is always hidden.
+Select a target and open **Active settings** to inspect the [client](../../docs/settings.md#clientoptions) or [server](../../docs/settings.md#serveroptions) settings. This read-only view shows connection settings, including reconnection, TCP keepalive, timeouts, polling on connect, terminal registration and connection limits where applicable. Per-request overrides and OS adjustments are outside its scope. The operation token (`SendToken`) used for manual sends and emulator controls is always hidden. With `RecordMessages = false`, terminators are hidden too.
 
 ![Active settings](../../docs/images/webui-settings-en.png)
 
@@ -114,13 +114,13 @@ Counts cover sends started and messages received by the server since monitoring 
 
 ## Trace an operation
 
-In the [three-tier sample](../../README.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select `制御サーバー` and terminal B, then click **Operation #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
+In the [three-tier sample](../../README.md#terminals-control-server-and-video-switcher), enter `lose` on the switcher and `8` on terminal B. Select `制御サーバー` and terminal B, then click **Trace #** beside `?SET 8`. The same trace opens from `PATCH 8 TO 1` on the switcher.
 
 ![A lost reply leaves the outcome unknown](../../docs/images/webui-trace-en.png)
 
 **Save operation** includes related traffic even from targets hidden by the filter. Here the input changed despite the missing reply. Check device state before resending. The poll after reconnection is a separate operation.
 
-The number in **Operation #** is the correlation ID (`CorrelationId`). It links a terminal request to related traffic within the same process. An operation ID (`OperationId`) identifies the sends, responses and result of one operation. See [Trace identifiers](../../docs/glossary.md#trace-identifiers). Only retained events appear in the trace or export. If the completion record remains after some or all responses expire, the history, operation trace and saved trace indicate that responses are missing. The operation outcome stays the same. With recording off, you can still see connection numbers, outcomes and elapsed times.
+The number in **Trace #** is the correlation ID (`CorrelationId`). It links a terminal request to related traffic within the same process. An operation ID (`OperationId`) identifies the sends, responses and result of one operation. See [Trace identifiers](../../docs/glossary.md#trace-identifiers). Only retained events appear in the trace or export. If the completion record remains after some or all responses expire, the history, operation trace and saved trace indicate that responses are missing. The operation outcome stays the same. With recording off, you can still see connection numbers, outcomes and elapsed times.
 
 ## Simulate faults
 
@@ -152,7 +152,7 @@ For an audit trail, configure the host logger or pass a configured `ILoggerFacto
 
 ## Send messages
 
-Select a text client. **Wait for one response** advances to the next line after the first response frame, even if the device rejected the command. For multi-frame replies, [define a completion condition with `Until`](../../README.md#receiving-multiple-response-messages) in your application. Sending those commands manually risks matching a remaining frame to another request or poll.
+Select a text client. **Wait for one response** advances to the next line after the first response frame, even if the device rejected the command. If the next command depends on success, send one line at a time and check each reply. For multi-frame replies, [define a completion condition with `Until`](../../README.md#receiving-multiple-response-messages) in your application. Sending those commands manually risks matching a remaining frame to another request or poll.
 
 Leave **Wait for one response** checked unless the command never produces a reply, even on error. A late reply can be mistaken for the next response. The checkbox resets when you change targets or the application restarts. `Framing.Custom` targets have no text send control.
 
