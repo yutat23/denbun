@@ -2,6 +2,20 @@
 
 English | [日本語](./CHANGELOG.ja.md)
 
+## 0.4.0-preview.2 (unreleased)
+
+### Denbun
+
+- Fixed a race that allowed new requests to be accepted or queued requests to start after `Dispose()` returned.
+- When automatic reconnection is disabled, a poll failure after sending is now recorded even if it triggers automatic shutdown. Shutdown may already have canceled the token passed to `onError`.
+- Fixed high CPU usage while waiting between writes in a split request or when less than a millisecond remained in the send interval.
+
+### Denbun.WebUI
+
+- Use `MapDenbunMonitor()` to expose read-only monitoring endpoints. The [monitoring guide](src/Denbun.WebUI/README.en.md#build-your-own-monitoring-page-preview) explains how to build a custom dashboard with the JavaScript client’s `createMonitor()` and TypeScript declarations. [Studio A](samples/Denbun.Sample.CustomWebUI/README.en.md) is a sample in the repository.
+- Fixed the maximum on the response time chart, grouping of filtered polls, and ordering of displayed and exported history when the clock moves backward.
+- **Configuration change** — The configuration reader now rejects bare numbers for `PollProcessingWarningAfter` and `NotificationProcessingWarningAfter`. It previously interpreted `"5"` as five days. Use `"00:00:05"` for five seconds.
+
 ## 0.4.0-preview.1 (2026-12-21)
 
 Published the first preview of [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1), [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1) and [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) on NuGet.org. The public API may change before 1.0. We tested communication with simulated devices. Testing with physical devices is still pending.

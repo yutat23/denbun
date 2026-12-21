@@ -103,7 +103,7 @@ Show device status in an existing web app or design a dedicated monitoring page.
 dotnet run --project samples/Denbun.Sample.CustomWebUI
 ```
 
-Studio A is a sample in this repository. The monitoring API and JavaScript client for custom dashboards are in development and are not included in NuGet version `0.4.0-preview.1`.
+Studio A is a sample in this repository. The monitoring API and JavaScript client for custom dashboards are included in the [unreleased `0.4.0-preview.2`](CHANGELOG.md). The `0.4.0-preview.1` packages on NuGet.org do not include them.
 
 ## Supported frameworks
 

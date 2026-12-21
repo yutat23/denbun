@@ -73,7 +73,7 @@ app.MapDenbunWebUI("/denbun").RequireAuthorization();
 
 ## 独自の監視画面を作る（プレビュー）
 
-`MapDenbunMonitor`、JavaScript クライアント、TypeScript の型定義は NuGet 版 `0.4.0-preview.1` には含まれません。試すには、このリポジトリのサンプルを実行してください。
+`MapDenbunMonitor`、JavaScript クライアント、TypeScript の型定義は開発中の `0.4.0-preview.2` に含まれます。NuGet 版 `0.4.0-preview.1` では利用できません。試すには、このリポジトリのサンプルを実行してください。
 
 [Studio A のサンプル](../../samples/Denbun.Sample.CustomWebUI/README.md) では、機器を選ぶと応答時間のグラフと通信履歴が切り替わります。
 

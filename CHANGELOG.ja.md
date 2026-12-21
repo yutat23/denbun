@@ -2,6 +2,20 @@
 
 [English](./CHANGELOG.md) | 日本語
 
+## 0.4.0-preview.2（未公開）
+
+### Denbun
+
+- `Dispose()` の呼び出し後に新規の要求を受け付けたり、待機中の要求の送信を開始したりすることがある問題を修正しました。
+- 自動再接続を無効にしているときも、自動停止の原因になった送信後の定期照会の失敗を記録します。`onError` に渡されるトークンは停止処理によってキャンセルされている場合があります。
+- 分割送信の待ち時間中や、送信間隔の残りが 1 ミリ秒未満のときに CPU 使用率が高くなる問題を修正しました。
+
+### Denbun.WebUI
+
+- `MapDenbunMonitor()` で読み取り専用の監視 API を公開できます。JavaScript クライアントの `createMonitor()` と TypeScript の型定義を使った独自画面の作り方は[監視画面のガイド](src/Denbun.WebUI/README.md#独自の監視画面を作るプレビュー)を参照してください。[Studio A](samples/Denbun.Sample.CustomWebUI/README.md) はリポジトリ内のサンプルです。
+- 応答時間グラフの最大値、検索時の定期照会の集約、時計が戻った場合の履歴と保存データの順序を修正しました。
+- **設定の変更**　`PollProcessingWarningAfter` と `NotificationProcessingWarningAfter` に数字だけの値を指定すると、設定の読み込み時にエラーになります。従来は `"5"` を 5 日として扱っていました。5 秒なら `"00:00:05"` を指定してください。
+
 ## 0.4.0-preview.1（2026-12-21）
 
 NuGet.org で [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1)、[`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1)、[`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) の初回プレビュー版を公開しました。正式版（1.0）までに公開 API が変わる可能性があります。通信試験は模擬機器で行いました。実機での動作は未確認です。

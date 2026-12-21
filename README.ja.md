@@ -103,7 +103,7 @@ denbun が出力するログと例外メッセージは英語です。[監視画
 dotnet run --project samples/Denbun.Sample.CustomWebUI
 ```
 
-Studio A はリポジトリ内のサンプルです。独自画面向けの監視 API と JavaScript クライアントは開発中で、NuGet 版 `0.4.0-preview.1` には含まれません。
+Studio A はリポジトリ内のサンプルです。独自画面向けの監視 API と JavaScript クライアントは [開発中の `0.4.0-preview.2`](CHANGELOG.ja.md) に含まれます。NuGet.org で公開済みの `0.4.0-preview.1` には含まれません。
 
 ## 対応環境
 
