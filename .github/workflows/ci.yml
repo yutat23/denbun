@@ -57,10 +57,10 @@ jobs:
         with:
           artifact-ids: ${{ needs.pack.outputs.artifact }}
           path: artifacts/packages
+      - name: Restore and audit the packaged libraries
+        run: dotnet restore tests/Denbun.PackageTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/consumer-packages -p:NuGetAuditMode=all -warnaserror
       - name: Verify and exercise the packaged libraries
-        run: |
-          dotnet restore tests/Denbun.PackageTests --configfile tests/Denbun.PackageTests/NuGet.Config --packages artifacts/consumer-packages -p:NuGetAuditMode=all -warnaserror
-          dotnet run --project tests/Denbun.PackageTests -c Release --no-restore -- --verify-packages ${{ github.sha }}
+        run: dotnet run --project tests/Denbun.PackageTests -c Release --no-restore -- --verify-packages ${{ github.sha }}
 
   archive:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

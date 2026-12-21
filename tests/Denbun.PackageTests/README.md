@@ -16,6 +16,8 @@ dotnet run --project tests/Denbun.PackageTests -c Release --no-restore
 
 CI は Linux で 3 パッケージを作成し、同一のファイルを Linux と Windows の両方で復元して試験します。`main` への push で両方が成功した場合だけ、検証済みのファイルを再ビルドせず、GitHub Actions の `verified-nuget-<コミット>-<実行回数>` に 30 日間保存します。`candidate-*` はジョブ間で受け渡すための一時ファイルで、試験が失敗しても残ります。NuGet.org への公開は行いません。
 
+`candidate-*` の保存期間は 7 日間です。期限が切れた場合は、パッケージを作り直すために全ジョブを再実行してください。
+
 手元で再確認する場合は、対応するコミットをチェックアウトし、空の `artifacts/packages` に検証済みの 3 ファイルだけを展開します。上の復元コマンドで新しいキャッシュを指定し、次をリポジトリ直下で実行してください。
 
 ```bash
