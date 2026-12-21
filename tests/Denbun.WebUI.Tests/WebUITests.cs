@@ -927,6 +927,65 @@ public class WebUITests
     Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
   }
 
+  [Fact]
+  public async Task 監視専用のパスには標準画面も操作も公開せず_標準画面と履歴を共有できる()
+  {
+    var builder = WebApplication.CreateSlimBuilder();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    builder.Services.AddDenbunWebUI(o =>
+    {
+      o.AllowSend = o.AllowEmulatorControl = true;
+      o.SendToken = "test";
+    });
+    await using var app = builder.Build();
+    app.MapDenbunMonitor("/tools/monitor");
+    app.MapDenbunWebUI();
+    await app.StartAsync();
+    using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/tools/monitor/") };
+
+    using var stream = await Updates.OpenAsync(http, path: "stream");
+    var (id, data) = await stream.ReadAsync();
+    Assert.True(data.GetProperty("reset").GetBoolean());
+    Assert.Empty(data.GetProperty("targets").EnumerateArray());
+    foreach (var property in new[] { "settings", "webSettings", "send", "emulatorControl" })
+    {
+      Assert.False(data.TryGetProperty(property, out _));
+    }
+
+    using var standard = await Updates.OpenAsync(http, path: "/denbun/api/stream");
+    var (sameId, full) = await standard.ReadAsync();
+    Assert.Equal(id, sameId);
+    Assert.Equal("token", full.GetProperty("send").GetString());
+    using var resumed = await Updates.OpenAsync(http, id, "stream");
+    Assert.False((await resumed.ReadAsync()).Data.TryGetProperty("reset", out _));
+
+    foreach (var path in new[] { "", "app.js", "messages.js", "app.css", "api/stream" })
+    {
+      using var response = await http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
+      Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    foreach (var path in new[] { "api/send", "api/emulator" })
+    {
+      using var response = await http.PostAsJsonAsync(path, new { });
+      Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+  }
+
+  [Fact]
+  public async Task 監視を無効にした場合は監視専用のパスも登録しない()
+  {
+    var builder = WebApplication.CreateSlimBuilder();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    builder.Services.AddDenbunWebUI(o => o.Enabled = false);
+    await using var app = builder.Build();
+    app.MapDenbunMonitor();
+    await app.StartAsync();
+    using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+    using var response = await http.GetAsync("/monitor/stream", HttpCompletionOption.ResponseHeadersRead);
+    Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+  }
+
   [Theory]
   [InlineData(false, "off")]
   [InlineData(true, "on")]
@@ -1650,9 +1709,9 @@ public class WebUITests
 
   private sealed class Updates(HttpResponseMessage response, StreamReader reader) : IDisposable
   {
-    public static async Task<Updates> OpenAsync(HttpClient http, string? lastEventId = null)
+    public static async Task<Updates> OpenAsync(HttpClient http, string? lastEventId = null, string path = "api/stream")
     {
-      using var request = new HttpRequestMessage(HttpMethod.Get, "api/stream");
+      using var request = new HttpRequestMessage(HttpMethod.Get, path);
       if (lastEventId is not null)
       {
         request.Headers.Add("Last-Event-ID", lastEventId);

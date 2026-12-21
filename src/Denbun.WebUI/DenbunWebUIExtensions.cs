@@ -20,7 +20,7 @@ public static class DenbunWebUIExtensions
   /// <param name="services">登録先。</param>
   /// <param name="configure">
   /// 設定。<see cref="WebUIOptions.Port"/> を指定すると専用のポートで待ち受ける。
-  /// 指定しない場合は <see cref="MapDenbunWebUI"/> で公開する。
+  /// 指定しない場合は <see cref="MapDenbunWebUI"/> または <see cref="MapDenbunMonitor"/> で公開する。
   /// </param>
   public static IServiceCollection AddDenbunWebUI(this IServiceCollection services, Action<WebUIOptions>? configure = null)
   {
@@ -203,12 +203,25 @@ public static class DenbunWebUIExtensions
   /// <param name="endpoints">登録先。</param>
   /// <param name="pattern">画面のパス。</param>
   public static IEndpointConventionBuilder MapDenbunWebUI(this IEndpointRouteBuilder endpoints, string pattern = "/denbun")
+      => Map(endpoints, pattern, monitorOnly: false);
+
+  /// <summary>
+  /// 独自の画面向けに読み取り専用の監視データを配信する。標準画面や操作 API は登録しない。
+  /// 先に <c>AddDenbunWebUI</c> を呼び、閲覧を制限するには戻り値に <c>RequireAuthorization()</c> を付ける。
+  /// <see cref="WebUIOptions.Port"/> を指定した場合、別ポートの標準画面は独立して起動する。
+  /// </summary>
+  /// <param name="endpoints">登録先。</param>
+  /// <param name="pattern">監視用のパス。配信先はその下の <c>stream</c>。</param>
+  public static IEndpointConventionBuilder MapDenbunMonitor(this IEndpointRouteBuilder endpoints, string pattern = "/monitor")
+      => Map(endpoints, pattern, monitorOnly: true);
+
+  private static IEndpointConventionBuilder Map(IEndpointRouteBuilder endpoints, string pattern, bool monitorOnly)
   {
     ArgumentNullException.ThrowIfNull(endpoints);
     var ui = endpoints.ServiceProvider.GetService<DenbunWebUI>()
         ?? throw new InvalidOperationException("Call services.AddDenbunWebUI() first.");
     return ui.Options.Enabled
-        ? Endpoints.Map(endpoints, ui, pattern, isLocal: false)
+        ? Endpoints.Map(endpoints, ui, pattern, isLocal: false, monitorOnly: monitorOnly)
         : endpoints.MapGroup(pattern);
   }
 }

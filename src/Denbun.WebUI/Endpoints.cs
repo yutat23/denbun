@@ -33,9 +33,16 @@ internal static class Endpoints
   /// <param name="ui">画面。</param>
   /// <param name="pattern">画面のパス。</param>
   /// <param name="isLocal">この PC からしか届かないことが分かっているか。</param>
-  public static IEndpointConventionBuilder Map(IEndpointRouteBuilder endpoints, DenbunWebUI ui, string pattern, bool isLocal)
+  /// <param name="monitorOnly">独自画面向けに読み取り専用の監視機能だけを公開するか。</param>
+  public static IEndpointConventionBuilder Map(IEndpointRouteBuilder endpoints, DenbunWebUI ui, string pattern, bool isLocal, bool monitorOnly = false)
   {
     var group = endpoints.MapGroup(pattern);
+    group.MapGet(monitorOnly ? "stream" : "api/stream", (RequestDelegate)(context => StreamAsync(context, ui, isLocal, monitorOnly)));
+    if (monitorOnly)
+    {
+      return group;
+    }
+
     group.MapGet("", (RequestDelegate)(context =>
     {
       // 画面の中のリンクは相対パスなので、末尾のスラッシュを必須にする
@@ -50,7 +57,6 @@ internal static class Endpoints
     group.MapGet("app.css", (RequestDelegate)(context => WriteAssetAsync(context, "app.css", "text/css; charset=utf-8")));
     group.MapGet("messages.js", (RequestDelegate)(context => WriteAssetAsync(context, "messages.js", "text/javascript; charset=utf-8")));
     group.MapGet("app.js", (RequestDelegate)(context => WriteAssetAsync(context, "app.js", "text/javascript; charset=utf-8")));
-    group.MapGet("api/stream", (RequestDelegate)(context => StreamAsync(context, ui, isLocal)));
     group.MapPost("api/send", (RequestDelegate)(context => SendAsync(context, ui, isLocal)));
     group.MapPost("api/emulator", (RequestDelegate)(context => ControlEmulatorAsync(context, ui, isLocal)));
     return group;
@@ -70,7 +76,7 @@ internal static class Endpoints
   }
 
   /// <summary>最初に全体を、その後は変わった分だけを送り続ける。</summary>
-  private static async Task StreamAsync(HttpContext context, DenbunWebUI ui, bool isLocal)
+  private static async Task StreamAsync(HttpContext context, DenbunWebUI ui, bool isLocal, bool monitorOnly)
   {
     var response = context.Response;
     response.ContentType = "text/event-stream; charset=utf-8";
@@ -104,12 +110,12 @@ internal static class Endpoints
                 // 受け取っていない記録が既に捨てられていたら、続きではなく全体を送り直す
                 Reset = seq is null || hasGap,
                 Title = isFirst ? ui.Title : null,
-                Send = isFirst ? GetMode(context, ui, isLocal, ui.Options.AllowSend) : null,
-                EmulatorControl = isFirst ? GetMode(context, ui, isLocal, ui.Options.AllowEmulatorControl) : null,
+                Send = isFirst && !monitorOnly ? GetMode(context, ui, isLocal, ui.Options.AllowSend) : null,
+                EmulatorControl = isFirst && !monitorOnly ? GetMode(context, ui, isLocal, ui.Options.AllowEmulatorControl) : null,
                 Targets = targetsChanged ? targets : null,
                 // 作成済みの接続先の設定は変わらない。初回と接続先追加時だけ送る。
-                Settings = isFirst || targetCount != targets.Length ? ui.GetSettings() : null,
-                WebSettings = isFirst ? ConnectionSettings.ForWebUI(ui.Options) : null,
+                Settings = !monitorOnly && (isFirst || targetCount != targets.Length) ? ui.GetSettings() : null,
+                WebSettings = isFirst && !monitorOnly ? ConnectionSettings.ForWebUI(ui.Options) : null,
                 Entries = entries.Length > 0 ? entries : null,
                 Removed = removed,
               },
