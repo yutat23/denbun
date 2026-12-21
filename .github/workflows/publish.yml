@@ -1,0 +1,82 @@
+name: Publish to NuGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful main push run ID from ci.yml
+        required: true
+        type: string
+      version:
+        description: Package version without a leading v
+        required: true
+        type: string
+      publish:
+        description: Publish missing packages to NuGet.org (leave unchecked to verify only)
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: nuget-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'yutat23/denbun' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.verify.outputs.artifact }}
+      pending: ${{ steps.verify.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test publication checks offline
+        run: python3 -B -m unittest discover -b -s .github/scripts
+      - name: Check CI provenance and compare with NuGet.org
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/verify_nuget.py
+
+  publish:
+    needs: verify
+    if: inputs.publish && needs.verify.outputs.pending != ''
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.ci_run_id }}
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          digest-mismatch: error
+          path: packages
+      - name: Get a short-lived NuGet key
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push verified packages in dependency order
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          PENDING: ${{ needs.verify.outputs.pending }}
+        run: |
+          read -ra files <<< "$PENDING"
+          for file in "${files[@]}"; do
+            dotnet nuget push "packages/$file" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
+          done
