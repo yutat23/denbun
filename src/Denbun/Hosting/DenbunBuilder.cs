@@ -183,7 +183,8 @@ public sealed class DenbunClientBuilder
   /// <param name="onError">失敗したときの処理。省略すると警告ログに残す。意味は <c>DenbunClient.Poll</c> と同じ。</param>
   /// <returns>続けて登録するための、このビルダー。登録した照会は、クライアントを開始すると始まり、再接続後も続く。</returns>
   /// <remarks>
-  /// クライアントの開始前に登録するので、接続した直後に 1 回照会する。起動時の操作を最初の照会より先に済ませたい場合は、ここでは登録せず、
+  /// 既定では接続した直後に 1 回照会する。<see cref="ClientOptions.PollOnConnect"/> が false なら初回も指定した間隔を待つ。
+  /// 起動時の操作を最初の照会より先に済ませたい場合は、ここでは登録せず、
   /// ホストを起動してその操作を終えた後に、<see cref="IDenbunClientRegistry"/> から取り出したクライアントの <c>DenbunClient.Poll</c> を呼ぶ。
   /// </remarks>
   public DenbunClientBuilder Poll<T>(

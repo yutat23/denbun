@@ -19,6 +19,63 @@ public class SendIntervalTests
       });
 
   [Fact]
+  public async Task 分割送信で残り期限が1ミリ秒未満でも待機処理は同期ループしない()
+  {
+    var operation = new Operation([OutgoingMessage.FromText("A")], Create.CrFraming)
+    {
+      ResponseTimeout = TimeSpan.FromMilliseconds(1),
+    };
+    // タイマーの発火時刻に依存せず、残り時間が正で固定された状態を作る。
+    OperationExchange exchange;
+    var attempts = 0;
+    do
+    {
+      Assert.True(++attempts <= 100, "1ミリ秒未満の待機状態を作れませんでした");
+      exchange = new OperationExchange(operation, isSplit: true);
+      Thread.SpinWait(50);
+      exchange.BeginWait();
+    }
+    while (exchange.ActiveTime <= TimeSpan.Zero || exchange.DeadlineElapsed);
+
+    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var returned = new TaskCompletionSource<Task<bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var caller = Task.Run(() => returned.SetResult(exchange.WaitWithinTimeoutAsync(Task.Delay(Timeout.Infinite), closed.Task)));
+    try
+    {
+      var waiting = await returned.Task.WaitAsync(TimeSpan.FromSeconds(3));
+      Assert.False(waiting.IsCompleted);
+    }
+    finally
+    {
+      closed.SetResult();
+      await caller;
+    }
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task 分割送信の間は応答期限を止め_切断または待機終了で再判定する(bool disconnect)
+  {
+    var operation = new Operation([OutgoingMessage.FromText("A")], Create.CrFraming) { ResponseTimeout = Interval };
+    var exchange = new OperationExchange(operation, isSplit: true);
+    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    exchange.BeginWait();
+    var waiting = exchange.WaitWithinTimeoutAsync(Task.Delay(Timeout.Infinite), closed.Task);
+    await Task.Delay(Interval + AtLeast);
+    Assert.False(waiting.IsCompleted);
+    if (disconnect)
+    {
+      closed.SetResult();
+    }
+    else
+    {
+      exchange.EndWait();
+    }
+    Assert.Equal(disconnect, await waiting.WaitAsync(Wait.Limit));
+  }
+
+  [Fact]
   public async Task 応答を受け取ってから_間隔を空けて次を送る()
   {
     using var device = new FakeDevice();

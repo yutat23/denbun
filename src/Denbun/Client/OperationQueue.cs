@@ -207,6 +207,11 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   {
     lock (_gate)
     {
+      if (_closed)
+      {
+        return StartResult.ConnectionClosed;
+      }
+
       while ((_operations.First ?? _polls.First) is { } node)
       {
         var operation = node.Value;
@@ -291,6 +296,15 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
 
       return failed;
+    }
+  }
+
+  // Dispose の復帰前に受付と取り出しを止める。失敗通知は利用者のコードを呼ぶため Close で行う。
+  public void BeginClose()
+  {
+    lock (_gate)
+    {
+      _closed = true;
     }
   }
 

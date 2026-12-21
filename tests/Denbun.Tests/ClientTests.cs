@@ -751,6 +751,34 @@ public class ClientTests
   }
 
   [Fact]
+  public async Task 完了通知で破棄したら_順番待ちの操作と新規操作は送信しない()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Completed)
+      {
+        client.Dispose();
+      }
+    };
+
+    var first = client.RequestAsync("A");
+    Assert.Equal("A", await link.ReadAsync());
+    var pending = client.SendAsync("B");
+    await link.WriteAsync("OK\r");
+    Assert.Equal("OK", (await first).Text);
+    foreach (var operation in new[] { pending, client.SendAsync("C") })
+    {
+      var failure = await Create.FailureAsync(operation);
+      Assert.Equal((DenbunFailure.Stopped, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+    }
+    await client.DisposeAsync();
+    await link.AssertSilentAsync();
+  }
+
+  [Fact]
   public async Task 破棄を重ねて呼んでも_切断の完了を待てる()
   {
     using var device = new FakeDevice();

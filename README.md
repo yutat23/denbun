@@ -444,6 +444,8 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 - `ClientOptions.QueueTimeout` (10 seconds by default) covers the time from submission to the start of sending, including waiting for a connection or earlier requests. Reconnecting does not extend it. Expiry gives `NotConnected` if offline or `QueueTimeout` if connected.
 - `ResponseTimeout` (5 seconds by default) covers sending through receipt of the entire response. Use `WithQueueTimeout` and `WithResponseTimeout` to override these limits per request.
 
+`Dispose()` stops accepting new requests and prevents queued requests from starting. A request that has already started may reach the device. Use `await client.DisposeAsync()` to wait for disconnection.
+
 ### Reconnection settings
 
 Clients reconnect automatically by default. Choose the behavior for each client.
@@ -544,6 +546,8 @@ Call `Poll` before or after starting the client. Dispose the returned registrati
 A disconnect drops unsent polls without counting a failure. Polling starts afresh on each connection, so registering a request pinned with `ForConnection` throws `ArgumentException`.
 
 The optional `onError` handler receives polling failures and exceptions thrown by the result handler (`UpdateScreenAsync` above). A callback error can occur even when the device replied successfully. Handle failures to update the screen or the database inside the result handler. If `onError` is omitted, failures are logged as warnings.
+
+If a poll times out after sending and the client stops automatically with `AutoReconnect = false`, the failure is still recorded and `onError` runs if registered. Its token may already be canceled as part of shutdown.
 
 ```csharp
 client.Poll(Switcher.Routing, TimeSpan.FromSeconds(30),

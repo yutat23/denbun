@@ -45,7 +45,7 @@ internal sealed partial class Connection
       }
 
       // 待っている間に応答が届くと、さらに延びる
-      await Task.Delay(remaining, _closing.Token).ConfigureAwait(false);
+      await Task.Delay((int)Math.Ceiling(remaining.TotalMilliseconds), _closing.Token).ConfigureAwait(false);
     }
   }
 

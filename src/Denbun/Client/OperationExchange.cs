@@ -64,6 +64,7 @@ internal sealed class OperationExchange(Operation operation, bool isSplit)
   private readonly object _timing = new();
   private TimeSpan _waited;
   private TimeSpan? _waitStarted;
+  private TaskCompletionSource<bool>? _resumed;
   private TimeSpan? _elapsedAtAnswer;
   private TimeSpan? _answeredAt;
 
@@ -81,6 +82,8 @@ internal sealed class OperationExchange(Operation operation, bool isSplit)
     {
       _waited += _running.Elapsed - _waitStarted!.Value;
       _waitStarted = null;
+      _resumed?.TrySetResult(true);
+      _resumed = null;
     }
   }
 
@@ -154,10 +157,38 @@ internal sealed class OperationExchange(Operation operation, bool isSplit)
     var ended = Task.WhenAny(transfer, closed);
     while (true)
     {
-      var remaining = Operation.ResponseTimeout - ActiveTime;
+      TimeSpan remaining;
+      Task? resumed = null;
+      lock (_timing)
+      {
+        remaining = Operation.ResponseTimeout - ActiveTimeAt(_running.Elapsed);
+        if (_waitStarted.HasValue && remaining > TimeSpan.Zero)
+        {
+          // 送信間隔中は残り時間が減らない。短いタイマーを繰り返さず、計測の再開を待つ。
+          _resumed ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+          resumed = _resumed.Task;
+        }
+      }
+
       if (remaining <= TimeSpan.Zero)
       {
         return ended.IsCompleted;
+      }
+
+      if (resumed is not null)
+      {
+        await Task.WhenAny(ended, resumed).ConfigureAwait(false);
+        if (ended.IsCompleted)
+        {
+          return true;
+        }
+        continue;
+      }
+
+      // 1 ミリ秒未満の Task.Delay は同期的に完了する。
+      if (remaining < TimeSpan.FromMilliseconds(1))
+      {
+        remaining = TimeSpan.FromMilliseconds(1);
       }
 
       if (await ended.CompletesWithinAsync(remaining).ConfigureAwait(false))

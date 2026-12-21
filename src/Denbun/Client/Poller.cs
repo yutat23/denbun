@@ -242,7 +242,10 @@ internal sealed class Poller<T>(
       token.ThrowIfCancellationRequested();
       RecordSuccess(connection.Number);
     }
-    catch (Exception ex) when (!token.IsCancellationRequested)
+    // 失敗した操作の完了と自動停止は別々に進む。停止通知が先でも送信済みの失敗は残す。
+    catch (Exception ex) when (!token.IsCancellationRequested ||
+        (supervisor.IsAutoStopping && !Removed.IsCancellationRequested && !handlingResult &&
+         ex is DenbunException { Delivery: DeliveryState.PossiblySent } or DeviceException))
     {
       RecordFailure(ex, handlingResult, connection.Number);
       if (onError is null)

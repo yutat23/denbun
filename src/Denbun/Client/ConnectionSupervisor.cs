@@ -63,6 +63,8 @@ internal sealed class ConnectionSupervisor
 
   public CancellationToken Stopping { get; }
 
+  public bool IsAutoStopping => _autoStopping;
+
   public bool IsStopping => _autoStopping || Stopping.IsCancellationRequested;
 
   public Exception? LastConnectError => _lastConnectError;

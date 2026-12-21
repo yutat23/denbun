@@ -358,7 +358,7 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
   /// <summary>停止して破棄する。実行中の通知などの処理は、キャンセルを伝えるだけで終了は待たない。</summary>
   public async ValueTask DisposeAsync() => await DisposeOnceAsync().ConfigureAwait(false);
 
-  /// <summary>停止と破棄を始める。切断の完了は待たない。待つ場合は <see cref="DisposeAsync"/> を使う。</summary>
+  /// <summary>新規操作の受付と未送信操作の開始を止め、破棄を始める。切断の完了は待たない。待つ場合は <see cref="DisposeAsync"/> を使う。</summary>
   public void Dispose() => _ = DisposeOnceAsync();
 
   internal void RemovePoller(Poller poller)
@@ -406,7 +406,13 @@ public sealed class DenbunClient : IAsyncDisposable, IDisposable
     lock (_gate)
     {
       // 何度呼ばれても、最初の破棄の完了を待てるようにする
-      return _disposing ??= Task.Run(async () =>
+      if (_disposing is not null)
+      {
+        return _disposing;
+      }
+
+      _supervisor?.Queue.BeginClose();
+      return _disposing = Task.Run(async () =>
       {
         await StopAsync().ConfigureAwait(false);
         _notifications.Stop();

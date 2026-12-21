@@ -74,6 +74,43 @@ public class PollTests
     await current.AssertSilentAsync();
   }
 
+  [Theory]
+  [InlineData(DenbunFailure.ConnectionLost)]
+  [InlineData(DenbunFailure.ProtocolViolation)]
+  [InlineData(DenbunFailure.ResponseTimeout)]
+  public async Task 送信済みの照会で自動停止した場合も失敗を一度だけ通知する(DenbunFailure reason)
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port, o =>
+    {
+      o.AutoReconnect = false;
+      o.ResponseTimeout = TimeSpan.FromMilliseconds(500);
+    });
+    using var link = await device.AcceptAsync();
+    var errors = new ConcurrentQueue<Exception>();
+    using var poll = client.Poll(Request.Create("P").Parse(r => int.Parse(r.Last.Text)), TimeSpan.FromMinutes(1),
+        (_, _) => Task.CompletedTask, (error, _) =>
+        {
+          errors.Enqueue(error);
+          return Task.CompletedTask;
+        });
+    Assert.Equal("P", await link.ReadAsync());
+    if (reason == DenbunFailure.ConnectionLost)
+    {
+      link.Dispose();
+    }
+    else if (reason == DenbunFailure.ProtocolViolation)
+    {
+      await link.WriteAsync("BAD\r");
+    }
+
+    await Wait.UntilAsync(() => client.State == ConnectionState.Stopped && client.GetPolls()[0].Phase is null, "自動停止と照会の終了");
+    Assert.Equal(reason, Assert.IsType<DenbunException>(Assert.Single(errors)).Reason);
+    var snapshot = Assert.Single(client.GetPolls());
+    Assert.Equal(1, snapshot.FailureCount);
+    Assert.Equal(reason, snapshot.LastFailureReason);
+  }
+
   [Fact]
   public async Task 送信待ちの照会があるときに自動停止してもエラーにせず_再開できる()
   {

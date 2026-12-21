@@ -444,6 +444,8 @@ await client.RequestAsync(Switcher.Switch(output: 1, input: 3).WithConnectionPol
 - `ClientOptions.QueueTimeout`（既定 10 秒）は受付から送信開始までの制限時間です。接続待ちや順番待ちを含み、再接続しても延びません。期限切れ時に未接続なら `NotConnected`、接続中なら `QueueTimeout` です。
 - `ResponseTimeout`（既定 5 秒）は送信開始から応答がそろうまでの制限時間です。要求ごとに `WithQueueTimeout` と `WithResponseTimeout` で変更できます。
 
+`Dispose()` を呼ぶと新規の受付が止まり、送信待ちの要求も開始されません。すでに送信を開始した要求は機器に届く可能性があります。切断の完了まで待つには `await client.DisposeAsync()` を使います。
+
 ### 再接続の設定
 
 既定ではクライアントは接続を失うと自動で再接続します。設定は接続先ごとに選べます。
@@ -544,6 +546,8 @@ client.Poll(Switcher.Routing, every: TimeSpan.FromSeconds(30), async (routing, t
 切断時に送信待ちだった照会は取り下げ、失敗回数に含めません。再接続後は新しい照会を始めるため、接続番号を固定する `ForConnection` を指定した要求を `Poll` に登録すると `ArgumentException` になります。
 
 省略可能な引数 `onError` には、照会の失敗だけでなく、結果の処理(上の `UpdateScreenAsync`)が投げた例外も届きます。`onError` が呼ばれても、それだけで機器の故障とはみなさないでください。画面の更新やデータベースの処理の失敗は、結果の処理の中で扱います。`onError` を省略すると、失敗は警告ログに残ります。
+
+`AutoReconnect = false` で送信後のタイムアウトなどにより自動停止した場合も、その照会の失敗を記録し、登録済みの `onError` を呼びます。停止処理により、渡されるトークンはすでにキャンセルされていることがあります。
 
 ```csharp
 client.Poll(Switcher.Routing, TimeSpan.FromSeconds(30),
