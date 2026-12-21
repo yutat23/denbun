@@ -253,7 +253,7 @@ public sealed class MixerState
 
     lock (_gate)
     {
-      // Confirm only with a query response received after this login.
+      // A query reply or a successful volume change after login confirms the volume.
       if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
         _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);

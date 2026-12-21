@@ -44,7 +44,7 @@ internal static class MonitorProtocol
   /// <param name="body">本文。ASCII の表示できる文字で、255 文字まで。</param>
   public static byte[] Build(char id, string body)
   {
-    if (!(id is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
+    if (!IsValidId(id))
     {
       throw new ArgumentException($"機器ID は英数字 1 文字です: {id}", nameof(id));
     }
@@ -73,11 +73,24 @@ internal static class MonitorProtocol
     return FrameKind.Response;
   }
 
-  /// <summary>電文の最後が CR で、BCC が一致するかを確かめる。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
+  /// <summary>機器 ID と本文の文字範囲、末尾の CR、BCC を検証する。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
   /// <exception cref="FormatException">電文形式または検査値が不正な場合。</exception>
   public static void Validate(Frame frame)
   {
     var data = frame.Payload.Span;
+    if (!IsValidId((char)data[1]))
+    {
+      throw new FormatException("機器 ID が英数字ではありません。");
+    }
+
+    foreach (var b in data.Slice(4, data.Length - Overhead))
+    {
+      if (b is < 0x20 or > 0x7E)
+      {
+        throw new FormatException("本文に ASCII の表示範囲外のバイトがあります。");
+      }
+    }
+
     if (data[data.Length - 1] != Cr)
     {
       throw new FormatException("電文の最後が CR ではありません。");
@@ -100,6 +113,9 @@ internal static class MonitorProtocol
 
     return Encoding.ASCII.GetString(data.Slice(4, data.Length - 6).ToArray());
   }
+
+  private static bool IsValidId(char id)
+      => id is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z';
 
   private static byte Bcc(ReadOnlySpan<byte> data)
   {

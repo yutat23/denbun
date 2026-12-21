@@ -233,6 +233,32 @@ public sealed class MonitorDeviceTests
   }
 
   [Fact]
+  public async Task BCCが正しくても不正なIDやASCII範囲外の本文を実行せず次の操作に応答する()
+  {
+    await using var stub = new MonitorStub(new ServerOptions { Address = IPAddress.Loopback });
+    await stub.StartAsync();
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, stub.Port);
+    var stream = tcp.GetStream();
+
+    // 置き換えた 1 バイト分だけ BCC を補正し、文字の検証だけで拒否されることを確かめる。
+    var badId = MonitorProtocol.Build('1', "POWER=1");
+    badId[^2] ^= (byte)(badId[1] ^ '!');
+    badId[1] = (byte)'!';
+    var badBody = MonitorProtocol.Build('1', "POWER?");
+    badBody[^2] ^= (byte)(badBody[^3] ^ 0xFF);
+    badBody[^3] = 0xFF;
+    await stream.WriteAsync((byte[])[.. badId, .. badBody, .. MonitorProtocol.Build('1', "POWER=1")]);
+
+    var expected = MonitorProtocol.Build('1', "POWER:OK");
+    var received = new byte[expected.Length];
+    await stream.ReadExactlyAsync(received).AsTask().WaitAsync(Wait.Limit);
+    Assert.Equal(expected, received);
+    Assert.Equal(0, stub.Changes('!'));
+    Assert.Equal(1, stub.Changes('1'));
+  }
+
+  [Fact]
   public async Task まとめて届いた要求を_1件ずつ処理する()
   {
     // スタブも同じ切り出し方を使う。2 件の要求を 1 回で書き込み、2 件の応答が返ることを確かめる

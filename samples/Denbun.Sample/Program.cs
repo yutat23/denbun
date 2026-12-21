@@ -62,5 +62,5 @@ static async Task RunAsync(Switcher switcher, SwitcherStub stub)
 
   routing = await switcher.GetRoutingAsync();
   Console.WriteLine($"確認した状態: {string.Join(", ", routing)}");
-  Console.WriteLine(routing[1] == 5 ? "切替は実行されていた" : "切替は実行されていなかった");
+  Console.WriteLine($"現在、出力 2 には入力 {routing[1]} が選択されています。");
 }

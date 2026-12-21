@@ -126,7 +126,7 @@ Start with the [pulse counter](../samples/Denbun.Guide/Templates/PulseCounter.cs
 
 The [monitor protocol](../samples/Denbun.Sample.Monitor/MonitorProtocol.cs) uses a start byte, a one-byte device ID, two ASCII hex digits for the body length, the body, a check byte and CR. The check byte can itself equal CR. The `Framing.Custom` callback waits for four header bytes, then returns the body length plus six. Once the callback returns a length, denbun waits for that many bytes without calling it again for the same frame. An invalid header can cause a protocol error. An overstated length can cause a response timeout if the remaining bytes never arrive.
 
-Validate the check byte and the addressed device before using the payload. [MonitorDevice.cs](../samples/Denbun.Sample.Monitor/MonitorDevice.cs) also sets a 100 ms send interval. Run `dotnet run --project samples/Denbun.Sample.Monitor` to see how a damaged reply affects recovery.
+Validate the alphanumeric device ID, printable ASCII body, trailing CR and check byte before decoding the payload. Check that the response addresses the expected device. [MonitorDevice.cs](../samples/Denbun.Sample.Monitor/MonitorDevice.cs) also sets a 100 ms send interval. Run `dotnet run --project samples/Denbun.Sample.Monitor` to see how a damaged reply affects recovery.
 
 ## 4. Initialize each connection
 
@@ -282,7 +282,7 @@ Suppose a query receives volume 30 at sequence 41 and a notification reports 45 
 ```csharp
     lock (_gate)
     {
-      // Confirm only with a query response received after this login.
+      // A query reply or a successful volume change after login confirms the volume.
       if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
         _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);

@@ -252,7 +252,7 @@ internal static class MonitorProtocol
   /// <param name="body">本文。ASCII の表示できる文字で、255 文字まで。</param>
   public static byte[] Build(char id, string body)
   {
-    if (!(id is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
+    if (!IsValidId(id))
     {
       throw new ArgumentException($"機器ID は英数字 1 文字です: {id}", nameof(id));
     }
@@ -281,11 +281,24 @@ internal static class MonitorProtocol
     return FrameKind.Response;
   }
 
-  /// <summary>電文の最後が CR で、BCC が一致するかを確かめる。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
+  /// <summary>機器 ID と本文の文字範囲、末尾の CR、BCC を検証する。<see cref="Framing"/> は先頭と長さしか見ない。</summary>
   /// <exception cref="FormatException">電文形式または検査値が不正な場合。</exception>
   public static void Validate(Frame frame)
   {
     var data = frame.Payload.Span;
+    if (!IsValidId((char)data[1]))
+    {
+      throw new FormatException("機器 ID が英数字ではありません。");
+    }
+
+    foreach (var b in data.Slice(4, data.Length - Overhead))
+    {
+      if (b is < 0x20 or > 0x7E)
+      {
+        throw new FormatException("本文に ASCII の表示範囲外のバイトがあります。");
+      }
+    }
+
     if (data[data.Length - 1] != Cr)
     {
       throw new FormatException("電文の最後が CR ではありません。");
@@ -309,6 +322,9 @@ internal static class MonitorProtocol
     return Encoding.ASCII.GetString(data.Slice(4, data.Length - 6).ToArray());
   }
 
+  private static bool IsValidId(char id)
+      => id is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z';
+
   private static byte Bcc(ReadOnlySpan<byte> data)
   {
     byte value = 0;
@@ -323,7 +339,7 @@ internal static class MonitorProtocol
 ```
 
 - `Framing.Custom` には、受信済みのバイト列(`ReadOnlySpan<byte>`)から、先頭の電文の全長を返す関数(`FrameLengthReader`)を渡します。まだ長さが分からなければ `null` を返します。途中で分かれて届いた電文や、まとめて届いた電文は、denbun が切り出します。
-- この例では `Framing` で先頭バイトと長さを、`Classify` で CR と BCC を検証します。`Classify` で例外が発生すると、denbun は該当する電文を破棄して切断し、設定に従って再接続します。初期化処理（第 4 章）で `session.ReceiveAsync` が受信した電文には `Classify` が適用されません。チェックサムなどの検証が必要な場合は、初期化処理でも同じ検証関数（この例では `MonitorProtocol.Validate`）を呼び出します。
+- この例では `Framing` で先頭バイトと長さを、`Classify` で機器 ID と本文の文字範囲、CR、BCC を検証します。`Classify` で例外が発生すると、denbun は該当する電文を破棄して切断し、設定に従って再接続します。初期化処理（第 4 章）で `session.ReceiveAsync` が受信した電文には `Classify` が適用されません。チェックサムなどの検証が必要な場合は、初期化処理でも同じ検証関数（この例では `MonitorProtocol.Validate`）を呼び出します。
 - 組み立てる側でも、入力を確かめます。`Encoding.ASCII` は ASCII にない文字を黙って `?` に置き換えます。長さは 16 進 2 桁なので、255 文字を超える本文は送れません。
 
 #### 長さフィールドの値が不正な場合
@@ -794,7 +810,7 @@ public sealed class MixerState
 
     lock (_gate)
     {
-      // Confirm only with a query response received after this login.
+      // A query reply or a successful volume change after login confirms the volume.
       if (!reading.IsNotification && _connectedAfter is { } login && reading.Sequence > login)
       {
         _lastConfirmation = Math.Max(_lastConfirmation, reading.Sequence);
@@ -1269,8 +1285,10 @@ public static class MixerRegistration
 
   routing = await switcher.GetRoutingAsync();
   Console.WriteLine($"確認した状態: {string.Join(", ", routing)}");
-  Console.WriteLine(routing[1] == 5 ? "切替は実行されていた" : "切替は実行されていなかった");
+  Console.WriteLine($"現在、出力 2 には入力 {routing[1]} が選択されています。");
 ```
+
+再照会で分かるのは照会時点の状態です。別の端末でも切替ができる場合、意図した入力が選択されていても、応答を失った操作が実行されたとは断定できません。
 
 モニターのサンプルでは、電源をオフにした後で応答の BCC が一致しない状況を再現します。検証に失敗した応答では保存済みの状態を更新しません。再接続後の照会で電源がオフになったことを確認できます。
 
