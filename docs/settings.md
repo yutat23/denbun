@@ -16,7 +16,7 @@
 | Wait one interval before polling after each connection | `PollOnConnect = false` |
 | Disable TCP probes | `"TcpKeepAlive": false` in JSON, `TcpKeepAlive = null` in C# |
 
-Defaults apply when you omit a setting. `null` in the tables describes an unset C# property. Omit that key in JSON. Write durations as `"hh:mm:ss"`, for example `"00:00:00.500"` for 500 milliseconds. Ordinary timeouts and intervals accept 1 to 2,147,483,647 milliseconds. Zero disables `SendInterval` and `ReconnectJitter`. WebUI processing warning thresholds accept `null` or at least one millisecond without the timeout upper limit. TCP probe settings use whole seconds.
+Defaults apply when you omit a setting. `null` in the tables describes an unset C# property. Omit that key in JSON. Write durations as `"hh:mm:ss"`, for example `"00:00:00.500"` for 500 milliseconds. Ordinary timeouts and intervals accept 1 to 2,147,483,647 milliseconds. Zero disables `SendInterval` and `ReconnectJitter`. WebUI processing warning thresholds accept `null` or at least one millisecond without the timeout upper limit. For these thresholds, use `"00:00:05"` for five seconds. The WebUI configuration reader rejects a bare `"5"`. TCP probe settings use whole seconds.
 
 ## Example
 

@@ -193,6 +193,14 @@ public static class DenbunWebUIExtensions
   public static IServiceCollection AddDenbunWebUI(this IServiceCollection services, IConfigurationSection section)
   {
     ArgumentNullException.ThrowIfNull(section);
+    // TimeSpan の標準変換では "5" が 5 日になる。本体と同じく時刻形式を求める。
+    foreach (var key in new[] { nameof(WebUIOptions.PollProcessingWarningAfter), nameof(WebUIOptions.NotificationProcessingWarningAfter) })
+    {
+      if (section[key] is { Length: > 0 } value && !value.Contains(':'))
+      {
+        throw new FormatException($"Invalid value for {section.Path}:{key}. Specify a duration (e.g. 00:00:05 for 5 seconds).");
+      }
+    }
     return services.AddDenbunWebUI(options => section.Bind(options, static binder => binder.ErrorOnUnknownConfiguration = true));
   }
 

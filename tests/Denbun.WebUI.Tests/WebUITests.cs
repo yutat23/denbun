@@ -17,6 +17,23 @@ namespace Denbun.Tests;
 
 public class WebUITests
 {
+  [Theory]
+  [InlineData("PollProcessingWarningAfter")]
+  [InlineData("NotificationProcessingWarningAfter")]
+  public async Task 処理時間の警告設定は単位のない日数を拒否する(string key)
+  {
+    var config = new ConfigurationBuilder().AddInMemoryCollection().Build().GetSection("WebUI");
+    var services = new ServiceCollection();
+    config[key] = "5";
+    Assert.Contains(key, Assert.Throws<FormatException>(() => services.AddDenbunWebUI(config)).Message);
+    config[key] = "00:00:05";
+    services.AddDenbunWebUI(config);
+    await using var provider = services.BuildServiceProvider();
+    var options = provider.GetRequiredService<DenbunWebUI>().Options;
+    Assert.Equal(TimeSpan.FromSeconds(5), key == "PollProcessingWarningAfter"
+        ? options.PollProcessingWarningAfter : options.NotificationProcessingWarningAfter);
+  }
+
   [Fact]
   public async Task 保持上限で消えた記録の番号を差分と配信再開時に伝える()
   {
