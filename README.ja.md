@@ -1,6 +1,6 @@
 # denbun
 
-[English](./README.md) | 日本語 | [設定一覧・既定値と設定例](./docs/settings.ja.md) | [用語集](./docs/glossary.ja.md)
+[English](./README.md) | 日本語 | [設定一覧・既定値と設定例](./docs/settings.ja.md) | [用語集](./docs/glossary.ja.md) | [変更履歴](./CHANGELOG.ja.md)
 
 denbun は、機器制御やアプリ間通信で TCP 接続を維持しながら、短いメッセージ（電文）を送受信するための .NET ライブラリです。
 
@@ -990,4 +990,4 @@ denbun が生成するログ、例外メッセージ、トレースの診断文�
 
 ## ライセンス
 
-MIT
+[MIT](./LICENSE)

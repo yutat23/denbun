@@ -1,6 +1,6 @@
 # denbun
 
-English | [日本語](./README.ja.md) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md)
+English | [日本語](./README.ja.md) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
 
 A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
 
@@ -987,4 +987,4 @@ The design is described in [docs/design.md](./docs/design.md), and the direction
 
 ## License
 
-MIT
+[MIT](./LICENSE)
