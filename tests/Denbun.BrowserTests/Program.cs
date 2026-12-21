@@ -76,26 +76,38 @@ var studio = await context.NewPageAsync();
 await studio.GotoAsync("/");
 await Expect(studio.Locator("#stream")).ToHaveTextAsync("監視中");
 var history = studio.Locator("#history tbody");
-await Expect(history).ToContainTextAsync("READY-1");
+await CheckStudioPollAsync(history, "READY-1");
 var pause = studio.Locator("#pause");
 await pause.ClickAsync();
 var frozen = await history.InnerTextAsync();
 
+// Studio A の配信を止めた間に機器を切断し、復元前の受信データで合格するのを防ぐ。
+await studio.EvaluateAsync("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))");
+await Expect(studio.Locator("#stream")).ToHaveTextAsync("停止");
 device.Sessions.Single().Disconnect();
 await Expect(rows).ToContainTextAsync("Disconnected.");
 await Expect(rows).ToContainTextAsync("READY-2");
 await Expect(standard.Locator("#state")).ToContainTextAsync("Connected");
-// 一時停止したままページを復元した場合、履歴は固定したまま配信状態だけが戻る。
-await studio.EvaluateAsync("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))");
-await Expect(studio.Locator("#stream")).ToHaveTextAsync("停止");
+
+// ページを復元すると、履歴は固定したまま配信状態だけが戻る。
 await studio.EvaluateAsync("window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
 await Expect(studio.Locator("#stream")).ToHaveTextAsync("監視中");
 await Expect(history).ToHaveTextAsync(frozen, new() { UseInnerText = true });
 await pause.ClickAsync();
-await Expect(history).ToContainTextAsync("READY-2");
+await CheckStudioPollAsync(history, "READY-2");
 await Expect(studio.Locator("#devices .status")).ToHaveTextAsync("接続済み");
+await studio.Locator("#filter").SelectOptionAsync("events");
+await Expect(history.Locator(".result")).ToContainTextAsync(new[] { "接続済み", "切断", "接続済み" });
 if (!errors.IsEmpty)
 {
   throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
 }
 Console.WriteLine("標準画面と Studio A で照会、手動送信、検索、一時停止、切断後の履歴更新を確認しました。");
+
+static async Task CheckStudioPollAsync(ILocator history, string reply)
+{
+  var row = history.Locator("tr").Filter(new() { HasText = reply }).First;
+  await Expect(row.Locator("td").Nth(1)).ToHaveTextAsync("STATUS");
+  await Expect(row.Locator("td").Nth(2)).ToHaveTextAsync(reply);
+  await Expect(row.Locator(".result")).ToHaveTextAsync("成功");
+}
