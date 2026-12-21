@@ -83,32 +83,51 @@ public sealed class ReadmeTests
     }
   }
 
-  [Fact]
-  public void 導入例のパッケージのバージョンと配置がビルド設定に合う()
+  [Theory]
+  [InlineData("README.md", "CHANGELOG.md")]
+  [InlineData("README.ja.md", "CHANGELOG.ja.md")]
+  public void NuGetの導入例とリンクが変更履歴の最新の公開版を指す(string readme, string changelog)
   {
-    var version = XDocument.Load(Path.Combine(Root, "Directory.Build.props")).Descendants("Version").Single().Value;
+    // 開発中のビルドと NuGet.org の公開版は異なることがある。
+    var history = File.ReadAllText(Path.Combine(Root, changelog));
+    var release = Regex.Match(history, @"^## ([^ （\r\n]+) *[(（]\d{4}-\d{2}-\d{2}[)）]", RegexOptions.Multiline);
+    Assert.True(release.Success, $"{changelog} に公開日付きのバージョンがありません。");
+    var version = release.Groups[1].Value;
+    var guide = File.ReadAllText(Path.Combine(Root, readme));
+    var install = Find(readme, "bash", c => c.Contains("dotnet add package Denbun "));
+    Assert.StartsWith("dotnet new console -f net10.0 -o FirstDevice\ncd FirstDevice\n", install, StringComparison.Ordinal);
+    foreach (var name in new[] { "Denbun", "Denbun.Emulator", "Denbun.WebUI" })
+    {
+      var link = $"(https://www.nuget.org/packages/{name}/{version})";
+      Assert.Contains(link, guide);
+      Assert.Contains(link, history);
+      var add = Find(readme, "bash", c => c.Contains($"dotnet add package {name} "));
+      Assert.Contains($"dotnet add package {name} --version {version}", add.Split('\n'));
+    }
+  }
+
+  [Fact]
+  public void ローカルで作成したパッケージの出力先が導入例の取得元と一致する()
+  {
     var config = XDocument.Parse(Find("README.md", "xml", c => c.Contains("packageSources")));
     var source = config.Descendants("add").Single(e => (string?)e.Attribute("key") == "denbun-local");
     var pack = Find("README.md", "bash", c => c.StartsWith("dotnet pack ", StringComparison.Ordinal));
     var create = pack.Split('\n').Single(line => line.StartsWith("dotnet new console ", StringComparison.Ordinal));
     var project = create.Split(" -o ").Last().Split(' ')[0];
-    var install = Find("README.md", "bash", c => c.Contains("dotnet add package Denbun "));
-    Assert.Equal($"cd {project}", install.Split('\n')[0]);
+    Assert.Contains($"`cd {project}`", File.ReadAllText(Path.Combine(Root, "README.md")));
     var packageFolder = Path.GetFullPath(source.Attribute("value")!.Value, Path.GetFullPath(project, Root));
     foreach (var name in new[] { "Denbun", "Denbun.Emulator", "Denbun.WebUI" })
     {
       var command = pack.Split('\n').Single(line => line.StartsWith($"dotnet pack src/{name} ", StringComparison.Ordinal));
       Assert.True(File.Exists(Path.Combine(Root, "src", name, name + ".csproj")));
       Assert.Equal(packageFolder, Path.GetFullPath(command.Split(" -o ").Last(), Root));
-      var add = Find("README.md", "bash", c => c.Contains($"dotnet add package {name} "));
-      Assert.Contains($"dotnet add package {name} --version {version}", add.Split('\n'));
     }
   }
 
   [Theory]
   [InlineData("CHANGELOG.md")]
   [InlineData("CHANGELOG.ja.md")]
-  public void 変更履歴に配布候補のバージョンがある(string file)
+  public void 変更履歴にビルド対象のバージョンがある(string file)
   {
     var version = XDocument.Load(Path.Combine(Root, "Directory.Build.props")).Descendants("Version").Single().Value;
     Assert.Contains(File.ReadLines(Path.Combine(Root, file)), line =>

@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-[English](./README.md) | 日本語 | [設定一覧・既定値と設定例](./docs/settings.ja.md) | [用語集](./docs/glossary.ja.md) | [変更履歴](./CHANGELOG.ja.md)
+[English](./README.md) | 日本語 | [インストール](#インストール) | [設定一覧・既定値と設定例](./docs/settings.ja.md) | [用語集](./docs/glossary.ja.md) | [変更履歴](./CHANGELOG.ja.md)
 
 denbun は、機器制御やアプリ間通信で TCP 接続を維持しながら、短いメッセージ（電文）を送受信するための .NET ライブラリです。
 
@@ -32,7 +32,7 @@ denbun が出力するログと例外メッセージは英語です。[監視画
 
 ## サンプルの実行
 
-.NET 10 SDK を使い、リポジトリのルートで実行します。実機は不要です。
+`samples/` を指定するコマンドは、.NET 10 SDK を使ってリポジトリのルートで実行します。このサンプルに実機は不要です。
 
 ```bash
 dotnet run --project samples/Denbun.Sample
@@ -65,9 +65,34 @@ dotnet run --project samples/Denbun.Sample
 
 ## インストール
 
-**初回プレビュー候補（`0.4.0-preview.1`）** は NuGet.org への公開前です。正式版（1.0）までに公開 API が変わる可能性があります。現時点では模擬機器で動作を確認しています。
+NuGet.org で **初回プレビュー版（`0.4.0-preview.1`）** を公開しています。正式版（1.0）までに公開 API が変わる可能性があります。通信試験には模擬機器を使用しています。
 
-[GitHub Actions](https://github.com/yutat23/denbun/actions/workflows/ci.yml) を利用できる場合は、このコミットに対応する `main` への push で成功した実行を選びます。`verified-nuget-<コミット>-<実行回数>` に入っている 3 つの `.nupkg` を空の `artifacts/packages` に展開すると、下の `dotnet pack` 3 行を省略できます。`candidate-*` は CI の試験用です。
+| パッケージ | 用途 |
+|---|---|
+| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1) | TCP クライアントとサーバーを使って電文を送受信する |
+| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1) | 機器の応答や通信障害を模擬する |
+| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) | 接続状態や通信履歴をブラウザで確認する（ASP.NET Core 10 が必要） |
+
+次の例では、.NET 10 SDK でコンソールアプリを作成し、本体を追加します。既存のアプリでは、プロジェクトファイルのあるフォルダで最後の 1 行だけを実行してください。インストールにリポジトリのダウンロードは不要です。
+
+```bash
+dotnet new console -f net10.0 -o FirstDevice
+cd FirstDevice
+dotnet add package Denbun --version 0.4.0-preview.1
+```
+
+アプリ内で機器の動作を模擬する場合は、同じフォルダで次のコマンドを実行します。
+
+```bash
+dotnet add package Denbun.Emulator --version 0.4.0-preview.1
+```
+
+[監視画面](#監視画面web-ui)を使う場合は `Denbun.WebUI` だけを追加すれば、依存する `Denbun` と `Denbun.Emulator` も自動的にインストールされます。
+
+<details>
+<summary>ローカルでビルドしたパッケージや CI の成果物を試す</summary>
+
+[GitHub Actions](https://github.com/yutat23/denbun/actions/workflows/ci.yml) を利用できる場合は、試したいコミットの `main` への push で CI が成功したことを確認します。`verified-nuget-<コミット>-<実行回数>` に入っている 3 つの `.nupkg` を空の `artifacts/packages` に展開すると、下の `dotnet pack` 3 行を省略できます。`candidate-*` は CI の試験用です。
 
 .NET 10 SDK を使い、リポジトリのルートで実行します。最初の 3 行でパッケージを作ります。本体だけ使う場合は 2、3 行目を省略できます。最後の行で、次の例を試すためのコンソールプロジェクトを作ります。
 
@@ -104,22 +129,13 @@ dotnet new console -f net10.0 -o artifacts/FirstDevice --no-restore
 </configuration>
 ```
 
-```bash
-cd artifacts/FirstDevice
-dotnet add package Denbun --version 0.4.0-preview.1
-```
+リポジトリのルートで `cd artifacts/FirstDevice` を実行し、上の `dotnet add package` コマンドで必要なパッケージを追加します。`--version` には、ローカルのパッケージのバージョンを指定してください。
 
 既存のアプリでは他のソースを残し、`artifacts/packages` の絶対パスと denbun 用の取得元の割り当てを NuGet 設定に追加します。
 
 `packageSourceMapping` を初めて有効にする場合は、間接的な依存関係も含め、すべてのパッケージに取得元を割り当ててください。たとえば、denbun 以外をすべて nuget.org から取得する場合は、上の例のように nuget.org に `*` を指定します。
 
-アプリのフォルダで、使うバージョンを指定して `dotnet add package` を実行してください。以降、`samples/` を指定するコマンドはリポジトリのルートで実行します。
-
-アプリで機器の動作を模擬する場合は、同じフォルダからエミュレータを追加します。本体だけ使う場合は不要です。
-
-```bash
-dotnet add package Denbun.Emulator --version 0.4.0-preview.1
-```
+</details>
 
 ## 使い方
 
@@ -954,11 +970,24 @@ dotnet run --project samples/Denbun.Sample.Emulator
 
 接続先を選び「[適用中の設定](./docs/images/webui-settings.png)」を押すと、そのクライアントやサーバーで使っている設定を確認できます。
 
-[インストール](#インストール)で作った 3 つのパッケージを同じソースに置き、アプリのフォルダで実行します。
+アプリのプロジェクトファイルがあるフォルダで次のコマンドを実行します。
 
 ```bash
 dotnet add package Denbun.WebUI --version 0.4.0-preview.1
 ```
+
+[接続・電文送受信の例](#接続電文送受信)の `FirstDevice` では、`client.Start();` の直前に次のコードを追加します。
+
+```csharp
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
+ui.Add(client);
+await ui.StartAsync();
+Console.WriteLine(ui.Url);
+```
+
+さらに `Program.cs` の末尾に `Console.ReadLine();` を追加し、照会後もアプリが終了しないようにします。`dotnet run` を実行し、表示された URL を同じ PC のブラウザで開きます。コンソールで Enter キーを押すと終了します。
+
+ASP.NET Core や Generic Host のアプリでは、代わりに [DI の設定](#di-と設定ファイル)で `builder.Build()` を呼ぶ前に監視画面を登録します。
 
 ```csharp
 builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://localhost:8080/

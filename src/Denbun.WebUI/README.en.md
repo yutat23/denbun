@@ -4,7 +4,7 @@ English | [日本語](README.md)
 
 Monitor TCP connections and traffic in a browser. You can inspect requests, replies, elapsed times and failures together, switch between text and hex, and save a text report. The page uses only local assets. It requires .NET 10 and the ASP.NET Core runtime.
 
-For a local [installation](../../README.md#installation), put `Denbun`, `Denbun.Emulator` and `Denbun.WebUI` in the same package source. Add `Denbun.WebUI` to your application. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI` from the repository root and visit http://localhost:8080/.
+[Install `Denbun.WebUI` from NuGet.org](../../README.md#monitoring-page-web-ui). NuGet installs `Denbun` and `Denbun.Emulator` as dependencies. To explore the monitor without hardware, run `dotnet run --project samples/Denbun.Sample.WebUI` from the repository root and visit http://localhost:8080/.
 
 ![A request times out and the client reconnects](../../docs/images/webui-en.png)
 

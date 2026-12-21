@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-English | [日本語](./README.ja.md) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
+English | [日本語](./README.ja.md) | [Installation](#installation) | [Settings, defaults and example](./docs/settings.md) | [Glossary](./docs/glossary.md) | [Changelog](./CHANGELOG.md)
 
 A .NET library for exchanging short messages over persistent TCP connections between applications or with devices.
 
@@ -32,7 +32,7 @@ The monitoring page, `Denbun.WebUI`, supports `net10.0` only.
 
 ## Running the sample
 
-Run this from the repository root with the .NET 10 SDK. No device is required.
+Run commands that reference `samples/` from the repository root with the .NET 10 SDK. This sample runs without a physical device.
 
 ```bash
 dotnet run --project samples/Denbun.Sample
@@ -65,9 +65,34 @@ You can [query a device directly](#connecting-and-querying) with `DenbunClient` 
 
 ## Installation
 
-**First preview candidate (`0.4.0-preview.1`).** This version has not been published to NuGet.org. The public API may change before 1.0. Testing so far uses simulated devices.
+The **first preview (`0.4.0-preview.1`)** is available on NuGet.org. The public API may change before 1.0. We tested communication with simulated devices.
 
-If you have access to [GitHub Actions](https://github.com/yutat23/denbun/actions/workflows/ci.yml), choose a successful `main` push for this commit. Extract the three `.nupkg` files from `verified-nuget-<commit>-<attempt>` into an empty `artifacts/packages` folder and skip the three `dotnet pack` commands below. The `candidate-*` artifact is for CI testing only.
+| Package | Use |
+|---|---|
+| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1) | Exchange messages with TCP clients and servers |
+| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1) | Simulate device responses and communication failures |
+| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) | Inspect connections and traffic in a browser (requires ASP.NET Core 10) |
+
+Use the .NET 10 SDK to create a console app and add the core library. For an existing app, run only the last command in the directory containing the project file. You can install the packages without cloning this repository.
+
+```bash
+dotnet new console -f net10.0 -o FirstDevice
+cd FirstDevice
+dotnet add package Denbun --version 0.4.0-preview.1
+```
+
+To simulate a device in your app, run this command in the same directory.
+
+```bash
+dotnet add package Denbun.Emulator --version 0.4.0-preview.1
+```
+
+For the [monitoring page](#monitoring-page-web-ui), you can install just `Denbun.WebUI`. NuGet installs `Denbun` and `Denbun.Emulator` as dependencies.
+
+<details>
+<summary>Testing local builds or CI artifacts</summary>
+
+If you have access to [GitHub Actions](https://github.com/yutat23/denbun/actions/workflows/ci.yml), choose a successful run triggered by a push to `main` for the commit you want to test. Extract the three `.nupkg` files from `verified-nuget-<commit>-<attempt>` into an empty `artifacts/packages` folder and skip the three `dotnet pack` commands below. The `candidate-*` artifact is for CI testing only.
 
 Run these commands from the repository root with the .NET 10 SDK. The first three commands build the packages. For the core library alone, skip the second and third commands. The last command creates a console project for the examples.
 
@@ -104,22 +129,13 @@ Use a fresh cache folder when testing different builds of the same version, incl
 </configuration>
 ```
 
-```bash
-cd artifacts/FirstDevice
-dotnet add package Denbun --version 0.4.0-preview.1
-```
+From the repository root, run `cd artifacts/FirstDevice`, then use the `dotnet add package` commands above with `--version` set to the local package version.
 
 For an existing application, merge the local source and the denbun source mapping into your NuGet configuration. Use the absolute path of `artifacts/packages` and keep your other sources.
 
 If you enable `packageSourceMapping` for the first time, map every package, including transitive dependencies. For example, if all packages except denbun come from nuget.org, use `*` for nuget.org as shown above.
 
-Run `dotnet add package` in the application directory with the version you built. Run subsequent commands that reference `samples/` from the repository root.
-
-To simulate a device in your own application, install the emulator from the same folder. Skip this step if you only need the core library.
-
-```bash
-dotnet add package Denbun.Emulator --version 0.4.0-preview.1
-```
+</details>
 
 ## Usage
 
@@ -951,11 +967,24 @@ The language selector defaults to **Auto**. The page uses Japanese if the browse
 
 Select a client or server and click [Active settings](./docs/images/webui-settings-en.png) to inspect its configuration.
 
-Put all three packages from [Installation](#installation) in the same feed and run this in the application directory.
+Run this command in the directory containing your project file to install the monitoring page.
 
 ```bash
 dotnet add package Denbun.WebUI --version 0.4.0-preview.1
 ```
+
+In the `FirstDevice` [console example](#connecting-and-querying), insert the following code immediately before `client.Start();`.
+
+```csharp
+await using var ui = new DenbunWebUI(new WebUIOptions { Port = 0 });
+ui.Add(client);
+await ui.StartAsync();
+Console.WriteLine(ui.Url);
+```
+
+Add `Console.ReadLine();` at the end of `Program.cs` to keep the app running after the query. Run `dotnet run` and open the printed URL in a browser on the same machine. Press Enter in the console to exit.
+
+In ASP.NET Core or Generic Host applications, register the monitoring page during [dependency injection setup](#dependency-injection-and-configuration) before calling `builder.Build()`.
 
 ```csharp
 builder.Services.AddDenbunWebUI(options => options.Port = 8080); // http://localhost:8080/

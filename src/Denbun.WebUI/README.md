@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 日本語
 
-[denbun](../../README.ja.md) の接続状態と電文の送受信履歴をブラウザで確認できます。ローカルで導入する場合は、[インストール手順](../../README.ja.md#インストール)で作成した `Denbun`、`Denbun.Emulator`、`Denbun.WebUI` の 3 パッケージを同じソースに置き、アプリに `Denbun.WebUI` を追加してください。
+[denbun](../../README.ja.md) の接続状態と電文の送受信履歴をブラウザで確認できます。[NuGet.org から `Denbun.WebUI` を追加](../../README.ja.md#監視画面web-ui)すると、`Denbun` と `Denbun.Emulator` も自動的にインストールされます。
 
 画面では、サーバーに接続するアプリや機器を**端末**と呼びます。同じ端末が再接続すると、端末 ID が同じでも接続番号は変わります。[用語集で記録の番号を確認する](../../docs/glossary.ja.md#記録の番号)
 
