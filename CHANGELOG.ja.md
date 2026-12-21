@@ -2,7 +2,9 @@
 
 [English](./CHANGELOG.md) | 日本語
 
-## 0.4.0-preview.2（未公開）
+## 0.4.0-preview.2（2026-12-21）
+
+NuGet.org で [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.2)、[`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.2)、[`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) を公開しました。[GitHub リリース](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.2)
 
 ### Denbun
 

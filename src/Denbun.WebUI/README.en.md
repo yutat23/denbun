@@ -59,7 +59,7 @@ app.MapDenbunWebUI("/denbun").RequireAuthorization();
 
 ### Build your own monitoring page (preview)
 
-The unreleased `0.4.0-preview.2` includes `MapDenbunMonitor`, the JavaScript client and TypeScript declarations. These features are unavailable in NuGet version `0.4.0-preview.1`. Run the sample from this repository to try them.
+[`Denbun.WebUI 0.4.0-preview.2`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) introduces `MapDenbunMonitor`, the JavaScript client and TypeScript declarations.
 
 In the [Studio A sample](../../samples/Denbun.Sample.CustomWebUI/README.en.md), selecting a device updates the response time graph and message history.
 

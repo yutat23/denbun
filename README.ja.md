@@ -20,7 +20,7 @@ denbun は、機器制御やアプリ間通信で TCP 接続を維持しなが�
 ```bash
 dotnet new console -f net10.0 -o DenbunQuickStart
 cd DenbunQuickStart
-dotnet add package Denbun.WebUI --version 0.4.0-preview.1
+dotnet add package Denbun.WebUI --version 0.4.0-preview.2
 ```
 
 **2. `Program.cs` の内容を次のコードに置き換えます。** クライアントが `ROUTES` を送信すると、模擬機器が各出力に割り当てられた入力番号を返します。模擬機器と監視画面はそれぞれ空きポートを使用します（`Port = 0`）。
@@ -103,7 +103,7 @@ denbun が出力するログと例外メッセージは英語です。[監視画
 dotnet run --project samples/Denbun.Sample.CustomWebUI
 ```
 
-Studio A はリポジトリ内のサンプルです。独自画面向けの監視 API と JavaScript クライアントは [開発中の `0.4.0-preview.2`](CHANGELOG.ja.md) に含まれます。NuGet.org で公開済みの `0.4.0-preview.1` には含まれません。
+独自の画面を作るには、アプリに [`Denbun.WebUI 0.4.0-preview.2`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) を追加します。Studio A のソースコードはこのリポジトリの `samples` にあります。
 
 ## 対応環境
 
@@ -149,26 +149,26 @@ dotnet run --project samples/Denbun.Sample
 
 ## インストール
 
-NuGet.org で **初回プレビュー版（`0.4.0-preview.1`）** を公開しています。正式版（1.0）までに公開 API が変わる可能性があります。通信試験には模擬機器を使用しています。
+NuGet.org で [プレビュー版 `0.4.0-preview.2`](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.2) を公開しています。正式版（1.0）までに公開 API が変わる可能性があります。通信試験には模擬機器を使用しています。
 
 | パッケージ | 用途 |
 |---|---|
-| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1) | TCP クライアントとサーバーを使って電文を送受信する |
-| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1) | 機器の応答や通信障害を模擬する |
-| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) | 接続状態や通信履歴をブラウザで確認する（ASP.NET Core 10 が必要） |
+| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.2) | TCP クライアントとサーバーを使って電文を送受信する |
+| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.2) | 機器の応答や通信障害を模擬する |
+| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) | 接続状態や通信履歴をブラウザで確認する（ASP.NET Core 10 が必要） |
 
 次の例では、.NET 10 SDK でコンソールアプリを作成し、本体を追加します。既存のアプリでは、プロジェクトファイルのあるフォルダで最後の 1 行だけを実行してください。インストールにリポジトリのダウンロードは不要です。
 
 ```bash
 dotnet new console -f net10.0 -o FirstDevice
 cd FirstDevice
-dotnet add package Denbun --version 0.4.0-preview.1
+dotnet add package Denbun --version 0.4.0-preview.2
 ```
 
 アプリ内で機器の動作を模擬する場合は、同じフォルダで次のコマンドを実行します。
 
 ```bash
-dotnet add package Denbun.Emulator --version 0.4.0-preview.1
+dotnet add package Denbun.Emulator --version 0.4.0-preview.2
 ```
 
 [監視画面](#監視画面web-ui)を使う場合は `Denbun.WebUI` だけを追加すれば、依存する `Denbun` と `Denbun.Emulator` も自動的にインストールされます。
@@ -1116,7 +1116,7 @@ dotnet run --project samples/Denbun.Sample.Emulator
 アプリのプロジェクトファイルがあるフォルダで次のコマンドを実行します。
 
 ```bash
-dotnet add package Denbun.WebUI --version 0.4.0-preview.1
+dotnet add package Denbun.WebUI --version 0.4.0-preview.2
 ```
 
 [接続・電文送受信の例](#接続電文送受信)の `FirstDevice` では、`client.Start();` の直前に次のコードを追加します。

@@ -20,7 +20,7 @@ Run a simulated video switcher and a TCP client in one console app, then inspect
 ```bash
 dotnet new console -f net10.0 -o DenbunQuickStart
 cd DenbunQuickStart
-dotnet add package Denbun.WebUI --version 0.4.0-preview.1
+dotnet add package Denbun.WebUI --version 0.4.0-preview.2
 ```
 
 **2. Replace the contents of `Program.cs`** with the following code. The client sends `ROUTES` to ask which input is assigned to each output. The switcher and monitoring page each use a free local port (`Port = 0`).
@@ -103,7 +103,7 @@ Show device status in an existing web app or design a dedicated monitoring page.
 dotnet run --project samples/Denbun.Sample.CustomWebUI
 ```
 
-Studio A is a sample in this repository. The monitoring API and JavaScript client for custom dashboards are included in the [unreleased `0.4.0-preview.2`](CHANGELOG.md). The `0.4.0-preview.1` packages on NuGet.org do not include them.
+To build your own dashboard, add [`Denbun.WebUI 0.4.0-preview.2`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) to your app. The Studio A source code is in the `samples` directory of this repository.
 
 ## Supported frameworks
 
@@ -149,26 +149,26 @@ You can [query a device directly](#connecting-and-querying) with `DenbunClient` 
 
 ## Installation
 
-The **first preview (`0.4.0-preview.1`)** is available on NuGet.org. The public API may change before 1.0. We tested communication with simulated devices.
+[Preview `0.4.0-preview.2`](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.2) is available on NuGet.org. The public API may change before 1.0. We tested communication with simulated devices.
 
 | Package | Use |
 |---|---|
-| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.1) | Exchange messages with TCP clients and servers |
-| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.1) | Simulate device responses and communication failures |
-| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.1) | Inspect connections and traffic in a browser (requires ASP.NET Core 10) |
+| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.2) | Exchange messages with TCP clients and servers |
+| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.2) | Simulate device responses and communication failures |
+| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) | Inspect connections and traffic in a browser (requires ASP.NET Core 10) |
 
 Use the .NET 10 SDK to create a console app and add the core library. For an existing app, run only the last command in the directory containing the project file. You can install the packages without cloning this repository.
 
 ```bash
 dotnet new console -f net10.0 -o FirstDevice
 cd FirstDevice
-dotnet add package Denbun --version 0.4.0-preview.1
+dotnet add package Denbun --version 0.4.0-preview.2
 ```
 
 To simulate a device in your app, run this command in the same directory.
 
 ```bash
-dotnet add package Denbun.Emulator --version 0.4.0-preview.1
+dotnet add package Denbun.Emulator --version 0.4.0-preview.2
 ```
 
 For the [monitoring page](#monitoring-page-web-ui), you can install just `Denbun.WebUI`. NuGet installs `Denbun` and `Denbun.Emulator` as dependencies.
@@ -1113,7 +1113,7 @@ Select a client or server and click [Active settings](./docs/images/webui-settin
 Run this command in the directory containing your project file to install the monitoring page.
 
 ```bash
-dotnet add package Denbun.WebUI --version 0.4.0-preview.1
+dotnet add package Denbun.WebUI --version 0.4.0-preview.2
 ```
 
 In the `FirstDevice` [console example](#connecting-and-querying), insert the following code immediately before `client.Start();`.
