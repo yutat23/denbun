@@ -88,7 +88,27 @@ export interface Poll extends Counters {
 }
 
 type AdmissionFailure = Readonly<{ count: number; lastAt: string }>;
+export type EmulatorFault = 'none' | 'silence' | 'delay' | 'invalidReply' | 'disconnect';
+
+export interface Emulator {
+  readonly summary?: string;
+  readonly canSendInvalidReply?: boolean;
+  readonly canFilterOperations?: boolean;
+  readonly status: Readonly<{
+    appliedCount?: number;
+    lastFault?: EmulatorFault;
+    rule: Readonly<{
+      fault?: EmulatorFault;
+      once?: boolean;
+      probabilityPercent: number;
+      delayMilliseconds?: number;
+      operationsOnly?: boolean;
+    }>;
+  }>;
+}
+
 export interface Server extends TargetBase {
+  readonly emulator?: Emulator;
   readonly kind: 'server';
   readonly state: 'running' | 'stopped';
   readonly sessions: readonly Session[];

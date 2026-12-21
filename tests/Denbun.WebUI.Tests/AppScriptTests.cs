@@ -4,7 +4,7 @@ using Jint;
 
 namespace Denbun.Tests;
 
-/// <summary>監視画面の判定の処理を、app.js と client.js から取り出して試す。画面の部品には触れない関数だけを対象にする。</summary>
+/// <summary>標準画面のモジュール読み込みと表示の判定を試す。</summary>
 public class AppScriptTests
 {
   [Fact]
@@ -239,11 +239,28 @@ public class AppScriptTests
 
   internal static void AssertMessageKey(string key) => Assert.Contains(key, MessageKeys.Value);
 
-  private static readonly Lazy<string> Source = new(() =>
+  private static readonly string WebRoot = Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot");
+  private static readonly Lazy<string> Source = new(() => File.ReadAllText(Path.Combine(WebRoot, "app.js")));
+
+  [Fact]
+  public void 標準画面が共有モジュールを読み込んで監視を開始する()
   {
-    var root = Path.Combine(FindRoot(), "src", "Denbun.WebUI", "wwwroot");
-    return File.ReadAllText(Path.Combine(root, "app.js")) + "\n" + File.ReadAllText(Path.Combine(root, "client.js"));
-  });
+    using var engine = new Engine(options => options.EnableModules(WebRoot));
+    engine.Execute(Messages.Value);
+    engine.Execute("""
+        const window = {addEventListener(){}}, location = {hash:''}, navigator = {language:'ja'};
+        const addEventListener = () => {}, setInterval = () => 1, performance = {now: () => 0};
+        const document = {documentElement:{}, getElementById: () => ({addEventListener}), querySelectorAll: () => []};
+        class ResizeObserver { observe() {} }
+        const streams = [];
+        class EventSource {
+          constructor(url) { streams.push(url); }
+          addEventListener() {}
+        }
+        """);
+    engine.Modules.Import("./app.js");
+    Assert.Equal("api/stream", engine.Evaluate("streams.join()").AsString());
+  }
 
   [Fact]
   public void 再試行を終えた機器は手動停止と区別し_タブに警告を残す()
@@ -486,6 +503,60 @@ public class AppScriptTests
 
     // まとめた行は回数、まとめなかった照会は 0
     Assert.True(JsonSerializer.Serialize(counts) == rows, $"{name}: {rows}");
+  }
+
+  [Fact]
+  public void 検索で隠れた応答の前後を連続した照会としてまとめない()
+  {
+    using var engine = Load("isFailed", "missingResponses", "answerOf", "pollQuestion", "groupPolls",
+        "visibleItems", "hasRecord", "entryOf", "matchesPeer", "peerKey", "searchText", "entriesOf");
+    var items = new[] { Poll(1, "4F4B", ("50", 1, 1, false)), Poll(2, "4E47", ("50", 1, 1, false)), Poll(3, "4F4B", ("50", 1, 1, false)) };
+    engine.Execute($$"""
+        const items = {{JsonSerializer.Serialize(items)}};
+        items.forEach((item, i) => item.received[0].text = i === 1 ? 'NG' : 'OK');
+        const snapshot = { getHistory: () => items }, runs = new WeakMap();
+        const selected = '', selectedPeer = '', selectedSession = null;
+        const ui = { search:{value:'OK'}, hidePolls:{}, onlyProblems:{} };
+        """);
+    Assert.Equal("[[1,false],[1,true]]", engine.Evaluate("JSON.stringify(visibleItems(true).map(r => [r.count,r.changed]))").AsString());
+    Assert.Equal(2, engine.Evaluate("visibleItems().length").AsNumber());
+  }
+
+  [Fact]
+  public void 検索に一致しない別の照会の変化で表示中の照会を分割しない()
+  {
+    using var engine = Load("isFailed", "missingResponses", "answerOf", "pollQuestion", "groupPolls");
+    var items = new[]
+    {
+      Poll(1, "4F4B", ("53", 1, 1, false)), Poll(2, "20", ("54", 1, 1, false)),
+      Poll(3, "4F4B", ("53", 1, 1, false)), Poll(4, "21", ("54", 1, 1, false)),
+      Poll(5, "4F4B", ("53", 1, 1, false)),
+    };
+    engine.Execute($"const runs = new WeakMap(), items = {JsonSerializer.Serialize(items)};");
+    Assert.Equal("3", engine.Evaluate("groupPolls(items, i => i.sent[0].hex === '53').map(r => r.count).join()").AsString());
+  }
+
+  [Fact]
+  public void 先頭の照会が間引かれても行の並びを元の開始順に保つ()
+  {
+    using var engine = Load("isFailed", "missingResponses", "answerOf", "pollQuestion", "groupPolls");
+    var items = new[] { Poll(1, "01", ("53", 1, 1, false)), Poll(2, "02", ("54", 1, 1, false)), Poll(3, "01", ("53", 1, 1, false)) };
+    engine.Execute($"const runs = new WeakMap(), items = {JsonSerializer.Serialize(items)}; groupPolls(items);");
+    Assert.Equal("[[1,2],[2,1]]", engine.Evaluate("JSON.stringify(groupPolls(items.slice(1)).map(r => [r.date,r.count]))").AsString());
+  }
+
+  [Fact]
+  public void 応答時間の最大値は実測値を使い全件失敗なら表示しない()
+  {
+    using var engine = Load("renderChart", "formatElapsed", "isFailed", "failureOf", "requestsOf", "CONTROLS", "controlPicture");
+    engine.Execute("""
+        const ui = {chart:{}, chartMax:{}}, hideTip = () => {}, formatMs = () => '';
+        const setChildren = (_, key, render) => render(), h = () => ({style:{}});
+        const op = ms => ({date:new Date(), sent:[], result: {kind:ms == null ? 'failed' : 'completed',ms}});
+        const show = (...times) => { renderChart(times.map(op)); return ui.chartMax.textContent; };
+        """);
+    Assert.Equal("直近3回 最大 0.4 ms", engine.Evaluate("show(0.4,null,0.2)").AsString());
+    Assert.Equal("直近2回 最大 —", engine.Evaluate("show(null,null)").AsString());
   }
 
   [Fact]
@@ -738,9 +809,22 @@ public class AppScriptTests
     var engine = new Engine();
     engine.Execute(Messages.Value);
     engine.Execute("locale = 'ja';");
+    // 内部関数を使う既存の単体試験だけに追加の export を設け、モジュールのスコープは保つ。
+    using var reader = new StreamReader(typeof(DenbunWebUI).Assembly.GetManifestResourceStream("client.js")!);
+    engine.Modules.Add("client", reader.ReadToEnd() +
+        "\nexport { addEntry, indexOperations, removeEntries, peerKey, traceEntries, getPollState, delayedPoll, refreshWarnings };");
+    var client = engine.Modules.Import("client");
     foreach (var name in names)
     {
-      engine.Execute(Extract(name));
+      var value = client.Get(name);
+      if (value.IsUndefined())
+      {
+        engine.Execute(Extract(name));
+      }
+      else
+      {
+        engine.SetValue(name, value);
+      }
     }
 
     return engine;
@@ -752,7 +836,7 @@ public class AppScriptTests
     var function = Regex.Matches(source, $@"^(?:async )?function {Regex.Escape(name)}\(.*?^\}}$", RegexOptions.Multiline | RegexOptions.Singleline);
     var constant = Regex.Matches(source, $@"^const {Regex.Escape(name)} = .*?;$", RegexOptions.Multiline | RegexOptions.Singleline);
     var matches = function.Concat(constant).ToArray();
-    Assert.True(matches.Length == 1, $"app.js と client.js の最上位に {name} がちょうど 1 つ見つかりません({matches.Length} 個)");
+    Assert.True(matches.Length == 1, $"app.js の最上位に {name} がちょうど 1 つ見つかりません({matches.Length} 個)");
     return matches[0].Value;
   }
 

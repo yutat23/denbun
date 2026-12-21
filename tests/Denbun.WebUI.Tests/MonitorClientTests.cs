@@ -39,6 +39,21 @@ public class MonitorClientTests
   }
 
   [Fact]
+  public void 時計が戻っても全体と個別の履歴が記録順で一致する()
+  {
+    using var engine = Load();
+    engine.Execute("""
+        stream.send({reset:true,entries:[
+          entry(1,'connected',{op:null,at:3000}),
+          entry(2,'connected',{op:null,target:'s0',at:2000}),
+          entry(3,'disconnected',{op:null,at:1000})]});
+        const order = id => snapshot().getHistory(id).map(item => item.seq).join();
+        """);
+    Assert.Equal("1,2,3", engine.Evaluate("order()").AsString());
+    Assert.Equal("1,3", engine.Evaluate("order('c0')").AsString());
+  }
+
+  [Fact]
   public void 購読中の差分と履歴の削除と再起動を反映し過去の状態は変更しない()
   {
     using var engine = Load();

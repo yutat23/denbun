@@ -100,7 +100,7 @@ function updateHistory(previous, reset, entries, removed) {
 function historyView(logs) {
   function getHistory(target) {
     if (target != null) return logs.get(target)?.items ?? [];
-    return [...logs.values()].flatMap((log) => log.items).sort((a, b) => a.date - b.date || a.seq - b.seq);
+    return [...logs.values()].flatMap((log) => log.items).sort((a, b) => a.seq - b.seq);
   }
   return { getHistory, trace: (id) => traceEntries(logs, id) };
 }

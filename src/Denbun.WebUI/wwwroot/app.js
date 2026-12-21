@@ -77,16 +77,17 @@ function searchText(item) {
 /** 完了だけが残った場合も、応答電文数から片道送信と照会を区別できれば表示する。 */
 const hasRecord = (item) => item.type !== 'op' || item.sent.length > 0 || item.received.length > 0 || item.result?.responseFrames != null || isFailed(item);
 
-function visibleItems() {
+function visibleItems(group = false) {
   let items = snapshot.getHistory(selected || undefined);
   const query = ui.search.value.trim().toLowerCase();
   items = items.filter((item) => hasRecord(item) && matchesPeer(entryOf(item), selectedPeer, selectedSession)
     // 終わっていない定期照会は、すぐに結果が出るので、出てから見せる
     && !(item.poll && !item.result)
     && !(ui.hidePolls.checked && item.poll && !isFailed(item))
-    && !(ui.onlyProblems.checked && !isProblem(item))
-    && (!query || searchText(item).includes(query)));
-  return items;
+    && !(ui.onlyProblems.checked && !isProblem(item)));
+  // 検索に一致しない応答も変化の判定に使う。保存は一致した記録だけを対象にする。
+  const matches = (item) => !query || searchText(item).includes(query);
+  return group ? groupPolls(items, matches) : items.filter(matches);
 }
 
 const missingResponses = (item, result = item?.result) => result?.responseFrames > (item?.received.length ?? 0);
@@ -115,27 +116,22 @@ function pollQuestion(item) {
  * 応答を比べられない照会は、比べられるものとは分け、変化が分からないことを示す。
  * 行の時刻と並びは、まとまりの最初に合わせる。応答が変わった時刻が分かり、照会のたびに行が入れ替わることもない。
  */
-function groupPolls(items) {
+function groupPolls(items, matches = () => true) {
   const rows = [];
   const answers = new Map();
   const keys = new Set();
-  let groups = new Map(); // 照会 → 続いているまとまり
-  const flush = () => {
-    const starts = [...new Set(groups.values())].flatMap((group) => group.chain);
-    rows.push(...starts.sort((x, y) => x.date - y.date || x.items[0].seq - y.items[0].seq));
-    groups = new Map();
-  };
+  const groups = new Map(); // 照会 → 続いているまとまり
   for (const item of items) {
-    if (!item.poll || isFailed(item)) {
-      flush();
-      rows.push(item);
-      continue;
-    }
-    const question = pollQuestion(item);
-    if (question === null) {
-      // 別の照会を同じ行にまとめると、応答の変化を見落とすので、まとめずに 1 件ずつ出す
-      flush();
-      rows.push(item);
+    const question = item.poll ? pollQuestion(item) : null;
+    if (question === null || isFailed(item)) {
+      if (matches(item)) {
+        groups.clear();
+        rows.push(item);
+      } else if (item.poll) {
+        // 検索で隠れた失敗も同じ照会の連続を切る。識別できないときだけ全照会を区切る。
+        if (question === null) groups.clear();
+        else groups.delete(question);
+      }
       continue;
     }
     const answer = answerOf(item);
@@ -143,24 +139,28 @@ function groupPolls(items) {
     const split = previous !== undefined && previous !== answer;
     const changed = split && previous !== null && answer !== null;
     answers.set(question, answer);
+    if (!matches(item)) {
+      if (split) groups.delete(question);
+      continue;
+    }
     let group = groups.get(question);
     if (!group || split) {
       // 先頭の照会が間引かれても同じ行とみなし、最初の時刻、回数、開いた状態を保つ
       const known = runs.get(item);
-      const run = known && !keys.has(known.key) ? known : { key: `polls ${item.key}`, date: item.date, count: 1, changed, uncompared: answer === null };
+      const run = known && !keys.has(known.key) ? known : { key: `polls ${item.key}`, date: item.date, seq: item.seq, count: 1, changed, uncompared: answer === null };
       keys.add(run.key);
-      group = { ...run, type: 'group', target: item.target, count: run.count - 1, items: [], latest: 0, chain: group?.chain ?? [] };
-      group.chain.push(group);
+      group = { ...run, type: 'group', target: item.target, count: run.count - 1, items: [], latest: 0 };
+      rows.push(group);
       groups.set(question, group);
     }
     group.items.push(item);
     group.count++;
-    runs.set(item, { key: group.key, date: group.date, count: group.count, changed: group.changed, uncompared: group.uncompared });
+    runs.set(item, { key: group.key, date: group.date, seq: group.seq, count: group.count, changed: group.changed, uncompared: group.uncompared });
     group.latest = Math.max(group.latest, item.version);
     group.version = `${group.count} ${group.items[0].key} ${group.latest}`;
   }
-  flush();
-  return rows;
+  // 先頭の記録が間引かれた行も、表示している開始時点の記録番号で並べる。
+  return rows.sort((x, y) => x.seq - y.seq);
 }
 
 /* ---- 書式 ---- */
@@ -404,7 +404,7 @@ function withDays(rows) {
 }
 
 function renderLog() {
-  const all = groupPolls(visibleItems());
+  const all = visibleItems(true);
   // 過去の記録を読んでいる間は、新しい記録が増えても、先頭の行を消さない
   if (!following) limit += Math.max(0, all.length - rowCount);
   rowCount = all.length;
@@ -772,12 +772,13 @@ function renderChart(ops) {
   ui.chart.hidden = ops.length < 2;
   setChildren(ui.bars, ops.map((item) => `${item.key}/${item.seq}/${item.version}`).join(), () => {
     hideTip();
-    const max = Math.max(1, ...ops.filter((item) => !isFailed(item)).map((item) => item.result.ms));
-    ui.chartMax.textContent = msg('recentMax', ops.length, formatElapsed(max));
+    const times = ops.filter((item) => !isFailed(item)).map((item) => item.result.ms);
+    const max = times.length ? Math.max(...times) : null;
+    ui.chartMax.textContent = msg('recentMax', ops.length, max == null ? '—' : formatElapsed(max));
     return ops.map((item) => {
       const failed = isFailed(item);
       const bar = h('i');
-      if (!failed) bar.style.height = `${item.result.ms / max * 100}%`;
+      if (!failed) bar.style.height = `${item.result.ms / (max || 1) * 100}%`;
       const request = requestsOf(item).flatMap((e) => e.messages ?? []).join(' ');
       const result = failed ? `✕ ${failureOf(item.result)}` : formatElapsed(item.result.ms);
       const tip = `${item.date.getMonth() + 1}/${item.date.getDate()} ${formatMs(item.date)}  ${result}\n${request.replace(CONTROLS, controlPicture).slice(0, 80)}`;
@@ -1154,7 +1155,7 @@ const CONTROL_NAMES = { 0: 'NUL', 2: 'STX', 3: 'ETX', 4: 'EOT', 5: 'ENQ', 6: 'AC
 const named = (text) => text.replace(CONTROLS, (c) => `<${CONTROL_NAMES[c.charCodeAt(0)] ?? pad(c.charCodeAt(0).toString(16).toUpperCase())}>`);
 
 function save() {
-  const entries = visibleItems().flatMap(entriesOf).sort((x, y) => x.date - y.date || x.seq - y.seq);
+  const entries = visibleItems().flatMap(entriesOf).sort((x, y) => x.seq - y.seq);
   saveEntries(entries);
 }
 
