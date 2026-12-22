@@ -40,7 +40,7 @@ Studio A and the emulator sample both use port 8081 by default. Stop Studio A fi
 To add the emulator to your own project, run this command in its directory.
 
 ```bash
-dotnet add package Denbun.Emulator --version 0.4.0-preview.2
+dotnet add package Denbun.Emulator --version 0.4.0-preview.3
 ```
 
 Run commands that reference `samples/` from the repository root with the .NET 10 SDK. This sample runs without a physical device.
@@ -71,7 +71,7 @@ Select a client or server and click [Active settings](images/webui-settings-en.p
 Run this command in the directory containing your project file to install the monitoring page.
 
 ```bash
-dotnet add package Denbun.WebUI --version 0.4.0-preview.2
+dotnet add package Denbun.WebUI --version 0.4.0-preview.3
 ```
 
 In the `FirstDevice` [console example](../README.md#connecting-and-querying), insert the following code immediately before `client.Start();`.

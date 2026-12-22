@@ -12,7 +12,7 @@
     <PackageReleaseNotes>$(PackageProjectUrl)/blob/main/CHANGELOG.md</PackageReleaseNotes>
     <EnablePackageValidation>true</EnablePackageValidation>
     <!-- 公開済みの版と比べ、意図しない破壊的変更をパッケージ作成時に見つける。公開したら、次の開発でその版に更新する -->
-    <PackageValidationBaselineVersion>0.4.0-preview.2</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.4.0-preview.3</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>

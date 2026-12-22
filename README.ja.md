@@ -37,17 +37,17 @@ Console.WriteLine(reply.Text);
 
 ## インストール
 
-NuGet.org で [プレビュー版 `0.4.0-preview.2`](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.2) を公開しています。正式版（1.0）までに公開 API が変わる可能性があります。通信試験には模擬機器を使用しています。
+NuGet.org で [プレビュー版 `0.4.0-preview.3`](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.3) を公開しています。正式版（1.0）までに公開 API が変わる可能性があります。通信試験には模擬機器を使用しています。
 
 | パッケージ | 用途 |
 |---|---|
-| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.2) | TCP クライアントとサーバーを使って電文を送受信する |
-| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.2) | 機器の応答や通信障害を模擬する |
-| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) | 接続状態や通信履歴をブラウザで確認する（ASP.NET Core 10 が必要） |
+| [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.3) | TCP クライアントとサーバーを使って電文を送受信する |
+| [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.3) | 機器の応答や通信障害を模擬する |
+| [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.3) | 接続状態や通信履歴をブラウザで確認する（ASP.NET Core 10 が必要） |
 
 [監視画面](#監視画面web-ui)を使う場合は `Denbun.WebUI` だけを追加すれば、依存する `Denbun` と `Denbun.Emulator` も自動的にインストールされます。
 
-既存のプロジェクトで本体だけを使う場合は、プロジェクトのフォルダで `dotnet add package Denbun --version 0.4.0-preview.2` を実行します。
+既存のプロジェクトで本体だけを使う場合は、プロジェクトのフォルダで `dotnet add package Denbun --version 0.4.0-preview.3` を実行します。
 
 ## クイックスタート
 
@@ -58,7 +58,7 @@ NuGet.org で [プレビュー版 `0.4.0-preview.2`](https://github.com/yutat23/
 ```bash
 dotnet new console -f net10.0 -o DenbunQuickStart
 cd DenbunQuickStart
-dotnet add package Denbun.WebUI --version 0.4.0-preview.2
+dotnet add package Denbun.WebUI --version 0.4.0-preview.3
 ```
 
 **2.** 作成したプロジェクトの `Program.cs` を次のコードに置き換えます。この模擬機器は `ROUTES` のみを受け付け、クライアントが `ROUTES` を送信すると各出力に割り当てられた入力番号 `1,2,3,4` を `:OK\n` 終端付きで返します。
@@ -119,7 +119,7 @@ dotnet run
 ```bash
 dotnet new console -f net10.0 -o FirstDevice
 cd FirstDevice
-dotnet add package Denbun --version 0.4.0-preview.2
+dotnet add package Denbun --version 0.4.0-preview.3
 ```
 
 次に、`FirstDevice` の `Program.cs` を次のコードに置き換えます。コード内の仮の IP アドレス、ポート番号、送信する電文、送受信の終端は、接続する機器の通信仕様に合わせて書き換えてください。

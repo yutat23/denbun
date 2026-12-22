@@ -40,7 +40,7 @@ Studio A とエミュレータのサンプルはどちらも既定でポート 8
 自分のプロジェクトにエミュレータを追加する場合は、そのフォルダで次のコマンドを実行します。
 
 ```bash
-dotnet add package Denbun.Emulator --version 0.4.0-preview.2
+dotnet add package Denbun.Emulator --version 0.4.0-preview.3
 ```
 
 `samples/` を指定するコマンドは、.NET 10 SDK を使ってリポジトリのルートで実行します。
@@ -73,7 +73,7 @@ dotnet run --project samples/Denbun.Sample.Emulator
 アプリのプロジェクトファイルがあるフォルダで次のコマンドを実行します。
 
 ```bash
-dotnet add package Denbun.WebUI --version 0.4.0-preview.2
+dotnet add package Denbun.WebUI --version 0.4.0-preview.3
 ```
 
 [接続・電文送受信の例](../README.ja.md#接続電文送受信)の `FirstDevice` では、`client.Start();` の直前に次のコードを追加します。
