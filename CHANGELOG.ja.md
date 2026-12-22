@@ -2,6 +2,13 @@
 
 [English](./CHANGELOG.md) | 日本語
 
+## 0.4.0-preview.3（未公開）
+
+### Denbun
+
+- 接続直後に相手が切断すると、`DenbunServer` が新しい接続を受け付けなくなることがある問題を修正しました。macOS で再現し、発生後も `IsRunning` は `true` のままでした。
+- 接続直後の切断で `IOException` が発生した場合も、`DenbunClient` がホスト名の次のアドレス候補を試すようにしました。
+
 ## 0.4.0-preview.2（2026-12-21）
 
 NuGet.org で [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.2)、[`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.2)、[`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.2) を公開しました。[GitHub リリース](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.2)
