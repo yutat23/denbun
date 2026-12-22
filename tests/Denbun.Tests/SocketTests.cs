@@ -70,6 +70,24 @@ public class SocketTests
     Assert.All(sockets, s => Assert.True(s.SafeHandle.IsClosed));
   }
 
+  [Fact]
+  public async Task 接続直後に切断された候補の次を試す()
+  {
+    using var device = new FakeDevice();
+    var sockets = new List<Socket>();
+    using var wire = await ConnectAsync(device.Port, (socket, endpoint) =>
+    {
+      sockets.Add(socket);
+      // 未接続のまま成功を返し、NetworkStream の作成を IOException で失敗させる
+      return sockets.Count == 1 ? Task.CompletedTask : socket.ConnectAsync(endpoint);
+    });
+    using var link = await device.AcceptAsync();
+    await wire.WriteAsync("OK"u8.ToArray());
+    await link.ExpectAsync("OK");
+    Assert.Equal(2, sockets.Count);
+    Assert.True(sockets[0].SafeHandle.IsClosed);
+  }
+
   private static Task<Wire> ConnectAsync(int port, Func<Socket, IPEndPoint, Task> connect, CancellationToken token = default)
       => Wire.ConnectAddressesAsync([IPAddress.Loopback, IPAddress.Loopback], port, TimeSpan.FromSeconds(2),
           Stopwatch.StartNew(), null, NullLogger.Instance, token, connect);

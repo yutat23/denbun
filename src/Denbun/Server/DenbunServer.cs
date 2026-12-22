@@ -54,7 +54,11 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
   private readonly Dictionary<RegistrationResult, WarningThrottle> _registrationWarnings =
       Enum.GetValues(typeof(RegistrationResult)).Cast<RegistrationResult>()
           .ToDictionary(result => result, _ => new WarningThrottle(RefusalWarningInterval));
+  private readonly WarningThrottle _acceptErrors = new(RefusalWarningInterval);
   private volatile bool _disposed;
+
+  /// <summary>受け付けたソケットから接続を作る処理。試験で失敗を起こすために差し替える。</summary>
+  internal Func<Socket, Wire> CreateWire { get; set; }
 
   /// <summary>サーバーを作る。待ち受けは <see cref="StartAsync"/> を呼ぶまで始めない。</summary>
   /// <exception cref="ArgumentException">設定に誤りがある場合。</exception>
@@ -69,6 +73,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
     _logger = new SafeLogger(logger ?? NullLogger<DenbunServer>.Instance, _options.SuppressMessageContent);
     _trace = new TraceSource(this, _logger);
     Port = _options.Port;
+    CreateWire = socket => new Wire(socket, _options.TcpKeepAlive, _logger);
   }
 
   /// <summary>相手が接続したときに呼ばれる。登録を使う場合は登録が完了してから呼ばれる。</summary>
@@ -348,12 +353,33 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
       {
         Accept(listener, socket, handler);
       }
-      catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+      catch (Exception ex)
       {
-        // 受け付けた直後に相手が切断した
-        _logger.LogDebug(ex, "{Name}: The peer disconnected immediately", Name);
+        // 接続 1 本の失敗で、待ち受けそのものを終わらせない。セッションを始める前の失敗なので、ここで閉じる
         socket.Dispose();
+        LogAcceptFailure(ex);
       }
+    }
+  }
+
+  private void LogAcceptFailure(Exception exception)
+  {
+    // 受け付けた直後に相手が切断した。NetworkStream は、切断済みのソケットを IOException で拒む
+    if (exception is SocketException or ObjectDisposedException or IOException)
+    {
+      _logger.LogDebug(exception, "{Name}: The peer disconnected immediately", Name);
+      return;
+    }
+
+    // 接続のたびに繰り返すことがあるので、エラーは一定の間隔に 1 回にまとめる
+    var failures = _acceptErrors.Record();
+    if (failures == 0)
+    {
+      _logger.LogDebug(exception, "{Name}: Could not set up the accepted connection", Name);
+    }
+    else
+    {
+      _logger.LogError(exception, "{Name}: Could not set up the accepted connection ({Failures} since the last error)", Name, failures);
     }
   }
 
@@ -367,7 +393,7 @@ public sealed class DenbunServer : IAsyncDisposable, IDisposable
 
   private void Accept(Socket listener, Socket socket, Func<Session, Frame, CancellationToken, Task<Reply>> handler)
   {
-    var wire = new Wire(socket, _options.TcpKeepAlive, _logger);
+    var wire = CreateWire(socket);
     var isFull = false;
     lock (_gate)
     {

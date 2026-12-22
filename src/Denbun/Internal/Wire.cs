@@ -168,8 +168,9 @@ internal sealed class Wire : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         last = Expired();
       }
-      catch (SocketException ex)
+      catch (Exception ex) when (ex is SocketException or IOException)
       {
+        // 接続した直後に相手が切断すると、NetworkStream の作成が IOException になることがある
         cancellationToken.ThrowIfCancellationRequested();
         last = ex;
       }

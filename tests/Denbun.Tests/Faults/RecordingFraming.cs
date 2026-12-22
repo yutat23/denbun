@@ -10,7 +10,9 @@ internal sealed record DecodedFrame(int Decoder, int Read, string Text);
 /// 実際の切り出し方に処理を任せながら、読み取りの単位を記録する。
 /// TCP では 1 回の書き込みが 1 回の読み取りになるとは限らないので、同じ読み取りで届いたことを試験で確かめるのに使う。
 /// </summary>
-internal sealed class RecordingFraming(Framing inner) : Framing
+/// <param name="inner">実際の切り出し方。</param>
+/// <param name="creating">接続ごとの受信状態を作る前に、何番目かを渡して呼ぶ。例外を投げると、作成に失敗する。</param>
+internal sealed class RecordingFraming(Framing inner, Action<int>? creating = null) : Framing
 {
   private readonly ConcurrentQueue<DecodedFrame> _frames = new();
   private int _decoders;
@@ -33,7 +35,12 @@ internal sealed class RecordingFraming(Framing inner) : Framing
 
   public override IReadOnlyList<string> ReceiveTerminators => inner.ReceiveTerminators;
 
-  internal override FrameDecoder CreateDecoder() => new Decoder(this, inner.CreateDecoder(), Interlocked.Increment(ref _decoders));
+  internal override FrameDecoder CreateDecoder()
+  {
+    var id = Interlocked.Increment(ref _decoders);
+    creating?.Invoke(id);
+    return new Decoder(this, inner.CreateDecoder(), id);
+  }
 
   private sealed class Decoder(RecordingFraming owner, FrameDecoder inner, int id) : FrameDecoder
   {
