@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Xml.Linq;
 
-/// <summary>両 OS で同じ配布候補を確認する。リポジトリ直下から実行する。</summary>
+/// <summary>全 OS で同じ配布候補を確認する。リポジトリ直下から実行する。</summary>
 internal static class PackageContents
 {
   public static void Verify(string commit)

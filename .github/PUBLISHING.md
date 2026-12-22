@@ -1,6 +1,6 @@
 # NuGet.org への公開
 
-[`Publish to NuGet`](https://github.com/yutat23/denbun/actions/workflows/publish.yml) は、Windows と Linux の試験に合格した 3 パッケージを再ビルドせずに公開します。起動は手動です。通常の push、タグの作成、GitHub Release の公開では起動しません。
+[`Publish to NuGet`](https://github.com/yutat23/denbun/actions/workflows/publish.yml) は、Windows、Linux、macOS の試験に合格した 3 パッケージを再ビルドせずに公開します。起動は手動です。通常の push、タグの作成、GitHub Release の公開では起動しません。
 
 ## 初回設定
 
@@ -26,7 +26,7 @@
 1. `Directory.Build.props` のバージョンと日英の変更履歴を確認し、`main` への push で [CI](https://github.com/yutat23/denbun/actions/workflows/ci.yml) を成功させます。実行の URL で `/actions/runs/` の直後にある数値が実行 ID です。[検証済みの成果物](../tests/Denbun.PackageTests/README.md) の保存期間は 30 日間です。
 2. **Publish to NuGet → Run workflow** で `main` を選択し、`ci_run_id` に CI の実行 ID、`version` に先頭の `v` を除いたバージョンを入力します。`publish` のチェックを外して実行し、`verify` ジョブのコミットと対象ファイルを確認します。この段階では NuGet.org の認証や送信は行いません。
 3. 公開する場合だけ、同じ実行 ID とバージョンで `publish` にチェックを入れて実行します。本体、エミュレータ、監視画面の順で未公開のものを送信します。ポリシーの設定が必要なのはこの段階です。
-4. NuGet.org の検証が完了したら、公開ページと空のキャッシュからの復元を確認します。リリースタグは配布物の作成元コミットに付けます。
+4. NuGet.org の検証が完了したら、公開ページと空のキャッシュからの復元を確認します。リリースタグは配布物の作成元コミットに付けます。次の開発を始めるときに、`src/Directory.Build.props` の `PackageValidationBaselineVersion` を公開した版に更新します。
 
 GitHub CLI からも実行できます。次の例は公開済みの初回プレビュー版の照合専用で、該当する CI 成果物の保存期間内だけ使えます。
 
