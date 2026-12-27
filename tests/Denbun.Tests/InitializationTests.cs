@@ -999,21 +999,32 @@ public class InitializationTests
   public async Task 初期化中の送信にも_送信の間隔を空ける()
   {
     using var device = new FakeDevice();
+    var interval = TimeSpan.FromMilliseconds(300);
+    // 送信の記録は書き込みを開始した直後、次の間隔を数え始める前に残る。
+    var sends = new ConcurrentQueue<long>();
+    var logger = new CallbackLogger<DenbunClient>(message =>
+    {
+      if (message.Contains("Initialization: sending ", StringComparison.Ordinal))
+      {
+        sends.Enqueue(Stopwatch.GetTimestamp());
+      }
+    });
     await using var client = Create(device, async (s, ct) =>
     {
       await s.SendAsync("USER", ct);
       await s.SendRawAsync("PASS\r"u8.ToArray(), ct);
       await s.ReceiveAsync(ct);
-    }, o => o.SendInterval = TimeSpan.FromMilliseconds(300));
+    }, o => o.SendInterval = interval, logger);
     client.Start();
     using var link = await device.AcceptAsync();
 
     Assert.Equal("USER", await link.ReadAsync());
-    var watch = Stopwatch.StartNew();
     Assert.Equal("PASS", await link.ReadAsync());
-    Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(5));
     await link.WriteAsync("OK\r");
     await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
+    Assert.True(sends.TryDequeue(out var first));
+    Assert.True(sends.TryDequeue(out var second));
+    Assert.InRange(Stopwatch.GetElapsedTime(first, second), interval, TimeSpan.FromSeconds(5));
   }
 
   [Theory]
@@ -1097,6 +1108,21 @@ public class InitializationTests
     using var link = await device.AcceptAsync();
     await Wait.UntilAsync(() => client.State == ConnectionState.Stopped, "初期化期限切れ");
     Assert.Equal(ConnectFailureKind.InitializationTimeout, client.GetSnapshot().LastConnectFailure);
+  }
+
+  [Fact]
+  public async Task 初期化の送信間隔の残りが1ミリ秒未満でもタイマーで待機する()
+  {
+    var interval = TimeSpan.FromMilliseconds(10);
+    var clock = new Queue<TimeSpan>([interval - TimeSpan.FromTicks(1), interval]);
+    var waits = new List<TimeSpan>();
+    await InitializationSession.WaitToWriteAsync(TimeSpan.Zero, interval, Wait.Limit,
+        clock.Dequeue, () => false, (delay, _) =>
+        {
+          waits.Add(delay);
+          return Task.CompletedTask;
+        }, CancellationToken.None);
+    Assert.Equal([TimeSpan.FromMilliseconds(1)], waits);
   }
 
   [Fact]

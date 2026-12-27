@@ -30,31 +30,30 @@ internal sealed partial class Connection
   /// <summary>最後の書き込みか応答から、<see cref="ClientOptions.SendInterval"/> が過ぎるまで待つ。</summary>
   private async Task WaitForIntervalAsync()
   {
-    while (true)
+    // 新しい接続の最初の電文は待たない。応答が届くと待つ時間が延びるので、起きるたびに確かめる。
+    while (TimeSinceLastActivity is { } elapsed && elapsed < _options.SendInterval)
     {
-      TimeSpan remaining;
+      await Task.Delay(Timeouts.DelayMilliseconds(_options.SendInterval - elapsed), _closing.Token).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>最後の書き込み完了か応答受信からの経過時間。どちらもなければ null。</summary>
+  internal TimeSpan? TimeSinceLastActivity
+  {
+    get
+    {
       lock (_gate)
       {
-        // 新しい接続の最初の電文は待たない
-        remaining = GetRemainingInterval();
+        return ElapsedSinceActivity();
       }
-
-      if (remaining <= TimeSpan.Zero)
-      {
-        return;
-      }
-
-      // 待っている間に応答が届くと、さらに延びる
-      await Task.Delay((int)Math.Ceiling(remaining.TotalMilliseconds), _closing.Token).ConfigureAwait(false);
     }
   }
 
   /// <summary>書き込みを終えたか、応答を受け取った。ロックの中で呼ぶ。</summary>
   private void Touch() => _lastActivity = _age.Elapsed;
 
-  /// <summary>次の電文を書き始められるまでの時間。ロックの中で呼ぶ。</summary>
-  private TimeSpan GetRemainingInterval()
-      => _lastActivity is { } last ? last + _options.SendInterval - _age.Elapsed : TimeSpan.Zero;
+  // ロックの中で呼ぶ。
+  private TimeSpan? ElapsedSinceActivity() => _age.Elapsed - _lastActivity;
 
   /// <summary>
   /// 間隔を空けて書き込みを始める。応答の受信と同じロックの中で間隔を確かめて書き始めるので、
@@ -84,7 +83,7 @@ internal sealed partial class Connection
           throw new OperationCanceledException();
         }
 
-        if (GetRemainingInterval() > TimeSpan.Zero)
+        if (ElapsedSinceActivity() < _options.SendInterval)
         {
           continue;
         }
@@ -148,7 +147,7 @@ internal sealed partial class Connection
           Touch();
         }
 
-        exchange.Operation.WrittenMessages += exchange.IsSplit ? 1 : exchange.Operation.Messages.Count;
+        exchange.Operation.WrittenMessages += exchange.IsSplit ? 1 : exchange.Operation.Parts.Count;
         if (exchange.IsSplit)
         {
           // 途中で切れても、書き込めた電文は数える

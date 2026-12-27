@@ -341,14 +341,26 @@ public class ConnectionSettingsTests
   public async Task 接続直後の照会を無効にすると初回と再接続の両方で間隔を待つ()
   {
     using var device = new FakeDevice();
-    await using var client = new DenbunClient(Create.Options(device.Port, o => o.PollOnConnect = false));
-    using var poll = client.Poll(Request.Create("P").Parse(r => r.Last.Text), TimeSpan.FromMilliseconds(400), (_, _) => Task.CompletedTask);
+    var interval = TimeSpan.FromMilliseconds(400);
+    var starts = new ConcurrentQueue<long>();
+    await using var client = new DenbunClient(Create.Options(device.Port, o =>
+    {
+      o.PollOnConnect = false;
+      // 機器の AcceptAsync が再開する時刻に依存せず、接続ごとに初期化の終了から測る。
+      o.InitializeAsync = (_, _) =>
+      {
+        starts.Enqueue(Stopwatch.GetTimestamp());
+        return Task.CompletedTask;
+      };
+    }));
+    using var poll = client.Poll(Request.Create("P").Parse(r => r.Last.Text), interval, (_, _) => Task.CompletedTask);
     client.Start();
     for (var i = 1; i <= 2; i++)
     {
       using var link = await device.AcceptAsync();
-      await link.AssertSilentAsync(120);
       Assert.Equal("P", await link.ReadAsync());
+      Assert.True(starts.TryDequeue(out var start));
+      Assert.InRange(Stopwatch.GetElapsedTime(start), interval, Wait.Limit);
       await link.WriteAsync("OK\r");
       await Wait.UntilAsync(() => client.GetPolls()[0].SuccessCount == i, "結果を反映");
     }

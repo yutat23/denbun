@@ -131,7 +131,7 @@ internal abstract class Poller(DenbunClient client, PollSnapshot initial, ILogge
             return (connection, _snapshot.Interval);
           }
 
-          delayMs = (int)Math.Ceiling(delay.TotalMilliseconds);
+          delayMs = Timeouts.DelayMilliseconds(delay);
         }
       }
 

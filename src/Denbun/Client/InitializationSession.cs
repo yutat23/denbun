@@ -367,6 +367,7 @@ public sealed class InitializationSession
         throw new ObjectDisposedException(nameof(InitializationSession));
       }
 
+      cancellationToken.ThrowIfCancellationRequested();
       var now = elapsed();
       if (GetWriteDelay(lastActivity, interval, now, timeout) is not { } wait)
       {
@@ -381,7 +382,7 @@ public sealed class InitializationSession
         return;
       }
 
-      await delay(wait, cancellationToken).ConfigureAwait(false);
+      await delay(TimeSpan.FromMilliseconds(Timeouts.DelayMilliseconds(wait)), cancellationToken).ConfigureAwait(false);
     }
   }
 
