@@ -121,8 +121,13 @@ internal sealed class Operation
   /// <summary>送信を始めたか。<see cref="OperationQueue"/> のロックの中だけで読み書きする。</summary>
   public bool IsStarted { get; set; }
 
+  /// <summary>列のロック内で使う。取り出し後は List が null になる。</summary>
+  public LinkedListNode<Operation>? QueueNode { get; set; }
+
+  public TimeSpan RemainingQueueTime => QueueTimeout - _waiting.Elapsed;
+
   /// <summary>通知の処理が遅れていても、期限切れやキャンセルの後に送り始めないための確認。</summary>
-  public bool IsWithdrawn => CancellationToken.IsCancellationRequested || _waiting.Elapsed >= QueueTimeout;
+  public bool IsWithdrawn => CancellationToken.IsCancellationRequested || RemainingQueueTime <= TimeSpan.Zero;
 
   /// <summary><see cref="Parse"/> の戻り値で完了する。</summary>
   public Task<object?> Completion => _completion.Task;
