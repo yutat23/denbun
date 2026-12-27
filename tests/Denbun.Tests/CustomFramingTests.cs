@@ -66,6 +66,28 @@ public class CustomFramingTests
   }
 
   [Fact]
+  public void 全バイトの表示は制御文字とバックスラッシュだけを16進表記にする()
+  {
+    var data = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+    var expected = string.Concat(data.Select(b => b is >= 32 and <= 126 && b != 92 ? ((char)b).ToString() : $"\\x{b:X2}"));
+    Assert.Equal(expected, ControlText.EscapeBytes(data));
+  }
+
+  [Fact]
+  public void 大きなバイナリ電文の表示変換の失敗は送信待ちに入る前に返す()
+  {
+    // 実際に文字列の上限を超えるデータを割り当てずに、表示長の計算での失敗を再現する。
+    var framing = new Faults.RecordingFraming(TypeD, describing: () => throw new OverflowException());
+    var large = OutgoingMessage.FromData(new byte[Framing.DefaultMaxFrameBytes + 1]);
+    Assert.Throws<OverflowException>(() => new Operation([large], framing));
+
+    // 通常のサイズならログやトレースを使わない限り表示用の変換は行わない。
+    var small = new Operation([OutgoingMessage.FromData([0])], framing);
+    Assert.Single(small.Data);
+    Assert.Throws<OverflowException>(() => small.Messages);
+  }
+
+  [Fact]
   public void 長さが分かった後は_同じ電文について再び尋ねない()
   {
     var calls = 0;

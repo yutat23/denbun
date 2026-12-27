@@ -243,7 +243,7 @@ internal sealed partial class Connection
 
     if (written && !exchange.IsSplit)
     {
-      _monitor.Sent(operation.Messages);
+      _monitor.Sent(operation.Parts.Count);
     }
 
     // 応答を受け取った直後に切れた場合は、応答を優先する。

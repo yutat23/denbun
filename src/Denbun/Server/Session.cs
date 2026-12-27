@@ -329,7 +329,7 @@ public sealed partial class Session
           }
           decoder.ClearPending();
           var trace = new RequestTrace(frame.Sequence);
-          Log("Received", frame.ToString());
+          Log("Received", frame);
           Trace(TraceKind.Received, e =>
           {
             e.Frame = frame;
@@ -365,11 +365,11 @@ public sealed partial class Session
       _wire.StopMonitoring();
       decoder.ClearPending();
       _incompleteData = decoder.GetIncompleteData();
-      if (_incompleteData is not null)
+      if (_incompleteData is not null && _logger.IsEnabled(LogLevel.Warning))
       {
         _logger.LogWarning(
             "{Name}: Session {Id} had data without a terminator. Check the peer's terminator settings: {Data}",
-            _options.Name, Id, ControlText.Escape(_incompleteData));
+            _options.Name, Id, _options.SuppressMessageContent ? null : ControlText.Escape(_incompleteData));
       }
 
       Volatile.Write(ref _receiving, 0);
@@ -477,11 +477,12 @@ public sealed partial class Session
     });
   }
 
-  private void Log(string direction, string text)
+  private void Log(string direction, object message)
   {
     if (_logger.IsEnabled(_messageLevel))
     {
-      _logger.Log(_messageLevel, "{Name}: Session {Id} {Direction} {Message}", _options.Name, Id, direction, ControlText.Escape(text));
+      var text = _options.SuppressMessageContent ? null : ControlText.Escape(message.ToString()!);
+      _logger.Log(_messageLevel, "{Name}: Session {Id} {Direction} {Message}", _options.Name, Id, direction, text);
     }
   }
 }
