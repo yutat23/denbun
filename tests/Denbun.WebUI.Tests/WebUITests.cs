@@ -944,11 +944,18 @@ public class WebUITests
     Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
   }
 
+  // ホストの試験と同様、テスト用の構成ではファイル変更の監視を行わない。
+  private static WebApplicationBuilder CreateWebBuilder()
+  {
+    var builder = WebApplication.CreateSlimBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    return builder;
+  }
+
   [Fact]
   public async Task 監視専用のパスには標準画面も操作も公開せず_標準画面と履歴を共有できる()
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddDenbunWebUI(o =>
     {
       o.AllowSend = o.AllowEmulatorControl = true;
@@ -996,8 +1003,7 @@ public class WebUITests
   [Fact]
   public async Task 監視データとクライアントの全経路にホストの認可を適用する()
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddAuthentication("test").AddCookie("test");
     builder.Services.AddAuthorization();
     builder.Services.AddDenbunWebUI();
@@ -1015,8 +1021,7 @@ public class WebUITests
   [Fact]
   public async Task 監視を無効にした場合は監視専用のパスも登録しない()
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddDenbunWebUI(o => o.Enabled = false);
     await using var app = builder.Build();
     app.MapDenbunMonitor();
@@ -1031,8 +1036,7 @@ public class WebUITests
   [InlineData(true, "on")]
   public async Task アプリの中で公開した画面からは_認証された人だけが操作用トークンなしで送信できる(bool isAuthenticated, string expected)
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddDenbunWebUI(o => o.AllowSend = true);
     await using var app = builder.Build();
     app.Use((context, next) =>
@@ -1320,7 +1324,7 @@ public class WebUITests
   [Fact]
   public async Task 監視画面の登録後に差し替えたシングルトンも監視する()
   {
-    var builder = Host.CreateApplicationBuilder();
+    var builder = Host.CreateApplicationBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
     var services = builder.Services;
     services.AddSingleton<DenbunServer>(_ => throw new InvalidOperationException("置換前の登録"));
     services.AddDenbunWebUI();

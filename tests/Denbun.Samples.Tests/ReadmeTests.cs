@@ -597,7 +597,10 @@ public sealed class ReadmeTests
 
           """);
 
-      await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))), "--contentRoot", folder.FullName);
+      // 設定は起動時に一度だけ読む。削除する一時フォルダを監視すると、
+      // macOS で変更通知の再登録が繰り返され、テストが終了しないことがある。
+      await RunAsync(Compile(("Program.cs", program), ("Switcher.cs", Switcher(readme))),
+          "--contentRoot", folder.FullName, "--hostBuilder:reloadConfigOnChange", "false");
 
       Assert.Equal(["PATCH 7 TO 1"], stub.Received);
     }
