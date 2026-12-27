@@ -88,6 +88,23 @@ public class CustomFramingTests
   }
 
   [Fact]
+  public void バッファを移動し拡張しても判定済みの長さを保持する()
+  {
+    var calls = 0;
+    var framing = Framing.Custom(b =>
+    {
+      calls++;
+      return b[0] == 1 ? 800 : 2000;
+    });
+    var first = Enumerable.Repeat((byte)1, 800).ToArray();
+    var second = Enumerable.Repeat((byte)2, 2000).ToArray();
+    var frames = Decode(framing, [.. first, .. second[..200]], second[200..500], second[500..]);
+    Assert.Equal(2, calls);
+    Assert.Equal(first, frames[0].Payload.ToArray());
+    Assert.Equal(second, frames[1].Payload.ToArray());
+  }
+
+  [Fact]
   public void 長さが分かった後は_同じ電文について再び尋ねない()
   {
     var calls = 0;

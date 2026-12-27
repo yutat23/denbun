@@ -74,7 +74,9 @@ internal sealed class RecordingFraming(Framing inner, Action<int>? creating = nu
 
     public override int Buffered => inner.Buffered;
 
-    public override byte[] TakeRemaining() => inner.TakeRemaining();
+    internal override void Consume(int count) => inner.Consume(count);
+
+    internal override void TrimBuffer() => inner.TrimBuffer();
 
     public override string? GetIncompleteData() => inner.GetIncompleteData();
   }

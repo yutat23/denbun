@@ -7,6 +7,7 @@ internal sealed class DelimitedFraming : Framing
   private readonly Encoding _encoding;
   private readonly Terminator _send;
   private readonly Terminator[] _receive;
+  private readonly byte[] _firstBytes;
   private readonly int _maxFrameBytes;
 
   public DelimitedFraming(Encoding encoding, string send, IReadOnlyList<string>? receive, int maxFrameBytes)
@@ -44,6 +45,13 @@ internal sealed class DelimitedFraming : Framing
 
     // 同じ位置で一致した候補のうち、最初に見つかったものが最長になるように並べる
     Array.Sort(_receive, static (x, y) => y.Bytes.Length.CompareTo(x.Bytes.Length));
+    _firstBytes = _receive.Select(static t => t.Bytes[0]).Distinct().ToArray();
+    foreach (var candidate in _receive)
+    {
+      // CR と CRLF などが重なる場合、分割位置によらず Frame には最短の終端を渡す。
+      candidate.ReportedText = _receive.Last(t => candidate.Bytes.AsSpan().StartsWith(t.Bytes)).Text;
+      candidate.CanExtend = _receive.Any(t => t.Bytes.Length > candidate.Bytes.Length && t.Bytes.AsSpan().StartsWith(candidate.Bytes));
+    }
     _maxFrameBytes = maxFrameBytes;
   }
 
@@ -54,16 +62,17 @@ internal sealed class DelimitedFraming : Framing
       throw new ArgumentNullException(nameof(text));
     }
 
-    var body = _encoding.GetBytes(text);
+    var bodyLength = _encoding.GetByteCount(text);
     var end = terminator is null ? _send : CreateTerminator(terminator, nameof(terminator));
 
-    var result = new byte[body.Length + end.Bytes.Length];
-    body.CopyTo(result, 0);
-    end.Bytes.CopyTo(result, body.Length);
+    var result = new byte[checked(bodyLength + end.Bytes.Length)];
+    _encoding.GetBytes(text, 0, text.Length, result, 0);
+    end.Bytes.CopyTo(result, bodyLength);
 
     // 本文に終端が混ざると、1 件のつもりの送信が相手には複数件に見え、応答の対応が崩れる。
     // 本文の末尾と終端の先頭がつながって終端に見える場合もあるため、つなげた後で調べる
-    if (result.AsSpan().IndexOf(end.Bytes) != body.Length || (uint)result.AsSpan().IndexOf(_send.Bytes) < (uint)body.Length)
+    if (result.AsSpan().IndexOf(end.Bytes) != bodyLength
+        || (end != _send && (uint)result.AsSpan().IndexOf(_send.Bytes) < (uint)bodyLength))
     {
       throw new ArgumentException(
           "The message body contains a terminator. Omit the terminator because it is appended automatically. " +
@@ -95,7 +104,8 @@ internal sealed class DelimitedFraming : Framing
       throw new ArgumentException("A terminator cannot be empty.", parameterName);
     }
 
-    return new Terminator(text, _encoding.GetBytes(text));
+    var bytes = _encoding.GetBytes(text);
+    return bytes.Length > 0 ? new Terminator(text, bytes) : throw new ArgumentException("A terminator cannot be empty.", parameterName);
   }
 
   private sealed class Terminator(string text, byte[] bytes)
@@ -103,35 +113,19 @@ internal sealed class DelimitedFraming : Framing
     public string Text { get; } = text;
 
     public byte[] Bytes { get; } = bytes;
+
+    public string ReportedText { get; set; } = text;
+
+    public bool CanExtend { get; set; }
   }
 
   private sealed class Decoder(DelimitedFraming framing) : FrameDecoder
   {
-    private byte[] _buffer = new byte[1024];
-    private int _start;
-    private int _end;
-
-    // _start から何バイト目まで、終端が始まらないことを確認したか(受信のたびに先頭から探し直さない)
+    // 先頭から何バイト目まで、終端が始まらないことを確認したか(受信のたびに先頭から探し直さない)
     private int _scanned;
 
     // 直前の電文を確定した短い終端。長い終端の途中だった可能性がある間だけ保持する
     private Terminator? _shortMatch;
-
-    public override void Append(byte[] data, int count)
-    {
-      if (_buffer.Length - _end < count)
-      {
-        var length = _end - _start;
-        var target = length + count <= _buffer.Length ? _buffer : new byte[Math.Max(_buffer.Length * 2, length + count)];
-        Buffer.BlockCopy(_buffer, _start, target, 0, length);
-        _buffer = target;
-        _start = 0;
-        _end = length;
-      }
-
-      Buffer.BlockCopy(data, 0, _buffer, _end, count);
-      _end += count;
-    }
 
     public override bool TryRead(long connectionNumber, out Frame frame)
     {
@@ -141,16 +135,28 @@ internal sealed class DelimitedFraming : Framing
         return false;
       }
 
-      var data = _buffer.AsSpan(_start, _end - _start);
+      var data = BufferedData;
       for (; _scanned < data.Length; _scanned++)
       {
+        // 終端の先頭になり得る位置だけを詳しく調べる。
+        var remaining = data.Slice(_scanned);
+        var offset = framing._firstBytes.Length == 1
+            ? remaining.IndexOf(framing._firstBytes[0])
+            : remaining.IndexOfAny(framing._firstBytes);
+        if (offset < 0)
+        {
+          _scanned = data.Length;
+          break;
+        }
+
+        _scanned += offset;
         var rest = data.Slice(_scanned);
         if (FindAt(rest) is { } terminator)
         {
           ThrowIfTooLong(_scanned);
-          frame = new Frame(data.Slice(0, _scanned).ToArray(), GetShortest(terminator).Text, framing._encoding, connectionNumber);
+          frame = new Frame(data.Slice(0, _scanned).ToArray(), terminator.ReportedText, framing._encoding, connectionNumber);
           Consume(_scanned + terminator.Bytes.Length);
-          _shortMatch = terminator;
+          _shortMatch = terminator.CanExtend ? terminator : null;
           return true;
         }
 
@@ -167,16 +173,11 @@ internal sealed class DelimitedFraming : Framing
 
     public override bool SkipLeading() => SkipRestOfLongerTerminator();
 
-    public override int Buffered => _end - _start;
-
-    internal override ReadOnlySpan<byte> BufferedData => _buffer.AsSpan(_start, Buffered);
-
-    public override byte[] TakeRemaining()
+    internal override void Consume(int count)
     {
-      var remaining = _buffer.AsSpan(_start, _end - _start).ToArray();
-      _start = _end = _scanned = 0;
+      base.Consume(count);
+      _scanned = 0;
       _shortMatch = null;
-      return remaining;
     }
 
     public override string? GetIncompleteData()
@@ -191,14 +192,14 @@ internal sealed class DelimitedFraming : Framing
       catch (FramingException)
       {
         // 上限を超えたデータ。終端まで届いていれば、原因は終端ではなく長さ
-        if (FindAnywhere(_buffer.AsSpan(_start, _end - _start)))
+        if (FindAnywhere(BufferedData))
         {
           return null;
         }
       }
 
-      var length = Math.Min(_end - _start, 200);
-      return length == 0 ? null : framing._encoding.GetString(_buffer, _start, length);
+      var length = Math.Min(Buffered, 200);
+      return length == 0 ? null : framing._encoding.GetString(BufferedData.Slice(0, length).ToArray());
     }
 
     private bool FindAnywhere(ReadOnlySpan<byte> data)
@@ -224,7 +225,7 @@ internal sealed class DelimitedFraming : Framing
     {
       while (_shortMatch is not null)
       {
-        var data = _buffer.AsSpan(_start, _end - _start);
+        var data = BufferedData;
         Terminator? longer = null;
         var undecided = false;
         foreach (var candidate in framing._receive)
@@ -285,23 +286,6 @@ internal sealed class DelimitedFraming : Framing
       }
 
       return false;
-    }
-
-    /// <summary>
-    /// CR と CRLF のどちらも候補の場合、受信の切れ目で、確定した時点でどちらに見えるかが変わる。
-    /// 利用側に見える値は変わらないよう、常に短い方で伝える。
-    /// </summary>
-    private Terminator GetShortest(Terminator matched)
-        => framing._receive.Last(candidate => matched.Bytes.AsSpan().StartsWith(candidate.Bytes));
-
-    private void Consume(int count)
-    {
-      _start += count;
-      _scanned = 0;
-      if (_start == _end)
-      {
-        _start = _end = 0;
-      }
     }
 
     private void ThrowIfTooLong(int length)

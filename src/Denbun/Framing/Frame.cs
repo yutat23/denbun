@@ -10,6 +10,7 @@ public sealed class Frame
   // 受信の順番。プロセス全体で 1 つの数を増やすので、接続を作り直しても戻らない
   private static long s_lastSequence;
 
+  private readonly byte[] _payload;
   private readonly Encoding _encoding;
   private readonly bool _isBinary;
   private string? _text;
@@ -17,7 +18,7 @@ public sealed class Frame
   internal Frame(byte[] payload, string terminator, Encoding encoding, long connectionNumber, bool isBinary = false)
   {
     _isBinary = isBinary;
-    Payload = payload;
+    _payload = payload;
     Terminator = terminator;
     ReceivedAt = DateTimeOffset.UtcNow;
     ConnectionNumber = connectionNumber;
@@ -26,13 +27,13 @@ public sealed class Frame
   }
 
   /// <summary>本文のバイト列。終端を含まない。<see cref="Framing.Custom"/> では、ヘッダーや検査値も含む電文全体。</summary>
-  public ReadOnlyMemory<byte> Payload { get; }
+  public ReadOnlyMemory<byte> Payload => _payload;
 
   /// <summary>
   /// 本文の文字列。終端を含まない。前後の空白はそのまま残る。
   /// 文字として解釈できないバイトは U+FFFD になる。
   /// </summary>
-  public string Text => _text ??= _encoding.GetString(Payload.ToArray());
+  public string Text => _text ??= _encoding.GetString(_payload);
 
   /// <summary>
   /// 電文を区切った終端。終端の種類で正常・異常を表す機器では、この値で判定する。

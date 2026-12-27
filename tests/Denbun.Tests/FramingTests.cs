@@ -26,6 +26,53 @@ public class FramingTests
   private static string[] Show(IEnumerable<Frame> frames) => frames.Select(f => f.ToString()).ToArray();
 
   [Fact]
+  public void バッファの移動と拡張をまたいでも部分一致を保ち_切り出し済みの電文を変えない()
+  {
+    var framing = Framing.Delimited(Encoding.ASCII, "END", ["END", "EN!", "\r", "\r\n"]);
+    var first = new string('a', 800);
+    var second = new string('b', 200);
+    var third = new string('c', 4000);
+    var frames = Decode(framing, first + "END" + second + "EN", "!" + third[..700],
+        third[700..] + "E", "N", "Dlast\r", "\n");
+
+    Assert.Equal([first, second, third, "last"], frames.Select(f => f.Text));
+    Assert.Equal(["END", "EN!", "END", "\r"], frames.Select(f => f.Terminator));
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void 途中まで一致するプロンプトを読み飛ばさず_後ろの電文は同じバッファから読める(bool custom)
+  {
+    var framing = custom ? Framing.Custom(_ => 2) : Create.CrFraming;
+    var pattern = "ABABA!"u8.ToArray();
+    var prefix = new string('x', 1200) + "ABABABABA!";
+    var bytes = Encoding.ASCII.GetBytes(prefix + "Q\r");
+    for (var split = 1199; split < prefix.Length; split++)
+    {
+      var decoder = framing.CreateDecoder();
+      var scanned = 0;
+      decoder.Append(bytes, split);
+      Assert.Null(decoder.ReadUntil(pattern, prefix.Length, ref scanned));
+      decoder.Append(bytes[split..], bytes.Length - split);
+      Assert.Equal(Encoding.ASCII.GetBytes(prefix), decoder.ReadUntil(pattern, prefix.Length, ref scanned));
+      decoder.TrimBuffer();
+      Assert.True(decoder.TryRead(1, out var frame));
+      Assert.Equal(custom ? "Q\r" : "Q", frame.Text);
+      Assert.Equal(0, decoder.Buffered);
+    }
+  }
+
+  [Fact]
+  public void プロンプトの末尾が上限を超えたら同時に届いても受け付けない()
+  {
+    var decoder = Create.CrFraming.CreateDecoder();
+    var scanned = 0;
+    decoder.Append("READY>"u8.ToArray(), 6);
+    Assert.Throws<FramingException>(() => decoder.ReadUntil("Y>"u8.ToArray(), 5, ref scanned));
+  }
+
+  [Fact]
   public void 終端は本文から分離され_空白は残る()
   {
     var framing = Framing.Delimited(Encoding.ASCII, "\n", [":OK\n", ":CMD\n", ":ARGS\n"]);
