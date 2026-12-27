@@ -13,6 +13,12 @@ internal static class TaskHelper
   /// <summary>待つのをやめたタスクの例外を、未観測のまま残さない。</summary>
   public static void Forget(this Task task)
   {
+    if (task.IsCompleted)
+    {
+      _ = task.Exception;
+      return;
+    }
+
     _ = task.ContinueWith(
         static t => _ = t.Exception,
         CancellationToken.None,
