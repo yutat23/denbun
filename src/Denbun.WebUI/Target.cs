@@ -339,7 +339,8 @@ internal sealed class ServerTarget : Target
         Interlocked.Increment(ref _connections);
         break;
       case TraceKind.Sending:
-        Interlocked.Increment(ref _sent);
+        // PrecededBy を伴う要求は 1 回の書き込みで複数の電文を送る。
+        Interlocked.Add(ref _sent, e.Messages.Count);
         break;
       case TraceKind.Received:
         Interlocked.Increment(ref _received);
@@ -353,7 +354,7 @@ internal sealed class ServerTarget : Target
       {
         if (e.Kind == TraceKind.Sending)
         {
-          traffic.Sent++;
+          traffic.Sent += e.Messages.Count;
         }
         else
         {

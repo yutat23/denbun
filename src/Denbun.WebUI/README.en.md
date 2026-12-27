@@ -144,7 +144,11 @@ A terminal is an application or device connected to a server. Select the server 
 
 `ServerOptions.RegisterAsync` assigns a terminal ID. Registration traffic stays hidden. A reconnect gives the same terminal a new connection number. Choose **All connections** or a single session to update the totals and chart. **Save log** respects the filters. Without registration or with recording disabled, each connection appears separately, even from the same IP.
 
-Counts cover sends started and messages received by the server since monitoring began. Active sessions keep their totals as old events expire. Closed sessions count only while the disconnect record remains.
+Server and per-terminal counters track messages sent and received since monitoring began. Each outgoing message counts when sending starts, even if the connection closes or the write fails. Sending a setting and a query together with `PrecededBy` adds two to each send counter.
+
+Check the history for request outcomes. A standalone one-way send may have no outcome in the history. Check whether `session.SendAsync` completes or throws. For `server.BroadcastAsync`, inspect `Failures` on the returned result.
+
+Active sessions keep their totals as old events expire. Closed sessions count toward terminal totals only while the disconnect record remains.
 
 ## Trace an operation
 

@@ -1075,13 +1075,16 @@ public class WebUITests
     await a.RequestAsync("?FIRST");
     await b.RequestAsync("?SECOND");
     var first = server.FindSession("terminal-A")!;
-    Assert.Equal("REPLY", (await first.RequestAsync("?ID")).Text);
+    var query = Request.Create("?ID").PrecededBy("!SET");
+    Assert.Equal("REPLY", (await first.RequestAsync(query)).Last.Text);
     using var stream = await Updates.OpenAsync(http);
     var update = (await stream.ReadAsync()).Data;
     var sessions = update.GetProperty("targets")[0].GetProperty("sessions").EnumerateArray().ToArray();
     Assert.Equal(2, sessions.Length);
     var status = Assert.Single(sessions, s => s.GetProperty("id").GetInt64() == first.Id);
-    Assert.Equal(2, status.GetProperty("sent").GetInt64());
+    // まとめて書いた先行電文と要求もそれぞれ 1 件として数える。
+    Assert.Equal(3, status.GetProperty("sent").GetInt64());
+    Assert.Equal(4, update.GetProperty("targets")[0].GetProperty("sent").GetInt64());
     Assert.Equal(2, status.GetProperty("received").GetInt64());
     Assert.True(status.GetProperty("lastActivity").GetDateTimeOffset() >= first.ConnectedAt);
     var entries = update.GetProperty("entries").EnumerateArray().Where(e => e.GetProperty("session").GetInt64() == first.Id).ToArray();
@@ -1128,7 +1131,12 @@ public class WebUITests
         Assert.Equal("READY", (await session.ReceiveAsync(token)).Text);
         session.CompleteHandshake();
       };
-      options.Classify = f => f.Text == "?ID" ? FrameKind.Request : FrameKind.Response;
+      options.Classify = f => f.Text switch
+      {
+        "?ID" => FrameKind.Request,
+        "!SET" => FrameKind.Ignore,
+        _ => FrameKind.Response,
+      };
       var client = new DenbunClient(options);
       client.OnRequest((_, _) => Task.FromResult(Reply.Text("REPLY")));
       client.Start();
