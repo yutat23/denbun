@@ -2,6 +2,24 @@
 
 [English](./CHANGELOG.md) | 日本語
 
+## 未リリース
+
+### Denbun
+
+- セッションの切断時に、書き込みを待つ片道送信や `SessionConnected` で受け付けた未送信の要求が待ち続ける問題を修正しました。片道送信の記録中に切断が確定した場合も、書き込み前なら `NotSent` を返します。
+- 送信待ちの期限にキューのロックを待った時間を含め、初期化中に送信間隔の残りが 1 ミリ秒未満になると待機を繰り返す問題を修正しました。
+- 終端の検索、初期化時のプロンプトの読み取り、要求の組み立てでメモリの割り当てを減らしました。送信待ちの操作を一括でキャンセルする際の処理も高速化しました。
+- 次の受信を待つ間、完了した要求の応答を保持し続ける問題を修正しました。
+
+### Denbun.Emulator
+
+- 状態の復元処理が参照する別のファイルが見つからない場合に、未保存として扱う問題を修正しました。長いファイル名でも一時ファイルを作成できるようにしました。
+
+### Denbun.WebUI
+
+- `PrecededBy` でまとめて送る電文を、サーバー全体と端末別の送信件数にそれぞれ 1 件ずつ数えるようにしました。
+- 監視の再開位置が最新の履歴より先なら、保持している履歴を送り直します。システム時計が戻っても監視接続のハートビートを継続します。
+
 ## 0.4.0-preview.3（2026-12-22）
 
 NuGet.org で [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.3)、[`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.3)、[`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.3) を公開しました。[GitHub リリース](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.3)
