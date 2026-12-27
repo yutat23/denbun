@@ -8,6 +8,32 @@ public class InvariantTests
   private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(200);
 
   [Fact]
+  public async Task 次の受信を待っている間に完了した要求の応答を解放できる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var received = await ExchangeAsync();
+    // 完了を通知したスレッドのスタックからも参照がなくなるまで待つ。
+    for (var i = 0; i < 5 && received.IsAlive; i++)
+    {
+      await Task.Delay(30);
+      GC.Collect();
+    }
+
+    Assert.False(received.IsAlive);
+    Assert.True(client.IsConnected);
+
+    async Task<WeakReference> ExchangeAsync()
+    {
+      var response = client.RequestAsync(Request.Create("Q").Parse(r => new WeakReference(r.Last)));
+      Assert.Equal("Q", await link.ReadAsync());
+      await link.WriteAsync("ANSWER\r");
+      return await response.WaitAsync(Wait.Limit);
+    }
+  }
+
+  [Fact]
   public async Task 不変条件1_応答を待つ間は_要求も片道送信も定期照会も送られない()
   {
     using var device = new FakeDevice();

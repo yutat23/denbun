@@ -119,6 +119,8 @@ internal sealed partial class Connection
         // 一緒に届いた電文をすべて確かめてから、次の操作を始めさせる。
         // 先に始めると、続きに不正な電文があって捨てるはずの接続で、次の操作を送ってしまう
         exchange?.ReleaseIfAnswered();
+        // 次の読み取りがいつ終わるかは分からない。完了した要求や全応答を接続に残さない。
+        exchange = null;
       }
     }
     catch (FramingException ex)
