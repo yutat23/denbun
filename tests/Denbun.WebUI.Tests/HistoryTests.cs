@@ -2,6 +2,19 @@ namespace Denbun.Tests;
 
 public class HistoryTests
 {
+  [Theory]
+  [InlineData(-1)]
+  [InlineData(2)]
+  public void 範囲外の再開位置は履歴全体を返してリセットする(long seq)
+  {
+    var history = new History(2);
+    history.Add(Entry(TraceKind.Connected));
+    var update = history.GetAfter(seq);
+    Assert.True(update.HasGap);
+    Assert.Equal(1, Assert.Single(update.Entries).Seq);
+    Assert.Null(update.Removed);
+  }
+
   [Fact]
   public void 配信済みの記録が上限で消えたら対象ごとに差分で知らせる()
   {

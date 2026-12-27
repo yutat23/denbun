@@ -156,7 +156,7 @@ internal sealed class History(int capacity)
   {
     lock (_gate)
     {
-      var hasGap = seq < _lastDiscardedSeq;
+      var hasGap = seq < _lastDiscardedSeq || seq > _lastSeq;
       seq = hasGap ? 0 : seq;
       var entries = new List<Entry>();
       foreach (var log in _logs.Values)

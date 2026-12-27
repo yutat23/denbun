@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -93,7 +94,7 @@ internal static class Endpoints
     var isFirst = true;
     byte[] lastTargets = [];
     var targetCount = 0;
-    var lastWrite = DateTime.UtcNow;
+    var lastWrite = Stopwatch.StartNew();
     using var timer = new PeriodicTimer(Interval);
     try
     {
@@ -124,13 +125,14 @@ internal static class Endpoints
               Json);
           await response.WriteAsync($"id: {ui.Instance}:{lastSeq}\ndata: {update}\n\n", stopping.Token).ConfigureAwait(false);
           targetCount = targets.Length;
-          (isFirst, lastTargets, seq, lastWrite) = (false, targetsJson, lastSeq, DateTime.UtcNow);
+          (isFirst, lastTargets, seq) = (false, targetsJson, lastSeq);
+          lastWrite.Restart();
         }
-        else if (DateTime.UtcNow - lastWrite >= KeepAliveInterval)
+        else if (lastWrite.Elapsed >= KeepAliveInterval)
         {
           // コメントだけではブラウザ側で配信の途絶を検知できない。
           await response.WriteAsync("event: heartbeat\ndata: 1\n\n", stopping.Token).ConfigureAwait(false);
-          lastWrite = DateTime.UtcNow;
+          lastWrite.Restart();
         }
 
         await response.Body.FlushAsync(stopping.Token).ConfigureAwait(false);
