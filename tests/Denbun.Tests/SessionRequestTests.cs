@@ -69,6 +69,44 @@ public class SessionRequestTests
   }
 
   [Fact]
+  public async Task 接続通知の途中で切断した場合も通知の終了を待たずに要求を未送信で終える()
+  {
+    using var release = new ManualResetEventSlim();
+    await using var server = Server();
+    var connected = new TaskCompletionSource<Session>(TaskCreationOptions.RunContinuationsAsynchronously);
+    server.SessionConnected += (_, session) =>
+    {
+      connected.TrySetResult(session);
+      release.Wait(Wait.Limit);
+    };
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    var traces = new ConcurrentQueue<TraceEventArgs>();
+    server.Traced += (_, e) => traces.Enqueue(e);
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    try
+    {
+      var session = await connected.Task.WaitAsync(Wait.Limit);
+      var pending = session.RequestAsync("PENDING");
+      session.Disconnect();
+      var late = session.RequestAsync("LATE");
+      foreach (var task in new[] { pending, late })
+      {
+        var error = await Create.FailureAsync(task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (error.Reason, error.Delivery));
+      }
+    }
+    finally
+    {
+      release.Set();
+    }
+
+    await server.StopAsync().WaitAsync(Wait.Limit);
+    Assert.Equal(2, traces.Count(e => e.Kind == TraceKind.Failed));
+    Assert.DoesNotContain(traces, e => e.Kind == TraceKind.Sending);
+  }
+
+  [Fact]
   public async Task 切断済みのセッションへの要求は未送信の失敗を一度だけ記録する()
   {
     await using var server = Server();

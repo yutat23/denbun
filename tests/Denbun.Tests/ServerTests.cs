@@ -166,6 +166,58 @@ public class ServerTests
   }
 
   [Fact]
+  public async Task 切断したら書き込みの権利を待たずに個別送信と一斉送信を未送信で終える()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    var session = Assert.Single(server.Sessions);
+    await session.Writer.WaitAsync();
+    try
+    {
+      using var cancel = new CancellationTokenSource();
+      var direct = session.SendRawAsync([1], cancel.Token);
+      var broadcast = server.BroadcastAsync("ALL");
+      Assert.Equal(2, session.QueuedSends);
+      session.Disconnect();
+
+      var failure = await Create.FailureAsync(direct.WaitAsync(TimeSpan.FromSeconds(3)));
+      var result = await broadcast.WaitAsync(TimeSpan.FromSeconds(3));
+      var other = Assert.IsType<DenbunException>(Assert.Single(result.Failures).Error);
+      var late = await Create.FailureAsync(session.SendAsync("LATE").WaitAsync(TimeSpan.FromSeconds(3)));
+      Assert.All(new[] { failure, other, late }, ex =>
+          Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (ex.Reason, ex.Delivery)));
+      Assert.Equal(0, session.QueuedSends);
+    }
+    finally
+    {
+      session.Writer.Release();
+    }
+  }
+
+  [Fact]
+  public async Task 送信記録の途中で切断したら書き込み前の失敗と分かる()
+  {
+    await using var server = CreateServer();
+    server.Handle((_, _, _) => Task.FromResult(Reply.None));
+    server.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending)
+      {
+        e.Session!.Disconnect();
+      }
+    };
+    await server.StartAsync();
+    using var link = await ConnectAsync(server);
+    await Wait.UntilAsync(() => server.Sessions.Count == 1, "接続");
+    var failure = await Create.FailureAsync(Assert.Single(server.Sessions).SendAsync("STOP"));
+    Assert.Equal((DenbunFailure.ConnectionLost, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+    Assert.Empty(await link.ReadToEndAsync());
+  }
+
+  [Fact]
   public async Task 送信を記録した後のキャンセルでは_記録どおり最後まで送る()
   {
     await using var server = CreateServer();

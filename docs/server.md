@@ -110,6 +110,7 @@ foreach (var failure in result.Failures)
 - `SendAsync` and `BroadcastAsync` report when writes finish. Use `RequestAsync` if you need the terminal's result. A broadcast writes concurrently to the connections present at the start and returns after all writes finish. Missed notifications are never replayed. Slow synchronous logging or a slow `Traced` handler can delay the start of writes to later terminals. Queue expensive logging work for a separate worker.
 - `session.RequestAsync` checks `ConnectionPolicy.ForConnection(number)` against `Session.Id` on the same server. A mismatch returns `NotConnected` / `NotSent`. This protects a request for an earlier connection when you look up a terminal by ID again.
 - `ServerOptions.MaxQueuedSends` limits one-way sends waiting per session (default 1,000). Overflow returns `QueueFull` / `NotSent` for the affected session. Broadcasts list it in `result.Failures`. Read `session.QueuedSends` for the current depth.
+- Calling `session.Disconnect()` ends one-way sends waiting for a writer and queued requests with `ConnectionLost` / `NotSent`, even during `SessionConnected`. If the caller cancels after sending a request, the caller stops waiting. The session still processes the request until the response arrives or the deadline expires.
 
 To query the first terminal, register the event handler before starting the server. Pass the session to the caller and wait for the response outside the event handler. This example assumes the server already has a handler and a classifier.
 

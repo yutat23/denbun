@@ -131,6 +131,7 @@ public sealed partial class Session
       return;
     }
 
+    CheckConnected();
     var waiting = Interlocked.Increment(ref _queuedSends);
     try
     {
@@ -140,11 +141,32 @@ public sealed partial class Session
             $"The one-way send queue has reached its limit of {_options.MaxQueuedSends} messages.");
       }
 
-      await _sending.WaitAsync(token).ConfigureAwait(false);
+      // 先の送信が同期ログなどで止まっていても、切断した相手を待ち続けない。
+      using var linked = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token, _closing.Token) : null;
+      try
+      {
+        await _sending.WaitAsync(linked?.Token ?? _closing.Token).ConfigureAwait(false);
+      }
+      catch (OperationCanceledException)
+      {
+        token.ThrowIfCancellationRequested();
+        throw DisconnectedBeforeSend();
+      }
     }
     finally
     {
       Interlocked.Decrement(ref _queuedSends);
+    }
+  }
+
+  private static DenbunException DisconnectedBeforeSend()
+      => new(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The peer has already disconnected.");
+
+  private void CheckConnected()
+  {
+    if (!IsConnected || _wire.ReceiveExpired)
+    {
+      throw DisconnectedBeforeSend();
     }
   }
 
@@ -153,12 +175,9 @@ public sealed partial class Session
     await AcquireWriterAsync(isReply, cancellationToken).ConfigureAwait(false);
     try
     {
-      if (!IsConnected || _wire.ReceiveExpired)
-      {
-        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The peer has already disconnected.");
-      }
+      CheckConnected();
 
-      // 送るかどうかは、記録の前に決める。記録した後にやめると、送っていない電文が送信記録に残る
+      // 呼び出し側からのキャンセルは、送信開始を記録する前まで受け付ける。
       cancellationToken.ThrowIfCancellationRequested();
 
       // 書き込んだ後に記録すると、それを受けた相手の次の電文の方が先に記録されることがある
@@ -172,11 +191,8 @@ public sealed partial class Session
         e.IsRaw = isRaw;
       });
 
-      if (_wire.ReceiveExpired)
-      {
-        throw new DenbunException(DenbunFailure.ConnectionLost, DeliveryState.NotSent, "The receive deadline elapsed before sending.");
-      }
-
+      // 記録中に切断が確定した場合、まだ書き込みを試みていない。
+      CheckConnected();
       var write = _wire.WriteAsync(data);
       if (!await write.CompletesWithinAsync(_options.SendTimeout, CancellationToken.None).ConfigureAwait(false))
       {
@@ -200,8 +216,19 @@ public sealed partial class Session
     }
   }
 
-  /// <summary>切断する。</summary>
-  public void Disconnect() => TryDisconnect();
+  /// <summary>切断する。書き込みを待つ片道送信と未送信の要求も終了する。</summary>
+  public void Disconnect()
+  {
+    if (_requests is null)
+    {
+      TryDisconnect();
+    }
+    else
+    {
+      // SessionConnected 内でも要求を受け付けるので、受信ループの開始前から列と一緒に閉じる。
+      _requests.Connection.EndSession();
+    }
+  }
 
   /// <summary>切断する。</summary>
   /// <returns>この呼び出しで切断したか。既に切断していれば false。</returns>
@@ -237,10 +264,9 @@ public sealed partial class Session
     }
     else
     {
-      var result = await _requests.Connection.RunAsync(_closing.Token).ConfigureAwait(false);
+      var result = await _requests.Connection.RunAsync().ConfigureAwait(false);
       _incompleteData = result.IncompleteData;
       closeReason = result.Reason;
-      Disconnect();
       _received.Writer.TryComplete();
     }
 
