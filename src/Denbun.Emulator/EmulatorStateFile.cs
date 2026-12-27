@@ -14,19 +14,21 @@ public sealed class EmulatorStateFile<T>(string path) where T : class
   /// <summary>未保存なら null。読めない場合は初期値で上書きせず、例外を返す。</summary>
   public T? Load()
   {
+    FileStream stream;
     try
     {
-      using var stream = File.OpenRead(_path);
+      stream = File.OpenRead(_path);
+    }
+    catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+    {
+      return null;
+    }
+
+    // 復元処理が別のファイルを読めなかった場合は、未保存と区別して呼び出し側に伝える。
+    using (stream)
+    {
       return new DataContractJsonSerializer(typeof(T)).ReadObject(stream) as T
           ?? throw new SerializationException("The device state is empty.");
-    }
-    catch (FileNotFoundException)
-    {
-      return null;
-    }
-    catch (DirectoryNotFoundException)
-    {
-      return null;
     }
   }
 
@@ -38,11 +40,12 @@ public sealed class EmulatorStateFile<T>(string path) where T : class
       throw new ArgumentNullException(nameof(state));
     }
 
-    Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-    var temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+    var directory = Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+    var temp = Path.Combine(directory.FullName, Guid.NewGuid().ToString("N") + ".tmp");
+    var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
     try
     {
-      using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+      using (stream)
       {
         new DataContractJsonSerializer(typeof(T)).WriteObject(stream, state);
       }
@@ -56,9 +59,10 @@ public sealed class EmulatorStateFile<T>(string path) where T : class
         File.Move(temp, _path);
       }
     }
-    finally
+    catch
     {
       File.Delete(temp);
+      throw;
     }
   }
 }

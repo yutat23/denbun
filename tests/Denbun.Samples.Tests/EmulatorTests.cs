@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.Serialization;
 using System.Text;
 using Denbun.Tests;
 using Sample;
@@ -11,6 +12,51 @@ public class EmulatorTests : IDisposable
 {
   private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
   private string PathName => Path.Combine(_directory.FullName, "state.json");
+
+  [DataContract]
+  private sealed class DeviceState
+  {
+    [DataMember]
+    public int Input { get; set; }
+
+    [OnDeserialized]
+    private void Restore(StreamingContext context)
+    {
+      if (Input == 0)
+      {
+        throw new FileNotFoundException("A file referenced by the device state is missing.");
+      }
+    }
+
+    [OnSerializing]
+    private void Validate(StreamingContext context)
+    {
+      if (Input < 0)
+      {
+        throw new SerializationException("Invalid input.");
+      }
+    }
+  }
+
+  [Fact]
+  public void 状態の復元中に別のファイルが見つからなくても未保存扱いにしない()
+  {
+    var file = new EmulatorStateFile<DeviceState>(PathName);
+    Assert.Null(file.Load());
+    file.Save(new DeviceState());
+    Assert.Throws<FileNotFoundException>(() => file.Load());
+    Assert.True(File.Exists(PathName));
+  }
+
+  [Fact]
+  public void 保存に失敗しても前回の状態を保持し一時ファイルを残さない()
+  {
+    var file = new EmulatorStateFile<DeviceState>(PathName);
+    file.Save(new DeviceState { Input = 3 });
+    Assert.Throws<SerializationException>(() => file.Save(new DeviceState { Input = -1 }));
+    Assert.Equal(3, file.Load()!.Input);
+    Assert.Single(_directory.GetFiles());
+  }
 
   public void Dispose() => _directory.Delete(true);
 
