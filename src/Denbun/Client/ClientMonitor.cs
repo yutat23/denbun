@@ -173,11 +173,11 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     // 長さを読む処理の例外には受信内容が入り得る。呼び出し側にだけ元の例外を渡す
     logger.LogWarning(reason.Exception is FramingException ? null : reason.Exception,
         "{Name}: Connection lost: {Reason}", options.Name, options.SuppressMessageContent ? reason.Failure : reason.Message);
-    if (incompleteData is not null)
+    if (incompleteData is not null && logger.IsEnabled(LogLevel.Warning))
     {
       logger.LogWarning(
           "{Name}: Received data without a terminator. Check the device's terminator settings: {Data}",
-          options.Name, ControlText.Escape(incompleteData));
+          options.Name, options.SuppressMessageContent ? null : ControlText.Escape(incompleteData));
     }
   }
 
@@ -194,21 +194,26 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   public void Sending(Operation operation, int? part)
   {
-    IReadOnlyList<string> messages = part is int index ? [operation.Messages[index]] : operation.Messages;
     if (logger.IsEnabled(MessageLevel))
     {
-      foreach (var message in messages)
+      var start = part ?? 0;
+      var end = part.HasValue ? start + 1 : operation.Parts.Count;
+      for (var i = start; i < end; i++)
       {
-        logger.Log(MessageLevel, "{Name}: Sending {Message}", options.Name, ControlText.Escape(message));
+        var message = options.SuppressMessageContent ? null : ControlText.Escape(operation.Messages[i]);
+        logger.Log(MessageLevel, "{Name}: Sending {Message}", options.Name, message);
       }
     }
 
     if (trace.IsEnabled)
     {
       var e = CreateTrace(TraceKind.Sending, operation, null);
-      e.Messages = messages;
-      e.Data = part is int i ? operation.Parts[i] : operation.Data;
-      e.IsRaw = part is int j ? operation.RawParts[j] : operation.IsRaw;
+      if (part is int index)
+      {
+        e.Messages = [operation.Messages[index]];
+        e.Data = operation.Parts[index];
+        e.IsRaw = operation.IsRawPart(index);
+      }
       trace.Publish(e);
     }
   }
@@ -238,9 +243,13 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
 
   /// <summary>仕様書と見比べられるよう、解釈できなかった応答をそのまま残す。例外は、続く切断の記録に残る。</summary>
   public void Uninterpretable(Response response)
-      => logger.LogWarning(
-          "{Name}: Could not parse the response. Closing connection: {Response}",
-          options.Name, string.Join(" ", response.Frames.Select(static f => ControlText.Escape(f.ToString()))));
+  {
+    if (logger.IsEnabled(LogLevel.Warning))
+    {
+      var text = options.SuppressMessageContent ? null : string.Join(" ", response.Frames.Select(static f => ControlText.Escape(f.ToString())));
+      logger.LogWarning("{Name}: Could not parse the response. Closing connection: {Response}", options.Name, text);
+    }
+  }
 
   /// <param name="operation">失敗した操作。</param>
   /// <param name="exception">操作の結果を記録するための例外。</param>
@@ -259,8 +268,6 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
     }
   }
 
-  public void Sent(IReadOnlyList<string> messages) => Sent(messages.Count);
-
   public void Sent(int count)
   {
     lock (_gate)
@@ -276,7 +283,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   {
     if (logger.IsEnabled(MessageLevel))
     {
-      logger.Log(MessageLevel, "{Name}: Sending reply {Message}", options.Name, ControlText.Escape(text));
+      logger.Log(MessageLevel, "{Name}: Sending reply {Message}", options.Name, options.SuppressMessageContent ? null : ControlText.Escape(text));
     }
 
     if (trace.IsEnabled)
@@ -286,13 +293,24 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
   }
 
   public void RequestNotHandled(Frame frame)
-      => logger.LogWarning(
+  {
+    if (logger.IsEnabled(LogLevel.Warning))
+    {
+      logger.LogWarning(
           "{Name}: No handler for the device request. Register one with OnRequest: {Message}",
-          options.Name, ControlText.Escape(frame.ToString()));
+          options.Name, LogText(frame));
+    }
+  }
 
   public void RequestFailed(Frame frame, Exception exception)
-      => logger.LogError(
-          exception, "{Name}: Failed to handle the device request: {Message}", options.Name, ControlText.Escape(frame.ToString()));
+  {
+    if (logger.IsEnabled(LogLevel.Error))
+    {
+      logger.LogError(exception, "{Name}: Failed to handle the device request: {Message}", options.Name, LogText(frame));
+    }
+  }
+
+  private string? LogText(Frame frame) => options.SuppressMessageContent ? null : ControlText.Escape(frame.ToString());
 
   /// <param name="frame">受信した電文。</param>
   /// <param name="operation">応答とした操作。応答でなければ null。</param>
@@ -315,7 +333,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
           "{Name}: Received ({Kind}) {Message}",
           options.Name,
           kind switch { FrameKind.Ignore => "ignored", FrameKind.Request => "request", _ => operation is null ? "notification" : "response" },
-          ControlText.Escape(frame.ToString()));
+          LogText(frame));
     }
 
     if (trace.IsEnabled)
@@ -366,7 +384,7 @@ internal sealed class ClientMonitor(ClientOptions options, ILogger logger, Trace
         OperationId = operation.Id,
         CorrelationId = operation.CorrelationId,
         IsPoll = operation.IsPoll,
-        PlannedMessages = operation.Messages.Count,
+        PlannedMessages = operation.Parts.Count,
         WrittenMessages = kind == TraceKind.Sending ? null : operation.WrittenMessages,
         Messages = operation.Messages,
         Data = operation.Data,

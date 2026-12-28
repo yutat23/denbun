@@ -103,17 +103,17 @@ internal sealed partial class Connection
   internal void MonitorReceive()
       => _wire.MonitorReceive(_options.ReceiveIdleTimeout, _options.FrameAssemblyTimeout, reason => Close(new CloseReason(DenbunFailure.ConnectionLost, reason)));
 
-  /// <summary>接続が終わるまで操作を実行し、どう終わったかを返す。</summary>
-  public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken)
+  public void EndSession() => Close(new CloseReason(DenbunFailure.ConnectionLost, "The session ended."));
+
+  /// <summary>接続が終わるまで操作を実行し、どう終わったかを返す。サーバー側は EndSession で止める。</summary>
+  public async Task<ConnectionResult> RunAsync(CancellationToken stoppingToken = default)
   {
     // 利用側の処理が戻らなくても、接続の終わりを待たせないよう、要求の処理は待たない
     if (_session is null)
     {
       Task.Run(ProcessRequestsAsync, CancellationToken.None).Forget();
     }
-    using (stoppingToken.Register(() => Close(_session is null
-        ? new CloseReason(DenbunFailure.Stopped, "The client stopped.")
-        : new CloseReason(DenbunFailure.ConnectionLost, "The session ended."))))
+    using (stoppingToken.Register(() => Close(new CloseReason(DenbunFailure.Stopped, "The client stopped."))))
     {
       // ReceiveAsync は最初の await までに初期化・登録の未読分を検査する。
       var receiving = ReceiveAsync();
@@ -243,7 +243,7 @@ internal sealed partial class Connection
 
     if (written && !exchange.IsSplit)
     {
-      _monitor.Sent(operation.Messages);
+      _monitor.Sent(operation.Parts.Count);
     }
 
     // 応答を受け取った直後に切れた場合は、応答を優先する。
@@ -470,6 +470,9 @@ internal sealed partial class Connection
     _afterClosing?.Invoke();
 
     // 利用側が登録した処理は、戻らないこともある。接続の後始末と、操作の結果を待たせない
-    Task.Run(() => _monitor.Cancel(_handlerClosing)).Forget();
+    if (_session is null)
+    {
+      Task.Run(() => _monitor.Cancel(_handlerClosing)).Forget();
+    }
   }
 }

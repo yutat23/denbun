@@ -183,7 +183,9 @@ public class DisconnectFaultTests
   [Fact]
   public async Task 二つの電文を送る操作で_一つ目の後に切れると_二つ目は送らず_書き込めた数を記録する()
   {
-    await using var session = Start(options => options.SendInterval = TimeSpan.FromMilliseconds(200));
+    // 1 件目を受けた模擬機器が切断し、クライアントがそれを検知する時間を確保する。
+    // 正常に切断を検知すれば、送信間隔の満了を待たずに失敗する。
+    await using var session = Start(options => options.SendInterval = Timeout);
     // 1 つ目の電文の副作用だけが起き、2 つ目は実行されない場合を試す
     var pre = session.Next();
     var set = session.Next();

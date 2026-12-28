@@ -944,11 +944,18 @@ public class WebUITests
     Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
   }
 
+  // ホストの試験と同様、テスト用の構成ではファイル変更の監視を行わない。
+  private static WebApplicationBuilder CreateWebBuilder()
+  {
+    var builder = WebApplication.CreateSlimBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    return builder;
+  }
+
   [Fact]
   public async Task 監視専用のパスには標準画面も操作も公開せず_標準画面と履歴を共有できる()
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddDenbunWebUI(o =>
     {
       o.AllowSend = o.AllowEmulatorControl = true;
@@ -996,8 +1003,7 @@ public class WebUITests
   [Fact]
   public async Task 監視データとクライアントの全経路にホストの認可を適用する()
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddAuthentication("test").AddCookie("test");
     builder.Services.AddAuthorization();
     builder.Services.AddDenbunWebUI();
@@ -1015,8 +1021,7 @@ public class WebUITests
   [Fact]
   public async Task 監視を無効にした場合は監視専用のパスも登録しない()
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddDenbunWebUI(o => o.Enabled = false);
     await using var app = builder.Build();
     app.MapDenbunMonitor();
@@ -1031,8 +1036,7 @@ public class WebUITests
   [InlineData(true, "on")]
   public async Task アプリの中で公開した画面からは_認証された人だけが操作用トークンなしで送信できる(bool isAuthenticated, string expected)
   {
-    var builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var builder = CreateWebBuilder();
     builder.Services.AddDenbunWebUI(o => o.AllowSend = true);
     await using var app = builder.Build();
     app.Use((context, next) =>
@@ -1075,13 +1079,16 @@ public class WebUITests
     await a.RequestAsync("?FIRST");
     await b.RequestAsync("?SECOND");
     var first = server.FindSession("terminal-A")!;
-    Assert.Equal("REPLY", (await first.RequestAsync("?ID")).Text);
+    var query = Request.Create("?ID").PrecededBy("!SET");
+    Assert.Equal("REPLY", (await first.RequestAsync(query)).Last.Text);
     using var stream = await Updates.OpenAsync(http);
     var update = (await stream.ReadAsync()).Data;
     var sessions = update.GetProperty("targets")[0].GetProperty("sessions").EnumerateArray().ToArray();
     Assert.Equal(2, sessions.Length);
     var status = Assert.Single(sessions, s => s.GetProperty("id").GetInt64() == first.Id);
-    Assert.Equal(2, status.GetProperty("sent").GetInt64());
+    // まとめて書いた先行電文と要求もそれぞれ 1 件として数える。
+    Assert.Equal(3, status.GetProperty("sent").GetInt64());
+    Assert.Equal(4, update.GetProperty("targets")[0].GetProperty("sent").GetInt64());
     Assert.Equal(2, status.GetProperty("received").GetInt64());
     Assert.True(status.GetProperty("lastActivity").GetDateTimeOffset() >= first.ConnectedAt);
     var entries = update.GetProperty("entries").EnumerateArray().Where(e => e.GetProperty("session").GetInt64() == first.Id).ToArray();
@@ -1128,7 +1135,12 @@ public class WebUITests
         Assert.Equal("READY", (await session.ReceiveAsync(token)).Text);
         session.CompleteHandshake();
       };
-      options.Classify = f => f.Text == "?ID" ? FrameKind.Request : FrameKind.Response;
+      options.Classify = f => f.Text switch
+      {
+        "?ID" => FrameKind.Request,
+        "!SET" => FrameKind.Ignore,
+        _ => FrameKind.Response,
+      };
       var client = new DenbunClient(options);
       client.OnRequest((_, _) => Task.FromResult(Reply.Text("REPLY")));
       client.Start();
@@ -1312,7 +1324,7 @@ public class WebUITests
   [Fact]
   public async Task 監視画面の登録後に差し替えたシングルトンも監視する()
   {
-    var builder = Host.CreateApplicationBuilder();
+    var builder = Host.CreateApplicationBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
     var services = builder.Services;
     services.AddSingleton<DenbunServer>(_ => throw new InvalidOperationException("置換前の登録"));
     services.AddDenbunWebUI();

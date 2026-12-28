@@ -66,6 +66,45 @@ public class CustomFramingTests
   }
 
   [Fact]
+  public void 全バイトの表示は制御文字とバックスラッシュだけを16進表記にする()
+  {
+    var data = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+    var expected = string.Concat(data.Select(b => b is >= 32 and <= 126 && b != 92 ? ((char)b).ToString() : $"\\x{b:X2}"));
+    Assert.Equal(expected, ControlText.EscapeBytes(data));
+  }
+
+  [Fact]
+  public void 大きなバイナリ電文の表示変換の失敗は送信待ちに入る前に返す()
+  {
+    // 実際に文字列の上限を超えるデータを割り当てずに、表示長の計算での失敗を再現する。
+    var framing = new Faults.RecordingFraming(TypeD, describing: () => throw new OverflowException());
+    var large = OutgoingMessage.FromData(new byte[Framing.DefaultMaxFrameBytes + 1]);
+    Assert.Throws<OverflowException>(() => new Operation([large], framing));
+
+    // 通常のサイズならログやトレースを使わない限り表示用の変換は行わない。
+    var small = new Operation([OutgoingMessage.FromData([0])], framing);
+    Assert.Single(small.Data);
+    Assert.Throws<OverflowException>(() => small.Messages);
+  }
+
+  [Fact]
+  public void バッファを移動し拡張しても判定済みの長さを保持する()
+  {
+    var calls = 0;
+    var framing = Framing.Custom(b =>
+    {
+      calls++;
+      return b[0] == 1 ? 800 : 2000;
+    });
+    var first = Enumerable.Repeat((byte)1, 800).ToArray();
+    var second = Enumerable.Repeat((byte)2, 2000).ToArray();
+    var frames = Decode(framing, [.. first, .. second[..200]], second[200..500], second[500..]);
+    Assert.Equal(2, calls);
+    Assert.Equal(first, frames[0].Payload.ToArray());
+    Assert.Equal(second, frames[1].Payload.ToArray());
+  }
+
+  [Fact]
   public void 長さが分かった後は_同じ電文について再び尋ねない()
   {
     var calls = 0;

@@ -90,13 +90,21 @@ public class TimeoutFaultTests
   [InlineData(true)]
   public async Task 期限を過ぎて届いた応答は_並んでいた次の操作の応答にならない(bool failPending)
   {
-    await using var session = new FaultSession(options => options.FailPendingOnDisconnect = failPending);
+    // A の実行通知を待つと、試験側が再開する前に A の期限が切れ、
+    // B が切断後の新規操作になることがある。両方を並べてから送信を許可する。
+    var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var session = new FaultSession(options =>
+    {
+      options.FailPendingOnDisconnect = failPending;
+      options.InitializeAsync = (_, token) => ready.Task.WaitAsync(token);
+    });
     var late = session.Next();
     session.Device.Inject(late, new Fault(FaultKind.Delay, FaultTimeout * 2));
 
     var first = session.SetAsync(10, late, shape: WithFaultTimeout);
-    await Wait.UntilAsync(() => session.Device.Of(DeviceEventKind.Executed, late).Count == 1, "A の実行");
     var second = session.SetAsync(20);
+    Assert.Equal(2, session.Client.GetSnapshot().QueuedOperations);
+    ready.SetResult();
     var a = await first;
     var b = await second;
 

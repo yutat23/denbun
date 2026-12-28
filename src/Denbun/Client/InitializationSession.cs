@@ -33,8 +33,6 @@ public sealed class InitializationSession
   // 最後に書き込みを終えた時刻か、電文を受け取った時刻の遅い方(_age で測る)。まだなければ null
   private TimeSpan? _lastActivity;
 
-  // 終端を探して読み進めるときに使う。電文として切り出すときは、全て Decoder に移す。どちらか一方だけが空でない
-  private readonly List<byte> _raw = [];
   private int _state;
   private int _step;
   private string? _stepName;
@@ -178,13 +176,7 @@ public sealed class InitializationSession
       return EndState.UnfinishedIo;
     }
 
-    // 読み進めた分は、通常の受信に回す
-    if (_raw.Count > 0)
-    {
-      var rest = _raw.ToArray();
-      Decoder.Append(rest, rest.Length);
-      _raw.Clear();
-    }
+    Decoder.TrimBuffer();
 
     // 戻った時点で届いていた分も、接続直後の処理の間に届いたものとして扱う。
     // 最初の操作の応答にしない。CompleteHandshake を呼んだ場合は要求や通知として扱える
@@ -367,6 +359,7 @@ public sealed class InitializationSession
         throw new ObjectDisposedException(nameof(InitializationSession));
       }
 
+      cancellationToken.ThrowIfCancellationRequested();
       var now = elapsed();
       if (GetWriteDelay(lastActivity, interval, now, timeout) is not { } wait)
       {
@@ -381,7 +374,7 @@ public sealed class InitializationSession
         return;
       }
 
-      await delay(wait, cancellationToken).ConfigureAwait(false);
+      await delay(TimeSpan.FromMilliseconds(Timeouts.DelayMilliseconds(wait)), cancellationToken).ConfigureAwait(false);
     }
   }
 
@@ -419,13 +412,6 @@ public sealed class InitializationSession
 
   private async Task<Frame> ReadFrameAsync()
   {
-    if (_raw.Count > 0)
-    {
-      var rest = _raw.ToArray();
-      Decoder.Append(rest, rest.Length);
-      _raw.Clear();
-    }
-
     Frame frame;
     // 成功が確定するまでは接続番号を割り当てない。読み残しには通常の受信で番号が付く。
     while (!Decoder.TryRead(0, out frame))
@@ -447,47 +433,18 @@ public sealed class InitializationSession
       Decoder.Append(_buffer, count);
     }
 
-    // 電文として切り出す途中だった分も、続きとして探す
-    _raw.InsertRange(0, Decoder.TakeRemaining());
+    var scanned = 0;
     while (true)
     {
-      var index = IndexOf(_raw, pattern);
-      if (index >= 0 && index + pattern.Length <= _framing.MaxFrameBytes)
+      if (Decoder.ReadUntil(pattern, _framing.MaxFrameBytes, ref scanned) is { } received)
       {
-        var length = index + pattern.Length;
-        var received = _raw.GetRange(0, length).ToArray();
-        _raw.RemoveRange(0, length);
         _lastActivity = _age.Elapsed;
         return _framing.TextEncoding.GetString(received);
       }
 
-      if (index >= 0 || _raw.Count >= _framing.MaxFrameBytes)
-      {
-        throw new FramingException($"The expected text was missing after the maximum of {_framing.MaxFrameBytes} bytes.");
-      }
-
       var count = await ReadMoreAsync().ConfigureAwait(false);
-      _raw.AddRange(_buffer.AsSpan(0, count).ToArray());
+      Decoder.Append(_buffer, count);
     }
-  }
-
-  private static int IndexOf(List<byte> data, byte[] pattern)
-  {
-    for (var i = 0; i + pattern.Length <= data.Count; i++)
-    {
-      var matched = true;
-      for (var j = 0; j < pattern.Length && matched; j++)
-      {
-        matched = data[i + j] == pattern[j];
-      }
-
-      if (matched)
-      {
-        return i;
-      }
-    }
-
-    return -1;
   }
 }
 

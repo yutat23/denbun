@@ -222,21 +222,29 @@ public class SendIntervalTests
     await using var client = Start(device, o => o.Classify = f => f.Text == "REQ" ? FrameKind.Request : FrameKind.Response);
     client.OnRequest((_, _) => Task.FromResult(Reply.Text("ACK")));
     using var link = await device.AcceptAsync();
-    var watch = Stopwatch.StartNew();
+    await client.WaitForConnectionAsync().WaitAsync(Wait.Limit);
 
+    // 機器側の読み取り再開が遅れても、A の書き込み完了から ACK の送信開始までを測る。
+    var interval = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+    client.Traced += (_, e) =>
+    {
+      if (e.Kind == TraceKind.Sending && e.Messages is ["ACK"])
+      {
+        interval.TrySetResult(client.Supervisor!.Current!.TimeSinceLastActivity ?? TimeSpan.Zero);
+      }
+    };
     var request = client.RequestAsync("A");
     Assert.Equal("A", await link.ReadAsync());
-    var sentAt = watch.Elapsed;
     await link.WriteAsync("REQ\r");
     Assert.Equal("ACK", await link.ReadAsync());
-    var repliedAt = watch.Elapsed;
+    Assert.InRange(await interval.Task.WaitAsync(Wait.Limit), Interval, TimeSpan.FromSeconds(5));
+    var watch = Stopwatch.StartNew();
     await link.WriteAsync("a\r");
     await request;
 
     var next = client.SendAsync("B");
     Assert.Equal("B", await link.ReadAsync());
-    Assert.InRange(repliedAt - sentAt, AtLeast, TimeSpan.FromSeconds(5));
-    Assert.InRange(watch.Elapsed - repliedAt, AtLeast, TimeSpan.FromSeconds(5));
+    Assert.InRange(watch.Elapsed, Interval, TimeSpan.FromSeconds(5));
     await next;
   }
 

@@ -54,76 +54,43 @@ internal sealed class CustomFraming : Framing
 
   private sealed class Decoder(CustomFraming framing) : FrameDecoder
   {
-    private byte[] _buffer = new byte[1024];
-    private int _start;
-    private int _end;
-
     // 先頭の電文の全長。分かった後は、同じ電文について尋ねない
     private int? _length;
-
-    private int Count => _end - _start;
-
-    public override void Append(byte[] data, int count)
-    {
-      if (_buffer.Length - _end < count)
-      {
-        var target = Count + count <= _buffer.Length ? _buffer : new byte[Math.Max(_buffer.Length * 2, Count + count)];
-        Buffer.BlockCopy(_buffer, _start, target, 0, Count);
-        _end = Count;
-        _start = 0;
-        _buffer = target;
-      }
-
-      Buffer.BlockCopy(data, 0, _buffer, _end, count);
-      _end += count;
-    }
 
     public override bool TryRead(long connectionNumber, out Frame frame)
     {
       frame = null!;
-      if (Count == 0)
+      if (Buffered == 0)
       {
         return false;
       }
 
       _length ??= ReadLength();
-      if (_length is not { } length || Count < length)
+      if (_length is not { } length || Buffered < length)
       {
         return false;
       }
 
-      frame = new Frame(_buffer.AsSpan(_start, length).ToArray(), "", framing._encoding, connectionNumber, isBinary: true);
-      _start += length;
-      _length = null;
-      if (_start == _end)
-      {
-        _start = _end = 0;
-      }
-
+      frame = new Frame(BufferedData.Slice(0, length).ToArray(), "", framing._encoding, connectionNumber, isBinary: true);
+      Consume(length);
       return true;
     }
 
-    public override int Buffered => Count;
-
-    internal override ReadOnlySpan<byte> BufferedData => _buffer.AsSpan(_start, Buffered);
-
-    public override byte[] TakeRemaining()
+    internal override void Consume(int count)
     {
-      var remaining = _buffer.AsSpan(_start, Count).ToArray();
-      _start = _end = 0;
+      base.Consume(count);
       _length = null;
-      return remaining;
     }
 
     public override string? GetIncompleteData()
-        => Count == 0 ? null : ControlText.EscapeBytes(_buffer.AsSpan(_start, Math.Min(Count, 200)));
+        => Buffered == 0 ? null : ControlText.EscapeBytes(BufferedData.Slice(0, Math.Min(Buffered, 200)));
 
     private int? ReadLength()
     {
       int? length;
       try
       {
-        length = framing._readLength(_buffer.AsSpan(_start, Count));
+        length = framing._readLength(BufferedData);
       }
       catch (Exception ex)
       {
@@ -133,7 +100,7 @@ internal sealed class CustomFraming : Framing
 
       if (length is null)
       {
-        return Count >= framing._maxFrameBytes
+        return Buffered >= framing._maxFrameBytes
             ? throw new FramingException($"Could not determine the frame length after the maximum of {framing._maxFrameBytes} bytes.")
             : null;
       }

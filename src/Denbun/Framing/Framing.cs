@@ -97,7 +97,39 @@ public abstract class Framing
 /// <summary>受信バイト列を電文に切り出す。接続ごとに作り、使い回さない。</summary>
 internal abstract class FrameDecoder
 {
-  public abstract void Append(byte[] data, int count);
+  private byte[] _buffer = [];
+  private int _start;
+  private int _end;
+
+  public virtual void Append(byte[] data, int count)
+  {
+    if (_buffer.Length - _end < count)
+    {
+      // 先頭の消費済み領域を再利用する。収まらない場合だけ拡張する。
+      var length = Buffered;
+      var required = checked(length + count);
+      var target = required <= _buffer.Length
+          ? _buffer
+          : new byte[Math.Max(1024, Math.Max(_buffer.Length * 2, required))];
+      Buffer.BlockCopy(_buffer, _start, target, 0, length);
+      _buffer = target;
+      _start = 0;
+      _end = length;
+    }
+
+    Buffer.BlockCopy(data, 0, _buffer, _end, count);
+    _end += count;
+  }
+
+  /// <summary>先頭から指定したバイト数だけ読み進める。切り出し途中の判定もここでリセットする。</summary>
+  internal virtual void Consume(int count)
+  {
+    _start += count;
+    if (_start == _end)
+    {
+      _start = _end = 0;
+    }
+  }
 
   /// <exception cref="FramingException">電文の境界を決められない場合。</exception>
   public abstract bool TryRead(long connectionNumber, out Frame frame);
@@ -110,9 +142,9 @@ internal abstract class FrameDecoder
   public virtual bool SkipLeading() => true;
 
   /// <summary>受け取ったが、まだ電文として切り出していないバイト数。</summary>
-  public abstract int Buffered { get; }
+  public virtual int Buffered => _end - _start;
 
-  internal abstract ReadOnlySpan<byte> BufferedData { get; }
+  internal virtual ReadOnlySpan<byte> BufferedData => _buffer.AsSpan(_start, Buffered);
 
   private const int PreviewLimit = 64;
   private volatile PendingFrame? _pending;
@@ -146,8 +178,39 @@ internal abstract class FrameDecoder
 
   public void ClearPending() => _pending = null;
 
-  /// <summary>まだ切り出していないバイト列を取り出し、空にする。</summary>
-  public abstract byte[] TakeRemaining();
+  /// <summary>初期化で消費したデータや長いプロンプト用の領域は残さず、未読分だけを通常の受信に引き継ぐ。</summary>
+  internal virtual void TrimBuffer()
+  {
+    if (Buffered < _buffer.Length)
+    {
+      _buffer = BufferedData.ToArray();
+      _start = 0;
+      _end = _buffer.Length;
+    }
+  }
+
+  /// <summary>初期化中のプロンプトだけを読み進め、同時に届いた後続データは通常の受信に残す。</summary>
+  public byte[]? ReadUntil(byte[] pattern, int limit, ref int scanned)
+  {
+    var data = BufferedData.Slice(0, Math.Min(Buffered, limit));
+    var index = data.Slice(scanned).IndexOf(pattern);
+    if (index >= 0)
+    {
+      var length = scanned + index + pattern.Length;
+      var result = data.Slice(0, length).ToArray();
+      Consume(length);
+      return result;
+    }
+
+    if (data.Length == limit)
+    {
+      throw new FramingException($"The expected text was missing after the maximum of {limit} bytes.");
+    }
+
+    // 末尾には、次の受信にまたがって一致する候補が残る。
+    scanned = Math.Max(0, data.Length - pattern.Length + 1);
+    return null;
+  }
 
   /// <summary>終端が届かずに残っているデータ。なければ null。接続が終わった後に、原因を調べるために使う。</summary>
   public abstract string? GetIncompleteData();

@@ -110,6 +110,7 @@ foreach (var failure in result.Failures)
 - `SendAsync` と `BroadcastAsync` の成功は書き込みの完了を表します。端末での処理結果が必要なら `RequestAsync` を使います。一斉送信は開始時点の接続ごとに並行して書き込み、全件が終わると結果を返します。切断中の通知は再送しません。送信開始時の同期ログや `Traced` の処理に時間がかかると、後続端末への送信開始も遅れます。時間のかかる記録はキューに渡し、別の処理で保存してください。
 - `session.RequestAsync` に渡す要求に `ConnectionPolicy.ForConnection(number)` を指定すると、同じサーバーの `Session.Id` と照合します。番号が違えば `NotConnected` / `NotSent` で失敗します。端末 ID で接続を取得し直した後、以前の接続に対する操作を防ぐために使います。
 - `ServerOptions.MaxQueuedSends` は端末ごとの片道送信待ちの上限です（既定 1,000 件）。超過した端末への送信は `QueueFull` / `NotSent` になり、一斉送信ではその端末が `result.Failures` に入ります。現在の待ち件数は `session.QueuedSends` で確認できます。
+- `session.Disconnect()` を呼ぶと、書き込みを待っている片道送信とキューに残っている要求は `ConnectionLost` / `NotSent` で終了します。`SessionConnected` の処理中も同じです。要求の送信後に呼び出し元がキャンセルすると、呼び出し元だけが待つのをやめ、セッションは応答の受信または期限切れまでその要求を処理します。
 
 最初の端末に照会する場合は、サーバーの起動前にイベントを登録し、接続したセッションを呼び出し元に渡します。次の例では `Handle` と `Classify` の設定を済ませ、イベントの外で応答を待ちます。
 

@@ -12,7 +12,8 @@ internal sealed record DecodedFrame(int Decoder, int Read, string Text);
 /// </summary>
 /// <param name="inner">実際の切り出し方。</param>
 /// <param name="creating">接続ごとの受信状態を作る前に、何番目かを渡して呼ぶ。例外を投げると、作成に失敗する。</param>
-internal sealed class RecordingFraming(Framing inner, Action<int>? creating = null) : Framing
+/// <param name="describing">バイト列を表示用に変換する前に呼ぶ。</param>
+internal sealed class RecordingFraming(Framing inner, Action<int>? creating = null, Action? describing = null) : Framing
 {
   private readonly ConcurrentQueue<DecodedFrame> _frames = new();
   private int _decoders;
@@ -25,7 +26,11 @@ internal sealed class RecordingFraming(Framing inner, Action<int>? creating = nu
 
   internal override byte[] EncodeRaw(string data) => inner.EncodeRaw(data);
 
-  internal override string Describe(byte[] data) => inner.Describe(data);
+  internal override string Describe(byte[] data)
+  {
+    describing?.Invoke();
+    return inner.Describe(data);
+  }
 
   internal override Encoding TextEncoding => inner.TextEncoding;
 
@@ -69,7 +74,9 @@ internal sealed class RecordingFraming(Framing inner, Action<int>? creating = nu
 
     public override int Buffered => inner.Buffered;
 
-    public override byte[] TakeRemaining() => inner.TakeRemaining();
+    internal override void Consume(int count) => inner.Consume(count);
+
+    internal override void TrimBuffer() => inner.TrimBuffer();
 
     public override string? GetIncompleteData() => inner.GetIncompleteData();
   }

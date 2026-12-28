@@ -114,11 +114,19 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
       }
     }
 
-    using (new Timer(_ => Expire(), null, operation.QueueTimeout, Timeout.InfiniteTimeSpan))
-    using (operation.CancellationToken.Register(Cancel))
+    // 列のロック待ちの間にキャンセルされていたら、期限を調べる前に結果を確定する。
+    using var registration = operation.CancellationToken.Register(Cancel);
+    var due = Timeouts.DelayMilliseconds(operation.RemainingQueueTime);
+    if (due == 0 && !operation.Completion.IsCompleted)
     {
-      return await operation.Completion.ConfigureAwait(false);
+      // 既に期限切れなら、タイマーの実行を待たずに列の空きを戻す。
+      Expire();
     }
+
+    using var timer = due == 0 || operation.Completion.IsCompleted
+        ? null
+        : new Timer(_ => Expire(), null, due, Timeout.Infinite);
+    return await operation.Completion.ConfigureAwait(false);
   }
 
   public void Enqueue(Operation operation, ConnectionSupervisor? supervisor = null)
@@ -164,7 +172,7 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
             DenbunFailure.QueueFull, DeliveryState.NotSent, $"The send queue has reached its limit of {capacity} operations.");
       }
 
-      GetList(operation).AddLast(operation);
+      operation.QueueNode = GetList(operation).AddLast(operation);
       _arrival?.TrySetResult(true);
     }
   }
@@ -174,7 +182,11 @@ internal sealed class OperationQueue(int capacity, Action<Operation>? onStopped 
   {
     lock (_gate)
     {
-      GetList(operation).Remove(operation);
+      // まとめてキャンセルされた場合も、1 件ごとに列の先頭から探し直さない。
+      if (operation.QueueNode is { List: { } list } node)
+      {
+        list.Remove(node);
+      }
       return !operation.IsStarted;
     }
   }

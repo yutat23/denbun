@@ -8,6 +8,32 @@ public class InvariantTests
   private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(200);
 
   [Fact]
+  public async Task 次の受信を待っている間に完了した要求の応答を解放できる()
+  {
+    using var device = new FakeDevice();
+    await using var client = Create.Started(device.Port);
+    using var link = await device.AcceptAsync();
+    var received = await ExchangeAsync();
+    // 完了を通知したスレッドのスタックからも参照がなくなるまで待つ。
+    for (var i = 0; i < 5 && received.IsAlive; i++)
+    {
+      await Task.Delay(30);
+      GC.Collect();
+    }
+
+    Assert.False(received.IsAlive);
+    Assert.True(client.IsConnected);
+
+    async Task<WeakReference> ExchangeAsync()
+    {
+      var response = client.RequestAsync(Request.Create("Q").Parse(r => new WeakReference(r.Last)));
+      Assert.Equal("Q", await link.ReadAsync());
+      await link.WriteAsync("ANSWER\r");
+      return await response.WaitAsync(Wait.Limit);
+    }
+  }
+
+  [Fact]
   public async Task 不変条件1_応答を待つ間は_要求も片道送信も定期照会も送られない()
   {
     using var device = new FakeDevice();
@@ -221,6 +247,60 @@ public class InvariantTests
 
     Assert.Equal((DenbunFailure.NotConnected, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
     Assert.NotNull(failure.InnerException);
+  }
+
+  [Fact]
+  public async Task 登録時点で送信待ちの期限を過ぎていたら直ちに列を空ける()
+  {
+    var queue = new OperationQueue(1);
+    var logger = new ListLogger<DenbunClient>();
+    var monitor = new ClientMonitor(Create.Options(1), logger, new TraceSource(this, logger));
+    var operation = new Operation([OutgoingMessage.FromText("EXPIRED")], Create.CrFraming)
+    {
+      QueueTimeout = TimeSpan.FromMilliseconds(1),
+    };
+    await Wait.UntilAsync(() => operation.IsWithdrawn, "送信待ちの期限切れ");
+
+    var result = queue.ExecuteAsync(operation, monitor);
+    Assert.True(result.IsCompleted);
+    Assert.Equal(0, queue.Count);
+    var failure = await Create.FailureAsync(result);
+    Assert.Equal((DenbunFailure.QueueTimeout, DeliveryState.NotSent), (failure.Reason, failure.Delivery));
+  }
+
+  [Fact]
+  public void 列の途中から取り下げても残りの順序と開始後の判定を保つ()
+  {
+    const int count = 512;
+    var queue = new OperationQueue(count);
+    var operations = Enumerable.Range(0, count).Select(i =>
+        new Operation([OutgoingMessage.FromText($"Q{i}")], Create.CrFraming)
+        {
+          QueueTimeout = Wait.Limit,
+          IsPoll = i % 4 == 0,
+        }).ToArray();
+    foreach (var operation in operations)
+    {
+      queue.Enqueue(operation);
+    }
+
+    for (var i = count - 1; i >= 0; i -= 3)
+    {
+      Assert.True(queue.TryWithdraw(operations[i]));
+    }
+
+    var expected = operations.Where((_, i) => (count - 1 - i) % 3 != 0).OrderBy(op => op.IsPoll).ToArray();
+    Assert.Equal(expected.Length, queue.Count);
+    foreach (var next in expected)
+    {
+      Assert.Equal(StartResult.Started, queue.TryStartNext(op =>
+      {
+        Assert.Same(next, op);
+        return StartResult.Started;
+      }));
+      Assert.False(queue.TryWithdraw(next));
+    }
+    Assert.Equal(0, queue.Count);
   }
 
   [Fact]

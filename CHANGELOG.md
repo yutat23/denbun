@@ -2,6 +2,24 @@
 
 English | [日本語](./CHANGELOG.ja.md)
 
+## Unreleased
+
+### Denbun
+
+- Disconnecting a session now ends one-way sends waiting for a writer and unsent requests queued in `SessionConnected`. A one-way send reports `NotSent` if the session disconnects during logging before the write begins.
+- Queue timeouts now include time spent waiting for the queue lock. Fixed a busy loop during initialization when less than a millisecond remained in the send interval.
+- Reduced allocations when reading delimited messages and initialization prompts and preparing requests. Canceling many queued operations is also faster.
+- Fixed a reference that kept a completed response alive while waiting for the next read.
+
+### Denbun.Emulator
+
+- Restoring saved state now reports missing files referenced during deserialization. Long state file names no longer cause temporary file names to exceed the file system limit.
+
+### Denbun.WebUI
+
+- Server and per-terminal counters now count each message sent together with `PrecededBy`.
+- Resuming monitoring from a sequence number ahead of the latest entry now returns the retained history. Heartbeats continue when the system clock moves backward.
+
 ## 0.4.0-preview.3 (2026-12-22)
 
 Published [`Denbun`](https://www.nuget.org/packages/Denbun/0.4.0-preview.3), [`Denbun.Emulator`](https://www.nuget.org/packages/Denbun.Emulator/0.4.0-preview.3) and [`Denbun.WebUI`](https://www.nuget.org/packages/Denbun.WebUI/0.4.0-preview.3) on NuGet.org. [GitHub release](https://github.com/yutat23/denbun/releases/tag/v0.4.0-preview.3)

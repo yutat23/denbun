@@ -30,18 +30,44 @@ internal sealed class Operation
 {
   private readonly TaskCompletionSource<object?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly Stopwatch _waiting = Stopwatch.StartNew();
+  private readonly IReadOnlyList<OutgoingMessage> _outgoing;
+  private readonly Framing _framing;
+  private string[]? _messages;
   private static long _lastId;
 
   public Operation(IReadOnlyList<OutgoingMessage> messages, Framing framing)
   {
     // 変換できない文字などの誤りは、並ぶ前に呼び出し側へ返す
-    Parts = messages.Select(message => message.Data ?? framing.Encode(message.Text!)).ToArray();
-    Messages = messages.Select(message => message.Text ?? framing.Describe(message.Data!)).ToArray();
-    RawParts = messages.Select(static message => message.Data is not null).ToArray();
-    IsRaw = RawParts.Contains(true);
-    Data = new byte[Parts.Sum(static f => f.Length)];
+    _outgoing = messages;
+    _framing = framing;
+    var parts = new byte[messages.Count][];
+    var length = 0;
+    for (var i = 0; i < parts.Length; i++)
+    {
+      var message = messages[i];
+      parts[i] = message.Data ?? framing.Encode(message.Text!);
+      IsRaw |= message.Data is not null;
+      length = checked(length + parts[i].Length);
+    }
+
+    Parts = parts;
+    if (IsRaw && (framing.CanSendText || length > Framing.DefaultMaxFrameBytes))
+    {
+      // 指定された文字コードでの変換は、書き込みを始める前に確かめる。
+      // 最大 4 倍の長さになるバイナリの表示も、大きなものは送信後や期限の通知中に展開しない。
+      _messages = DescribeMessages();
+    }
+
+    if (parts.Length == 1)
+    {
+      // 組み立て済みのバイト列も OutgoingMessage が作成時に写しを取っている。
+      Data = parts[0];
+      return;
+    }
+
+    Data = new byte[length];
     var offset = 0;
-    foreach (var part in Parts)
+    foreach (var part in parts)
     {
       part.CopyTo(Data, offset);
       offset += part.Length;
@@ -75,14 +101,24 @@ internal sealed class Operation
 
   public long? CorrelationId { get; } = RequestTrace.CurrentId;
 
-  /// <summary>ログや監視画面に出す形の電文。バイト列で渡されたものは、読める形にしてある。</summary>
-  public IReadOnlyList<string> Messages { get; }
+  /// <summary>ログや監視画面に出す電文。通常サイズの Custom のバイト列は表示が必要になったときだけ展開する。</summary>
+  public IReadOnlyList<string> Messages => _messages ??= DescribeMessages();
+
+  private string[] DescribeMessages()
+  {
+    var messages = new string[_outgoing.Count];
+    for (var i = 0; i < messages.Length; i++)
+    {
+      messages[i] = _outgoing[i].Text ?? _framing.Describe(Parts[i]);
+    }
+    return messages;
+  }
 
   /// <summary>バイト列で渡された電文を含むか。</summary>
   public bool IsRaw { get; }
 
   /// <summary>各電文がバイト列で渡されたかどうか。分けて書き込むときの記録に使う。</summary>
-  public IReadOnlyList<bool> RawParts { get; }
+  public bool IsRawPart(int index) => _outgoing[index].Data is not null;
 
   /// <summary>電文ごとの送信バイト列。</summary>
   public IReadOnlyList<byte[]> Parts { get; }
@@ -121,8 +157,13 @@ internal sealed class Operation
   /// <summary>送信を始めたか。<see cref="OperationQueue"/> のロックの中だけで読み書きする。</summary>
   public bool IsStarted { get; set; }
 
+  /// <summary>列のロック内で使う。取り出し後は List が null になる。</summary>
+  public LinkedListNode<Operation>? QueueNode { get; set; }
+
+  public TimeSpan RemainingQueueTime => QueueTimeout - _waiting.Elapsed;
+
   /// <summary>通知の処理が遅れていても、期限切れやキャンセルの後に送り始めないための確認。</summary>
-  public bool IsWithdrawn => CancellationToken.IsCancellationRequested || _waiting.Elapsed >= QueueTimeout;
+  public bool IsWithdrawn => CancellationToken.IsCancellationRequested || RemainingQueueTime <= TimeSpan.Zero;
 
   /// <summary><see cref="Parse"/> の戻り値で完了する。</summary>
   public Task<object?> Completion => _completion.Task;

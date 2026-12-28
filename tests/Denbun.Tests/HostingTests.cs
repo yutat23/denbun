@@ -7,6 +7,11 @@ namespace Denbun.Tests;
 
 public class HostingTests
 {
+  // 起動と停止の試験では設定ファイルの監視を行わない。
+  // macOS で変更通知の再登録が続き、ホストの構築が終わらない場合がある。
+  private static HostApplicationBuilder CreateBuilder()
+      => Host.CreateApplicationBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
+
   [Fact]
   public async Task ホストの停止をキャンセルすると通信ループの終了待ちを解除する()
   {
@@ -170,7 +175,7 @@ public class HostingTests
   public async Task ホストに連動して接続し_照会の処理でDIのサービスを使える()
   {
     using var device = new FakeDevice();
-    var builder = Host.CreateApplicationBuilder();
+    var builder = CreateBuilder();
     builder.Services.AddSingleton<StateStore>();
     builder.Services.AddDenbun(denbun => denbun
         .AddClient("switcher", Create.Options(device.Port))
@@ -205,7 +210,7 @@ public class HostingTests
   public async Task 照会の失敗の処理でもDIのサービスを使える()
   {
     using var device = new FakeDevice();
-    var builder = Host.CreateApplicationBuilder();
+    var builder = CreateBuilder();
     builder.Services.AddSingleton<StateStore>();
     builder.Services.AddDenbun(denbun => denbun
         .AddClient("switcher", Create.Options(device.Port))
@@ -242,7 +247,7 @@ public class HostingTests
       port = device.Port;
     }
 
-    var builder = Host.CreateApplicationBuilder();
+    var builder = CreateBuilder();
     builder.Services.AddDenbun(denbun => denbun.AddClient("a", Create.Options(port)));
     using var host = builder.Build();
 
@@ -253,7 +258,7 @@ public class HostingTests
   [Fact]
   public async Task 自動で開始しない設定にできる()
   {
-    var builder = Host.CreateApplicationBuilder();
+    var builder = CreateBuilder();
     builder.Services.AddDenbun(denbun =>
     {
       denbun.StartWithHost = false;

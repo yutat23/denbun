@@ -93,7 +93,12 @@ internal sealed class Wire : IDisposable
 
   public void Dispose()
   {
-    Interlocked.Exchange(ref _disposed, 1);
+    // 初期化失敗時や双方向セッションの切断時は複数の経路から閉じることがある。
+    if (Interlocked.Exchange(ref _disposed, 1) != 0)
+    {
+      return;
+    }
+
     StopMonitoring();
     try
     {
