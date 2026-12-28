@@ -2,7 +2,7 @@
 
 [English](./CHANGELOG.md) | 日本語
 
-## 未リリース
+## 0.4.0-preview.4（未リリース）
 
 ### Denbun
 
